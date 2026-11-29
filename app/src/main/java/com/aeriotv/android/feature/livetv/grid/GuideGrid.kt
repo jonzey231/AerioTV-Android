@@ -48,6 +48,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -661,6 +662,9 @@ private fun TimeHeader(
     val cornerFill = if (isTv) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surface
     val clockMode = rememberClockMode()
     val fmt = remember(clockMode) { ClockFormat.guideLabel(clockMode) }
+    val broadcast = com.aeriotv.android.core.ui.LocalGuideStyle.current ==
+        com.aeriotv.android.core.preferences.GuideStyle.BROADCAST
+    val tickColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     Row(modifier = Modifier.fillMaxWidth().height(headerHeight)) {
         // Clock / date cell: a plain tap (or Select on TV) opens Jump To Day,
         // and so does the long press that used to be the only way in (Roman
@@ -676,9 +680,13 @@ private fun TimeHeader(
                 .background(cornerFill)
                 .padding(4.dp)
                 // tvOS: the clock draws its own accent ring when focused.
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
-                .then(if (focused) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)) else Modifier)
-                .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(if (broadcast) 12.dp else 6.dp))
+                .then(
+                    if (focused) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+                    else if (broadcast) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                    else Modifier,
+                )
+                .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(if (broadcast) 12.dp else 6.dp))
                 // Touch only. combinedClickable() is focusable, so on TV the
                 // clock cell became a REAL focus target sitting above row 0
                 // with no D-pad handling of its own: focus could land on it
@@ -727,6 +735,9 @@ private fun TimeHeader(
                 while (t < ve) {
                     val x = (t - vs) * pxPerMs
                     if (isTv) drawLine(rule, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                    // Broadcast: a short tick under each slot mark, like a
+                    // printed listings grid's time ruler.
+                    else if (broadcast && x >= 0f) drawLine(tickColor, Offset(x, size.height - 8.dp.toPx()), Offset(x, size.height), strokeWidth = 1.5f)
                     val label = fmt.format(Date(t)).lowercase(Locale.getDefault())
                     // The edge sits at now (Logan 2026-10-08), so the first slot is
                     // partial and its mark is left of the edge. It used to be culled
@@ -754,6 +765,11 @@ private fun TimeHeader(
                 }
             }
             drawLine(rule, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 1f)
+            // Broadcast: a dot on the now line at the foot of the header marks "now".
+            if (broadcast && nowMs > vs) {
+                val nowX = (nowMs - vs) * pxPerMs
+                if (nowX < size.width) drawCircle(NOW_RED, radius = 4.dp.toPx(), center = Offset(nowX, size.height - 4.dp.toPx()))
+            }
         }
     }
 }
@@ -845,7 +861,21 @@ private fun GridRow(
     val roundedArtwork = com.aeriotv.android.core.ui.LocalRoundedArtwork.current.guide
     // Live TV > "Rounded Program Cells" (default OFF): the program cell shape
     // has its own flag so logos and cells round independently.
-    val roundedCells = com.aeriotv.android.core.ui.LocalRoundedArtwork.current.programCells
+    // Live TV > Guide Style. Broadcast = a clean, flat TV-listings look:
+    // always-rounded cells with a thin gap and a lighter "on now" fill, no
+    // gloss and no outlines. Classic is the original flat grid, unchanged.
+    val broadcast = com.aeriotv.android.core.ui.LocalGuideStyle.current ==
+        com.aeriotv.android.core.preferences.GuideStyle.BROADCAST
+    val roundedCells = broadcast || com.aeriotv.android.core.ui.LocalRoundedArtwork.current.programCells
+    // Live TV > Guide Colors: the Studio palette (lifted rail / cell / airing /
+    // focus layers derived from the theme), Auto = Studio with Broadcast.
+    val studio = com.aeriotv.android.core.ui.guideStudioActive(
+        com.aeriotv.android.core.ui.LocalGuideColors.current,
+        com.aeriotv.android.core.ui.LocalGuideStyle.current,
+        com.aeriotv.android.ui.theme.LocalIsDarkTheme.current,
+    ).let { on ->
+        if (on) com.aeriotv.android.core.ui.guideStudioPalette(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.primary) else null
+    }
     val shortFmt = remember(clockMode) { ClockFormat.guideShort(clockMode) }
     val catchupPainter = androidx.compose.ui.graphics.vector.rememberVectorPainter(androidx.compose.material.icons.Icons.Outlined.History)
     val starPainter = androidx.compose.ui.graphics.vector.rememberVectorPainter(androidx.compose.material.icons.Icons.Filled.Star)
@@ -861,8 +891,8 @@ private fun GridRow(
     val stripCatchupPainter = androidx.compose.ui.graphics.vector.rememberVectorPainter(androidx.compose.material.icons.Icons.Outlined.History)
     val fmt = remember(clockMode) { ClockFormat.guideLabel(clockMode) }
     // tvOS: a 1 pt hairline gap between cells and rows, nothing wider.
-    val seam = 1f
-    val padH = 8f
+    val seam = if (broadcast) 3f else 1f
+    val padH = if (broadcast) 10f else 8f
     val appTextScale = com.aeriotv.android.ui.scale.LocalAppTextScale.current
     // Same growth GuideScreen applies to the phone row height.
     val subRowGrowth = 1f + (com.aeriotv.android.ui.scale.LocalSubtextScale.current - 1f).coerceAtLeast(0f) * GUIDE_PHONE_SUBTEXT_SHARE
@@ -954,7 +984,7 @@ private fun GridRow(
         Trace.beginSection("GuideGrid.row")
         // Rail: number, logo, name. Drawn here so a row is ONE draw node and
         // composing a newly visible row costs nothing measurable.
-        drawRect(surface, topLeft = Offset.Zero, size = Size(railWidthPx, size.height))
+        drawRect(studio?.rail ?: surface, topLeft = Offset.Zero, size = Size(railWidthPx, size.height))
         // TV RAIL BAND (Logan 2026-09-16, final Apple TV layout). Every TV rail
         // cell opens with a dedicated band of [GUIDE_TV_RAIL_BAND]: the channel
         // number at the start, the favorite star and the catch-up clock at the
@@ -1261,7 +1291,7 @@ private fun GridRow(
             }.title
             val pad = 2.dp.toPx()
             val top = (size.height - match.size.height - pad).coerceAtLeast(0f)
-            drawRect(surface.copy(alpha = 0.92f), topLeft = Offset(0f, top - pad), size = Size(railWidthPx, size.height - top + pad))
+            drawRect((studio?.rail ?: surface).copy(alpha = 0.92f), topLeft = Offset(0f, top - pad), size = Size(railWidthPx, size.height - top + pad))
             drawText(match, topLeft = Offset(railStart, top))
         }
         drawLine(if (isTv) Color.White.copy(alpha = 0.08f) else accent.copy(alpha = 0.2f), Offset(railWidthPx - 0.5f, 0f), Offset(railWidthPx - 0.5f, size.height), strokeWidth = 1.dp.toPx())
@@ -1322,28 +1352,39 @@ private fun GridRow(
                 // iOS = accentPrimary 0.25 airing, cardBackground otherwise.
                 val catBase = if (cell.isPlaceholder) null else palette?.resolveBaseColor(cell.category)
                 val fill = when {
+                    studio != null && catBase == null -> when {
+                        focused -> studio.focus
+                        cell.isPlaceholder -> studio.cell.copy(alpha = 0.5f)
+                        airing && !broadcast -> studio.airing
+                        else -> studio.cell
+                    }
                     catBase != null && isTv -> catBase.copy(alpha = (if (focused) 0.55f else if (airing) 0.35f else 0.22f) * tintScale)
                     focused -> Color.White.copy(alpha = 0.3f)
                     catBase != null -> catBase.copy(alpha = (if (airing) 0.45f else 0.28f) * tintScale)
                     cell.isPlaceholder -> Color.White.copy(alpha = 0.03f)
-                    !isTv && airing -> accent.copy(alpha = 0.25f)
+                    !isTv && airing && !broadcast -> accent.copy(alpha = 0.25f)
                     !isTv -> surface
-                    airing -> Color.White.copy(alpha = 0.12f)
+                    airing && !broadcast -> Color.White.copy(alpha = 0.12f)
                     else -> Color.White.copy(alpha = 0.05f)
                 }
                 // Logan 2026-09-02: the ring follows the cell's own shape.
                 // GH #87: "Rounded Program Cells" rounds the program cells at
                 // the rail's radius, separate from the logo toggle.
-                val radius = if (roundedCells) CornerRadius(GUIDE_RAIL_CORNER.toPx()) else CornerRadius.Zero
-                drawRoundRect(fill, topLeft = Offset(x0, 0f), size = Size(w, size.height - 1f), cornerRadius = radius)
+                val radius = if (broadcast) CornerRadius(GUIDE_BROADCAST_CORNER.toPx())
+                    else if (roundedCells) CornerRadius(GUIDE_RAIL_CORNER.toPx()) else CornerRadius.Zero
+                // Broadcast leaves a thin gutter around every cell so the rows
+                // read as separate rounded tiles, not one striped table.
+                val cellTop = if (broadcast) 3f else 0f
+                val cellH = if (broadcast) size.height - 6f else size.height - 1f
+                drawRoundRect(fill, topLeft = Offset(x0, cellTop), size = Size(w, cellH), cornerRadius = radius)
                 if (focused) {
                     // Apple TV draws a 4pt ring at 1080p (about 4px); Android TV
                     // density is 2x, so 2dp is the same visual weight (Logan 2026-09-01).
                     val bw = 2.dp.toPx()
                     drawRoundRect(
                         Color.White,
-                        topLeft = Offset(x0 + bw / 2, bw / 2),
-                        size = Size(w - bw, size.height - 1f - bw),
+                        topLeft = Offset(x0 + bw / 2, cellTop + bw / 2),
+                        size = Size(w - bw, cellH - bw),
                         cornerRadius = if (roundedCells) CornerRadius((radius.x - bw / 2).coerceAtLeast(0f)) else radius,
                         style = Stroke(width = bw),
                     )
@@ -1374,8 +1415,8 @@ private fun GridRow(
                     // existing layout is drawn (clipped by the cell rect), and
                     // once the viewport settles a width change re-measures, so
                     // the resting guide looks exactly as before.
-                    val key = ((cell.startMillis * 4 + descLines) * 2 + (if (compact) 1 else 0)) * 2 +
-                        (if (showBadges) 1 else 0)
+                    val key = (((cell.startMillis * 4 + descLines) * 2 + (if (compact) 1 else 0)) * 2 +
+                        (if (showBadges) 1 else 0)) * 2 + (if (broadcast) 1 else 0)
                     // Clipped = the cell runs past either strip edge, so textW
                     // is only its visible slice. A layout measured clipped is
                     // never final: it is reused mid-pan only while the cell is
@@ -1401,7 +1442,17 @@ private fun GridRow(
                         fun pill(c: EPGProgramme) = if (!showBadges) null else c.seasonEpisodeLabel()
                             ?.let { measure(it, pillStyle, 12.sp.toPx(), maxW = textW / 3) }
                         val title = measure(cell.title, if (cell.isPlaceholder) titleDimStyle else titleStyle, 20.sp.toPx())
-                        if (cell.isPlaceholder || !tall) CellText(title, null) else if (compact) {
+                        if (broadcast && !cell.isPlaceholder) {
+                            // Broadcast: one line per cell. The title, the episode after
+                            // it, and only a NEW / LIVE flag at the right edge. The time
+                            // lives in the header and the program banner, not in every cell.
+                            val flags = if (showBadges) cell.epgFlags().filter { it.label == "NEW" || it.label == "LIVE" }
+                                .map { measure(it.label, badgeStyle, 12.sp.toPx(), ellipsis = false) to it.color } else emptyList()
+                            val reserved = if (textW >= 110.dp.toPx()) flags.sumOf { (it.first.size.width + 12.dp.toPx() + 4.dp.toPx()).toInt() } else 0
+                            val shown = cell.seasonEpisodeLabel()?.takeIf { showBadges }?.let { "${cell.title}   $it" } ?: cell.title
+                            val oneTitle = measure(shown, titleStyle, 20.sp.toPx(), maxW = (textW - reserved).coerceAtLeast(1))
+                            CellText(oneTitle, null, null, null, if (reserved > 0) flags else emptyList())
+                        } else if (cell.isPlaceholder || !tall) CellText(title, null) else if (compact) {
                             // Channel Preview (tvOS): title, the subtitle
                             // line, then the S/E pill and flag badges on the
                             // bottom line; the banner carries the time and
@@ -1438,7 +1489,7 @@ private fun GridRow(
                     }
                     clipRect(x0, 0f, x0 + w, size.height) {
                         val x = x0 + padH
-                        var y = 3.dp.toPx()
+                        var y = if (broadcast && !cell.isPlaceholder) (size.height - text.title.size.height) / 2f else 3.dp.toPx()
                         // Per-program catch-up badge (iPhone EPGGuideView cell,
                         // ChannelListView.canReplay): aired, and still inside the
                         // channel's archive window (capped at 30 days). Drawn
@@ -1454,10 +1505,27 @@ private fun GridRow(
                             titleX += iconPx + 4.dp.toPx()
                         }
                         // Only the title line moves over for the badge.
-                        drawText(text.title, topLeft = Offset(titleX, y)); y += text.title.size.height - 1.dp.toPx()
-                        text.sub?.let { drawText(it, topLeft = Offset(x, y)); y += it.size.height - 1.dp.toPx() }
-                        text.desc?.let { drawText(it, topLeft = Offset(x, y)); y += it.size.height - 1.dp.toPx() }
-                        if (text.range == null && text.badges.isNotEmpty()) {
+                        // Studio's near-white focus cell needs dark ink; every other
+                        // state keeps the layouts' own colors (Unspecified).
+                        val focusInk = studio != null && focused && catBase == null
+                        val inkMain = if (focusInk) studio!!.ink else Color.Unspecified
+                        val inkSub = if (focusInk) studio!!.inkSecondary else Color.Unspecified
+                        drawText(text.title, color = inkMain, topLeft = Offset(titleX, y)); y += text.title.size.height - 1.dp.toPx()
+                        text.sub?.let { drawText(it, color = inkSub, topLeft = Offset(x, y)); y += it.size.height - 1.dp.toPx() }
+                        text.desc?.let { drawText(it, color = inkSub, topLeft = Offset(x, y)); y += it.size.height - 1.dp.toPx() }
+                        if (broadcast && text.badges.isNotEmpty()) {
+                            // Broadcast: NEW / LIVE chips right-aligned and vertically centered.
+                            var bx = x0 + w - padH
+                            for ((badge, color) in text.badges.asReversed()) {
+                                val cw = badge.size.width + 12.dp.toPx()
+                                val ch = badge.size.height + 4.dp.toPx()
+                                bx -= cw
+                                drawRoundRect(color, topLeft = Offset(bx, (size.height - ch) / 2f), size = Size(cw, ch), cornerRadius = CornerRadius(ch / 2f))
+                                drawText(badge, topLeft = Offset(bx + 6.dp.toPx(), (size.height - badge.size.height) / 2f))
+                                bx -= 4.dp.toPx()
+                            }
+                        }
+                        if (!broadcast && text.range == null && text.badges.isNotEmpty()) {
                             // Compact cell: chips alone on the row floor.
                             val chipH = text.title.size.height - 4.dp.toPx()
                             val chipY = size.height - 3.dp.toPx() - chipH
@@ -1479,7 +1547,7 @@ private fun GridRow(
                             val ty = if (stacked) maxOf(y, size.height - 3.dp.toPx() - chipH - 3.dp.toPx() - time.size.height)
                                 else maxOf(y, size.height - 3.dp.toPx() - time.size.height)
                             var bx = x
-                            drawText(time, topLeft = Offset(bx, ty))
+                            drawText(time, color = if (studio != null && focused && catBase == null) studio.inkSecondary else Color.Unspecified, topLeft = Offset(bx, ty))
                             if (stacked) bx = x else bx += time.size.width + 5.dp.toPx()
                             val chipY = if (stacked) ty + time.size.height + 3.dp.toPx() else ty + (time.size.height - chipH) / 2f
                             // S/E first, then the flags (Apple compactBadgeRow).
@@ -1669,6 +1737,8 @@ internal val GUIDE_PHONE_ROW_BAND_GROWTH = 4.dp
  * so a rail logo and a list row logo round the same way (Logan 2026-09-16).
  */
 private val GUIDE_RAIL_CORNER = 6.dp
+/** Cell corner radius in the Broadcast guide style. */
+private val GUIDE_BROADCAST_CORNER = 10.dp
 private val NOW_RED = Color(0xFFFF4757)
 
 private class CellText(

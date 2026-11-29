@@ -332,4 +332,32 @@ class SyncStampsTest {
         })
         assertEquals(now, SyncStamps.touchedAt(SyncStamps.Cat.Credentials, "p1"))
     }
+
+    @Test fun aNewerAppsValueIsNotAppliedSoItIsNotCountedAsApplied() {
+        val accepted = mapOf(
+            "v:selectedTheme" to ("FutureTheme" to 100L),
+            "v:trueBlack" to ("true" to 90L),
+            "tv:textScale" to ("1.2" to 80L),
+        )
+        val kept = DriveMerge.dropUnreadable(accepted) { key, value -> !(key == "selectedTheme" && value == "FutureTheme") }
+        assertEquals(setOf("v:trueBlack", "tv:textScale"), kept.keys)
+    }
+
+    @Test fun anUnreadableRemoteValueSurvivesThisDevicesNextPush() {
+        val local = DriveMerge.PrefState(mapOf("selectedTheme" to "Aerio"), emptyMap(), emptyMap(), emptyMap())
+        val remote = DriveMerge.PrefState(
+            mapOf("selectedTheme" to "FutureTheme"), emptyMap(), emptyMap(), mapOf("v:selectedTheme" to 100L),
+        )
+
+        // The fix: the pull did not apply the value, so the baseline still holds this device's own theme.
+        val kept = DriveMerge.localPrefTimes(local, mapOf("v:selectedTheme" to "Aerio"), emptyMap(), 200L, 50L)
+        val survives = DriveMerge.mergePrefs(remote, local.copy(times = kept))
+        assertEquals("FutureTheme", survives.v["selectedTheme"])
+
+        // The bug it prevents: a baseline advanced to the unapplied remote value
+        // reads this device's theme as changed just now and overwrites it.
+        val advanced = DriveMerge.localPrefTimes(local, mapOf("v:selectedTheme" to "FutureTheme"), emptyMap(), 200L, 50L)
+        val overwritten = DriveMerge.mergePrefs(remote, local.copy(times = advanced))
+        assertEquals("Aerio", overwritten.v["selectedTheme"])
+    }
 }

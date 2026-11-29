@@ -64,3 +64,7 @@ fun artworkCorner(container: Dp): Dp =
 @Composable
 @ReadOnlyComposable
 fun artworkShape(container: Dp): Shape = RoundedCornerShape(artworkCorner(container))
+
+/** Live TV > Guide Style, provided once at the composition root (MainActivity). */
+val LocalGuideColors = staticCompositionLocalOf { com.aeriotv.android.core.preferences.GuideColors.AUTO }
+val LocalGuideStyle = staticCompositionLocalOf { com.aeriotv.android.core.preferences.GuideStyle.CLASSIC }
