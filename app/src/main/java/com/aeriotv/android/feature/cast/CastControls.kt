@@ -274,8 +274,11 @@ fun CastRouteChooserDialog(
             @Composable
             fun routeRow(route: MediaRouter.RouteInfo, intent: com.aeriotv.android.core.cast.CastLaunchIntent) {
                 // A TV listed in both sections: only the row it was picked
-                // from shows as connected.
-                val active = route.isSelected && activeIntent == intent
+                // from shows as connected. A selected route with no session
+                // (left over from a failed start) is not connected.
+                val sessionUp = state is AerioCastSender.State.Connected ||
+                    state is AerioCastSender.State.Connecting
+                val active = sessionUp && route.isSelected && activeIntent == intent
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
