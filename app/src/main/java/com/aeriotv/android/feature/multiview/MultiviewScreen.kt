@@ -1798,6 +1798,11 @@ private fun Tile(
     // letterbox. 0 = unknown (falls back to 16:9).
     var videoAspect by remember(tile.id) { mutableStateOf(0f) }
     var tilePlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    // The tile is reconnecting or showing its failure card (ExoTile). The
+    // name badge stays up meanwhile, so a black or failed tile still says
+    // which channel it is (device run 2026-12-09: the badge had faded with
+    // the chrome, leaving an unlabeled black tile).
+    var tileIssue by remember(tile.id) { mutableStateOf(false) }
     // Audio-only (radio) tile, GH AerioTV#90: tracks carry audio and no video
     // group, so the tile shows the channel logo instead of a black cell.
     var tileAudioOnly by remember(tile.id) { mutableStateOf(false) }
@@ -1929,6 +1934,7 @@ private fun Tile(
                 audioPassthrough = audioPassthrough,
                 watchVm = watchVm,
                 onFinished = onFinished,
+                onIssue = { tileIssue = it },
             )
         }
         if (tileAudioOnly) {
@@ -1946,7 +1952,7 @@ private fun Tile(
                 videoAspect = videoAspect,
                 // The channel-name badge sits top-left while the chrome is up;
                 // push a top-left logo below it so it never covers the name.
-                avoidNameBadge = chromeVisible,
+                avoidNameBadge = chromeVisible || tileIssue,
             )
         }
         // The ring, the channel name and the speaker glyph sit on the
@@ -2005,7 +2011,7 @@ private fun Tile(
                         .onGloballyPositioned { tileOriginPx = it.positionInWindow() },
                 )
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = chromeVisible,
+                    visible = chromeVisible || tileIssue,
                     enter = androidx.compose.animation.fadeIn(),
                     exit = androidx.compose.animation.fadeOut(),
                     modifier = Modifier.align(Alignment.TopStart).padding(top = badgeTopDp, start = badgeStartDp),
@@ -2336,6 +2342,9 @@ private fun ExoTile(
     watchVm: com.aeriotv.android.feature.watchprogress.WatchProgressViewModel,
     // Phase 3: fired once a VOD tile reaches end-of-file.
     onFinished: () -> Unit,
+    // True while the tile shows a reconnecting status, the Playback Problem
+    // card, or a limit notice; the tile keeps its name badge up meanwhile.
+    onIssue: (Boolean) -> Unit,
     retainedVm: com.aeriotv.android.feature.livetv.RetainedChannelsViewModel = hiltViewModel(),
 ) {
     val url = tile.resolvedUrl
@@ -2397,6 +2406,13 @@ private fun ExoTile(
     // Direct Connect only): static notice with Retry, no auto-reconnect.
     val tileLimit = remember { mutableStateOf<com.aeriotv.android.core.playback.DispatcharrConnectionLimit.Notice?>(null) }
     val tileRetryRef = remember { mutableStateOf<(() -> Unit)?>(null) }
+    // The fast internal re-prepare ladder below (3 attempts, 5 s cooldown)
+    // is running. Device run 2026-12-09 (Z Fold 5, offline): the tile drew
+    // nothing for those 15 to 17 s, plain black, before the Playback Problem
+    // card; it now shows the tile's "Reconnecting..." status. Cleared by
+    // READY and by a channel change.
+    val tileReprimeRetrying = remember { mutableStateOf(false) }
+    LaunchedEffect(url) { tileReprimeRetrying.value = false }
     // Main-thread scope for the clean-end wait (verification + backoff); the
     // tile's player is main-thread confined like the live holder's.
     // Wall clock (epoch seconds) at which this tile's current live connection
@@ -2824,6 +2840,7 @@ private fun ExoTile(
                         // Task #150: a retry reached steady playback.
                         tileError.value = null
                         tileLimit.value = null
+                        tileReprimeRetrying.value = false
                         // Resume from the pre-resolved position (Phase 2 picker
                         // looked it up via WatchProgressDao), once per tile.
                         if (isVod && !didResumeRef.value) {
@@ -3071,6 +3088,7 @@ private fun ExoTile(
                     }
                     lastRetryAtMs = now
                     consecutiveRetries++
+                    tileReprimeRetrying.value = true
                     Log.w(TAG, "Tile re-prepare on error: $channelName ${error.errorCodeName} attempt=$consecutiveRetries")
                     liveCalls.setSource(player) { buildTileMediaSource(retryUrl, dataSourceFactory()) }
                     tracer.recover("tile re-prepare attempt=$consecutiveRetries")
@@ -3368,11 +3386,15 @@ private fun ExoTile(
     // ("Connecting to server", "Waiting for stream data"). A tile hidden
     // behind a full-screen tile shows no Reconnecting / Retrying spinner.
     val tileStatus = failoverStatus
-    if (tile.kind == TileKind.Live && tileStatus != null && tileError.value == null && tileLimit.value == null &&
-        !(paused && (tileStatus.startsWith("Reconnecting") || tileStatus.startsWith("Retrying")))
-    ) {
+    // The failover's line wins; otherwise the internal re-prepare ladder
+    // shows the same "Reconnecting..." status (any tile kind).
+    val shownStatus = (if (tile.kind == TileKind.Live) tileStatus else null)
+        ?: if (tileReprimeRetrying.value) "Reconnecting..." else null
+    val statusShowing = shownStatus != null && tileError.value == null && tileLimit.value == null &&
+        !(paused && (shownStatus.startsWith("Reconnecting") || shownStatus.startsWith("Retrying")))
+    if (statusShowing && shownStatus != null) {
         com.aeriotv.android.feature.player.TileLiveStatus(
-            statusText = tileStatus,
+            statusText = shownStatus,
             isTv = com.aeriotv.android.ui.settings.rememberIsTvDevice(),
             sample = { tracer.loadingSnapshot() },
         )
@@ -3382,6 +3404,9 @@ private fun ExoTile(
     val hasIssue = tile.kind == TileKind.Live &&
         (tileStatus != null || tileError.value != null || tileLimit.value != null)
     LaunchedEffect(hasIssue) { MultiviewTileFailover.reportIssue(issueKey, hasIssue) }
+    val badgeIssue = statusShowing || tileError.value != null || tileLimit.value != null
+    LaunchedEffect(badgeIssue) { onIssue(badgeIssue) }
+    DisposableEffect(Unit) { onDispose { onIssue(false) } }
     DisposableEffect(issueKey) { onDispose { MultiviewTileFailover.reportIssue(issueKey, false) } }
     tileLimit.value?.let { notice ->
         com.aeriotv.android.feature.player.ConnectionLimitCard(

@@ -2,6 +2,7 @@ package com.aeriotv.android.feature.player
 
 import android.util.Log
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aeriotv.android.core.playback.AerioExoPlayerHolder
@@ -106,8 +108,8 @@ internal class VodPrePlay {
 internal fun rememberVodPrePlay(key: String): VodPrePlay = remember(key) { VodPrePlay() }
 
 /**
- * The Playback Problem card for a failed resolve, over the route's loading
- * screen. Nothing is drawn until a resolve has failed.
+ * The Playback Problem card for a failed resolve, covering the route's
+ * loading screen. Nothing is drawn until a resolve has failed.
  */
 @Composable
 internal fun VodPrePlayFailureCard(state: VodPrePlay, isTv: Boolean, onClose: () -> Unit) {
@@ -137,9 +139,19 @@ internal fun VodPrePlayFailureCard(state: VodPrePlay, isTv: Boolean, onClose: ()
             }
         }
     }
+    // Device run 2026-12-09 (Z Fold 5): over the route's loading screen the
+    // 85 percent scrim let its spinner, "Loading…", and "Connecting to
+    // server" show through behind the card's text. The in-player card sits
+    // over a stopped (black) video, so an opaque black backing under the same
+    // scrim draws this card exactly like that one. The backing also swallows
+    // taps, so the loading screen's hidden X is not reachable; the card's
+    // Close is the way out (TV has no X there). Taps only: no focus target,
+    // so TV focus still lands on Retry Now.
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) { detectTapGestures { } }
             .background(Color.Black.copy(alpha = 0.85f))
             .padding(32.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
