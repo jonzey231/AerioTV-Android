@@ -50,6 +50,37 @@ import kotlin.math.abs
 object DisplayFrameRateMatcher {
     private const val TAG = "AerioFpsMatch"
 
+    /*
+     * Hysteresis (jonzey231/AerioTV-Android#168). A stream that declares no
+     * frame rate is measured from rendered timestamps, and that measurement
+     * can wander between classes (25 / 30 content doubled to 50 / 60, a
+     * stall or a burst skewing the window). Every class change used to cast
+     * a new vote at once, so the display switched modes over and over.
+     *
+     * After the first vote of a tune, a different class is voted only when
+     * it has been seen for [STABLE_CLASS_MS] with no other class in between,
+     * and at most once per [MIN_CHANGE_INTERVAL_MS]. The first vote of a
+     * tune (attach, a new media item, a timestamp jump, or the setting
+     * turning the vote on) stays immediate so normal matching is not
+     * delayed. The app's own mode pick (MainActivity, Always) runs from the
+     * same decision, so it inherits the same rule.
+     */
+    /** How long a new rate class must be seen, uninterrupted, before it is
+     *  voted. About 3 s: longer than a stall or burst skews the 60-frame
+     *  window, short enough that a real cadence change follows soon. */
+    private const val STABLE_CLASS_MS = 3_000L
+
+    /** At most one change per this interval after the first vote of a
+     *  tune: each change is an HDMI mode switch (a blink on most panels). */
+    private const val MIN_CHANGE_INTERVAL_MS = 10_000L
+
+    /** Targets this close are one class (59.94 vs 60, 23.976 vs 24): the
+     *  same tolerance the matcher always used before re-requesting. */
+    private const val SAME_CLASS_FPS = 1.0f
+
+    /** While a change is held, repeat the "held" log at most this often. */
+    private const val HELD_LOG_INTERVAL_MS = 1_000L
+
     /** Latest requested rate class (50 / 59.94 / 60), 0 until measured. */
     @Volatile var lastRequestedRate: Float = 0f
         private set
@@ -94,14 +125,14 @@ object DisplayFrameRateMatcher {
         java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any, Player.Listener>())
 
     /**
-     * Mirrors Settings > Player > Match Frame Rate; MainActivity sets it from
-     * the preference. While false no attachment calls Surface.setFrameRate,
-     * so the app casts no refresh-rate vote at all (jonzey231/AerioTV-Android#168:
-     * with the setting off the matcher still voted CHANGE_FRAME_RATE_ALWAYS,
-     * and a measured rate that flapped between classes switched the mode
-     * over and over). Measuring keeps running for the format badge and
-     * Stream Info. Defaults to false, the preference's own default, so
-     * nothing votes before the stored value is known.
+     * Whether the vote runs: Settings > Player > Match Frame Rate is Follow
+     * System Setting or Always (MatchFrameRateMode.votes); MainActivity sets
+     * it from the preference. While false (Off) no attachment calls
+     * Surface.setFrameRate, so the app casts no refresh-rate vote at all
+     * (jonzey231/AerioTV-Android#168). Measuring keeps running for the format
+     * badge and Stream Info. Starts false so nothing votes before the stored
+     * value is known; the first value turns it on for the default, and the
+     * epoch bump makes that vote immediate.
      */
     @Volatile var userMatchEnabled: Boolean = false
         private set
@@ -131,6 +162,8 @@ object DisplayFrameRateMatcher {
                 votedSurfaces.toList().forEach(::clearVote)
                 votedSurfaces.clear()
                 Log.i(TAG, "[AerioFpsMatch] Match Frame Rate off: votes cleared")
+            } else {
+                Log.i(TAG, "[AerioFpsMatch] Match Frame Rate votes on (system or always)")
             }
         }
     }
@@ -188,22 +221,30 @@ object DisplayFrameRateMatcher {
         var paused = false
         var lastDeclared = 0f
         var seenEpoch = voteEpoch.get()
-        fun request(target: Float, fps: Float) {
-            val epoch = voteEpoch.get()
-            if (epoch != seenEpoch) {
-                seenEpoch = epoch
-                lastAppliedFps = 0f
-            }
-            if (!(matchRate && target > 0f && abs(target - lastAppliedFps) > 1.0f)) return
+        // Hysteresis state (see STABLE_CLASS_MS). Playback thread only,
+        // except the transition flag set from the application thread.
+        var tuneOpen = true
+        val newMediaItem = java.util.concurrent.atomic.AtomicBoolean(false)
+        var lastVoteAt = 0L
+        var candidate = 0f
+        var candidateSince = 0L
+        var lastHeldLogAt = 0L
+        fun f2(v: Float) = "%.2f".format(v)
+        fun vote(target: Float, fps: Float, source: String, why: String) {
             lastAppliedFps = target
             lastRequestedRate = target
-            // MainActivity's mode pin gates itself on the same setting.
+            lastVoteAt = android.os.SystemClock.elapsedRealtime()
+            tuneOpen = false
+            candidate = 0f
+            // MainActivity's mode pin gates itself on the same setting
+            // (Always only); it also records the rate for later.
             onRateRequested?.invoke(target)
             synchronized(voteLock) {
                 if (!userMatchEnabled) {
-                    Log.i(TAG, "[AerioFpsMatch] no vote for ${"%.2f".format(target)}: Match Frame Rate off")
+                    Log.i(TAG, "[AerioFpsMatch] no vote for ${f2(target)} (measured ${f2(fps)}, source=$source): Match Frame Rate off")
                     return
                 }
+                Log.i(TAG, "[AerioFpsMatch] vote ${f2(target)} (measured ${f2(fps)}, source=$source, $why)")
                 val surface = surfaceView.holder.surface
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     surface != null && surface.isValid
@@ -216,9 +257,86 @@ object DisplayFrameRateMatcher {
                         )
                     }.onSuccess {
                         votedSurfaces.add(surfaceView)
-                        Log.i(TAG, "setFrameRate(${"%.2f".format(target)}) for content ${"%.2f".format(fps)}fps strategy=ALWAYS")
+                        Log.i(TAG, "setFrameRate(${f2(target)}) for content ${f2(fps)}fps strategy=ALWAYS")
                     }
                 }
+            }
+        }
+        /** One measurement (declared or measured) for this frame. Decides
+         *  vote vs hold; see STABLE_CLASS_MS for the rule. */
+        fun consider(target: Float, fps: Float, source: String) {
+            if (!matchRate) return // phones / tablets: measure only
+            val now = android.os.SystemClock.elapsedRealtime()
+            val epoch = voteEpoch.get()
+            if (epoch != seenEpoch) {
+                // The setting changed: vote again at once.
+                seenEpoch = epoch
+                lastAppliedFps = 0f
+                tuneOpen = true
+                candidate = 0f
+            }
+            if (target <= 0f) {
+                // No class to request (24 on live, out of range).
+                if (candidate > 0f) {
+                    Log.i(TAG, "[AerioFpsMatch] measured ${f2(fps)} -> no class: held, candidate ${f2(candidate)} dropped after ${"%.1f".format((now - candidateSince) / 1000f)}s")
+                    candidate = 0f
+                }
+                return
+            }
+            if (lastAppliedFps > 0f && abs(target - lastAppliedFps) <= SAME_CLASS_FPS) {
+                // Snapped class unchanged: never re-vote.
+                if (candidate > 0f) {
+                    Log.i(TAG, "[AerioFpsMatch] measured ${f2(fps)} -> class ${f2(target)} (current): held, candidate ${f2(candidate)} dropped after ${"%.1f".format((now - candidateSince) / 1000f)}s")
+                    candidate = 0f
+                }
+                tuneOpen = false
+                return
+            }
+            if (tuneOpen) {
+                vote(target, fps, source, "first of tune")
+                return
+            }
+            if (candidate <= 0f || abs(target - candidate) > SAME_CLASS_FPS) {
+                if (candidate > 0f) {
+                    Log.i(TAG, "[AerioFpsMatch] candidate ${f2(candidate)} dropped after ${"%.1f".format((now - candidateSince) / 1000f)}s")
+                }
+                candidate = target
+                candidateSince = now
+                lastHeldLogAt = now
+                Log.i(TAG, "[AerioFpsMatch] measured ${f2(fps)} -> class ${f2(target)}: held (unstable 0.0s, current ${f2(lastAppliedFps)}, source=$source)")
+                return
+            }
+            val stableMs = now - candidateSince
+            if (stableMs < STABLE_CLASS_MS) {
+                if (now - lastHeldLogAt >= HELD_LOG_INTERVAL_MS) {
+                    lastHeldLogAt = now
+                    Log.i(TAG, "[AerioFpsMatch] measured ${f2(fps)} -> class ${f2(target)}: held (unstable ${"%.1f".format(stableMs / 1000f)}s)")
+                }
+                return
+            }
+            val sinceVote = now - lastVoteAt
+            if (sinceVote < MIN_CHANGE_INTERVAL_MS) {
+                if (now - lastHeldLogAt >= HELD_LOG_INTERVAL_MS) {
+                    lastHeldLogAt = now
+                    Log.i(TAG, "[AerioFpsMatch] measured ${f2(fps)} -> class ${f2(target)}: held (rate limit, ${"%.1f".format(sinceVote / 1000f)}s since last vote)")
+                }
+                return
+            }
+            vote(target, fps, source, "stable ${"%.1f".format(stableMs / 1000f)}s")
+        }
+        /** A new tune (new media item, or a timestamp jump): the next class
+         *  is voted at once. A jump within MIN_CHANGE_INTERVAL_MS of the
+         *  last vote does not reopen it, so a stream that keeps jumping
+         *  cannot bypass the rule. */
+        fun openTune(reason: String, force: Boolean) {
+            if (!matchRate) return
+            val sinceVote = android.os.SystemClock.elapsedRealtime() - lastVoteAt
+            candidate = 0f
+            if (force || lastVoteAt == 0L || sinceVote >= MIN_CHANGE_INTERVAL_MS) {
+                tuneOpen = true
+                Log.i(TAG, "[AerioFpsMatch] new tune ($reason)")
+            } else {
+                Log.i(TAG, "[AerioFpsMatch] $reason ${"%.1f".format(sinceVote / 1000f)}s after last vote: stability rule still applies")
             }
         }
         val listener = VideoFrameMetadataListener { presentationTimeUs, _, format, _ ->
@@ -237,38 +355,46 @@ object DisplayFrameRateMatcher {
                 deltasUs.clear()
                 lastPtsUs = -1L
             }
-            // VOD: a rate the container declares wins over measuring (owner
-            // direction 2026-11-14). Rendered timestamps are often whole
-            // milliseconds, which measured a 24/1 Matroska title at 23.976
-            // and switched the panel to 23.98 Hz; Apple TV plays it at 24.
-            // Format.frameRate comes from the MP4 sample table, an HLS
-            // FRAME-RATE, or a Matroska DefaultDuration
-            // (DeclaredRateExtractorsFactory). Live keeps measuring.
-            val declared = if (filmRate) FrameRateClass.declared(format.frameRate) else null
-            if (declared != null) {
-                if (abs(declared - contentFps.value) > 0.01f) contentFps.value = declared
-                val target = FrameRateClass.target(declared, filmRate) { has23976Mode(surfaceView) }
-                if (abs(declared - lastDeclared) > 0.001f) {
-                    lastDeclared = declared
-                    lastLoggedClass = if (target > 0f) target else Math.round(declared).toFloat()
-                    Log.i(TAG, "[AerioFpsMatch] declared ${"%.3f".format(declared)} (source=container) -> request ${"%.3f".format(target)}")
-                }
-                request(target, declared)
-                lastPtsUs = presentationTimeUs
-                return@VideoFrameMetadataListener
-            }
+            if (newMediaItem.getAndSet(false)) openTune("new media item", force = true)
             if (lastPtsUs >= 0L) {
                 val d = presentationTimeUs - lastPtsUs
                 if (d < 0L || d > 1_000_000L) {
                     deltasUs.clear() // stream discontinuity / channel flip
                     contentFps.value = 0f
                     lastLoggedClass = Float.NaN
+                    lastDeclared = 0f
+                    openTune("timestamp jump", force = false)
                 } else if (d in 4_000L..210_000L) {
                     deltasUs.addLast(d)
                     if (deltasUs.size > 60) deltasUs.removeFirst()
                 }
             }
             lastPtsUs = presentationTimeUs
+            // A rate the container declares wins over measuring (VOD owner
+            // direction 2026-11-14; live too since jonzey231/AerioTV-Android#168,
+            // where a measured rate wandering between classes switched the
+            // mode repeatedly). Rendered timestamps are often whole
+            // milliseconds, which measured a 24/1 Matroska title at 23.976
+            // and switched the panel to 23.98 Hz; Apple TV plays it at 24.
+            // Format.frameRate comes from the MP4 sample table, an HLS
+            // FRAME-RATE, or a Matroska DefaultDuration
+            // (DeclaredRateExtractorsFactory). Live MPEG-TS usually declares
+            // nothing and keeps measuring; a live declaration outside the
+            // 50 / 60 classes is ignored so it cannot stop matching.
+            val declared = FrameRateClass.declared(format.frameRate)?.takeIf {
+                filmRate || FrameRateClass.target(it, false) { false } > 0f
+            }
+            if (declared != null) {
+                if (abs(declared - contentFps.value) > 0.01f) contentFps.value = declared
+                val target = FrameRateClass.target(declared, filmRate) { has23976Mode(surfaceView) }
+                if (abs(declared - lastDeclared) > 0.001f) {
+                    lastDeclared = declared
+                    lastLoggedClass = if (target > 0f) target else Math.round(declared).toFloat()
+                    Log.i(TAG, "[AerioFpsMatch] declared ${"%.3f".format(declared)} (source=container) -> class ${"%.3f".format(target)}")
+                }
+                consider(target, declared, "container")
+                return@VideoFrameMetadataListener
+            }
             if (deltasUs.size >= 30) {
                 // Trimmed MEAN, not the median: some feeds carry PTS rounded
                 // to whole milliseconds (16 / 17 ms alternating at 59.94), and
@@ -313,15 +439,21 @@ object DisplayFrameRateMatcher {
                     // Always PTS-derived: this runs on the playback thread,
                     // where reading player.videoFormat throws a wrong-thread
                     // runtime check.
-                    Log.i(TAG, "[AerioFpsMatch] measured ${"%.3f".format(fps)} (n=${deltasUs.size}, source=pts)")
+                    Log.i(TAG, "[AerioFpsMatch] measured ${"%.3f".format(fps)} (n=${deltasUs.size}, source=pts) -> class ${"%.2f".format(cls)}")
                 }
-                request(target, fps)
+                consider(target, fps, "pts")
             }
         }
         val speedListener = object : Player.Listener {
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
                 val old = speed.getAndSet(playbackParameters.speed)
                 if (old != 1.0f && playbackParameters.speed == 1.0f) resetWindow.set(true)
+            }
+
+            // A channel change or a new title: the next class is voted at
+            // once (hysteresis applies within a tune only).
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                newMediaItem.set(true)
             }
         }
         runCatching { player.addListener(speedListener) }

@@ -2518,8 +2518,9 @@ private fun ExoTile(
                     setVideoFrameMetadataListener(tracer.frameMetadataListener())
                     // jonzey231/AerioTV-Android#168: Media3's default
                     // (ONLY_IF_SEAMLESS) votes a refresh rate on the tile's
-                    // SurfaceView. With Match Frame Rate off the app votes
-                    // nothing; with it on, tiles keep the default.
+                    // SurfaceView. With Match Frame Rate Off the app votes
+                    // nothing; Follow System Setting and Always keep the
+                    // default. Read at tile creation.
                     if (!com.aeriotv.android.feature.player.DisplayFrameRateMatcher.userMatchEnabled) {
                         setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
                     }

@@ -901,7 +901,8 @@ class MainActivity : ComponentActivity() {
 
     /** True while GH #40 matching is enabled in Settings. */
     private var matchContentResolutionEnabled = false
-    /** Android#134: refresh-rate matching, independent of resolution. */
+    /** Android#134: the app's own same-resolution mode pick, independent of
+     *  resolution. True only for Match Frame Rate = Always (#168). */
     private var matchFrameRateEnabled = false
     /** Non-zero once #40 switched the mode; cleared on restore. */
     private var resolutionModeApplied = false
@@ -958,8 +959,10 @@ class MainActivity : ComponentActivity() {
      *  3:2 cadence that reads as slow motion - Logan, Streamer 2026-09-02). */
     private fun onContentRateRequested(rate: Float) {
         lastContentRate = rate
-        // Android#134: gated by Match Frame Rate alone. The mode pick below
-        // keeps the current physical size, so this never changes resolution.
+        // Android#134: gated by Match Frame Rate alone (Always only; Follow
+        // System Setting leaves the switch to the framework-arbitrated vote,
+        // #168). The mode pick below keeps the current physical size, so
+        // this never changes resolution.
         if (!matchFrameRateEnabled || !isTelevisionDevice()) return
         // The player the matcher measured (VOD builds its own), else live.
         val player = com.aeriotv.android.feature.player.DisplayFrameRateMatcher.attachedPlayer
@@ -1223,11 +1226,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            appPreferences.matchFrameRate.collect { enabled ->
+            appPreferences.matchFrameRateMode.collect { mode ->
+                val enabled = mode == com.aeriotv.android.core.preferences.MatchFrameRateMode.ALWAYS
                 matchFrameRateEnabled = enabled
                 // jonzey231/AerioTV-Android#168: the Surface.setFrameRate vote
-                // follows the setting too (off clears any vote in place).
-                com.aeriotv.android.feature.player.DisplayFrameRateMatcher.setUserMatchEnabled(enabled)
+                // runs for Follow System Setting and Always, never for Off
+                // (switching to Off clears any vote in place).
+                com.aeriotv.android.feature.player.DisplayFrameRateMatcher.setUserMatchEnabled(mode.votes)
                 if (!enabled) {
                     restoreDisplayMode()
                     // Resolution matching survives on its own.
