@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.LibraryResult
@@ -95,20 +96,28 @@ class AerioMediaPlaybackService : MediaLibraryService() {
         // SkipIntervalsPlayer: seek back / forward from the notification, lock
         // screen, and Bluetooth follow Settings > Skip Intervals live (an
         // ExoPlayer's own increments are fixed when it is built).
-        mediaSession = MediaLibrarySession.Builder(
-            this,
-            SkipIntervalsPlayer(
-                player,
-                isHoldingForBuffer = { exoHolder.isHoldingForBuffer() },
-                onSessionStop = ::onSessionStop,
-                onSessionPause = exoHolder::onMediaSessionPause,
-                onSessionPlay = exoHolder::onMediaSessionPlay,
-                isTuneOwnedByHolder = exoHolder::isStreamUnavailable,
-            ),
-            LibraryCallback(),
-        )
+        mediaSession = MediaLibrarySession.Builder(this, sessionPlayerFor(player), LibraryCallback())
             .setSessionActivity(launchPi)
             .build()
+
+        // GH #178 (Z Fold 5, 2026-12-09): the holder builds a NEW ExoPlayer on
+        // every full rebuild (surface death, codec rebuild, black-screen
+        // recreate, a changed audio or buffer setting). The session stayed on
+        // the released one, so the notification and lock screen sat at NONE
+        // with a frozen position and media keys went to a dead player. Follow
+        // the holder's instance. Media3 removes its listener from the old
+        // wrapper (and through it from the old ExoPlayer) on setPlayer; the
+        // session, its token (Cast Connect), and Android Auto stay the same.
+        scope.launch {
+            exoHolder.playerInstance.collect { fresh ->
+                val session = mediaSession ?: return@collect
+                if (fresh == null) return@collect
+                val current = (session.player as? ForwardingPlayer)?.wrappedPlayer ?: session.player
+                if (current === fresh) return@collect
+                session.player = sessionPlayerFor(fresh)
+                android.util.Log.i(TAG, "[SESSION] media session now follows the rebuilt player")
+            }
+        }
 
         // Cast Connect (GH #33): hand this session's token to the receiver so a
         // sender casting to this Android TV sees live play/pause + now-playing
@@ -192,13 +201,25 @@ class AerioMediaPlaybackService : MediaLibraryService() {
             exoHolder.foregroundHold.collect { hold ->
                 if (hold != held) {
                     held = hold
+                    // Says what actually follows: the hold only stops IDLE
+                    // updates from reaching Media3, so ending it releases the
+                    // foreground only when Media3 then sees an idle player.
+                    val why = exoHolder.foregroundHoldReason
                     android.util.Log.i(
                         TAG,
-                        if (hold) {
-                            "[UNAVAILABLE] holder recovery pending; keeping the media service in the foreground " +
-                                "(${foregroundStateForLog()})"
-                        } else {
-                            "[UNAVAILABLE] holder recovery ended; releasing foreground (${foregroundStateForLog()})"
+                        when {
+                            hold ->
+                                "[UNAVAILABLE] holder recovery pending ($why); keeping the media service in the foreground " +
+                                    "(${foregroundStateForLog()})"
+                            why == "playback READY" ->
+                                "[UNAVAILABLE] holder recovery ended: playback READY; Media3 follows the playing session " +
+                                    "(${foregroundStateForLog()})"
+                            why.endsWith("media session pause") ->
+                                "[UNAVAILABLE] holder recovery ended: retry cancelled, session paused; the service stays " +
+                                    "as the paused session dictates (${foregroundStateForLog()})"
+                            else ->
+                                "[UNAVAILABLE] holder recovery ended ($why); Media3 decides the foreground from the " +
+                                    "player state (${foregroundStateForLog()})"
                         },
                     )
                 }
@@ -208,7 +229,7 @@ class AerioMediaPlaybackService : MediaLibraryService() {
                     if (exoHolder.foregroundHold.value || !skippedIdleUpdate) return@post
                     skippedIdleUpdate = false
                     if (session.player.playbackState == androidx.media3.common.Player.STATE_IDLE) {
-                        android.util.Log.i(TAG, "[UNAVAILABLE] recovery hold ended with the player idle; releasing foreground")
+                        android.util.Log.i(TAG, "[UNAVAILABLE] recovery hold ended with the player idle; handing the skipped idle update to Media3 (${foregroundStateForLog()})")
                         onUpdateNotification(session, false)
                     }
                 }
@@ -222,6 +243,19 @@ class AerioMediaPlaybackService : MediaLibraryService() {
                 .build(),
         )
     }
+
+    /** The session's view of a holder player: Skip Intervals increments plus
+     *  the session stop / pause / play hooks (GH #178), identical for the
+     *  first player and every rebuilt one. */
+    private fun sessionPlayerFor(player: androidx.media3.common.Player): SkipIntervalsPlayer =
+        SkipIntervalsPlayer(
+            player,
+            isHoldingForBuffer = { exoHolder.isHoldingForBuffer() },
+            onSessionStop = ::onSessionStop,
+            onSessionPause = exoHolder::onMediaSessionPause,
+            onSessionPlay = exoHolder::onMediaSessionPlay,
+            isTuneOwnedByHolder = exoHolder::isStreamUnavailable,
+        )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // A null intent is the system re-creating a sticky service after process
