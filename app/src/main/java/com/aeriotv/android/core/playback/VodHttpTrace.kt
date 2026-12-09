@@ -5,11 +5,20 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.ParserException
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.Util
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
+import androidx.media3.extractor.SniffFailure
+import androidx.media3.extractor.mp4.AtomSizeTooSmallSniffFailure
+import androidx.media3.extractor.mp4.IncorrectFragmentationSniffFailure
+import androidx.media3.extractor.mp4.NoDeclaredBrandSniffFailure
+import androidx.media3.extractor.mp4.UnsupportedBrandsSniffFailure
 import com.aeriotv.android.core.debug.LogSanitizer
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -36,6 +45,10 @@ import okhttp3.Response
  *   time to headers.
  * - `end`: bytes read on the connection, duration, and how it ended.
  * - `summary` on a playback error: every connection in order.
+ * - `[VOD-PARSE]` on a PARSING_* error ([logParseFailure]): the cause chain,
+ *   and for the last connection opened at offset 0 its status, Content-Type,
+ *   Content-Length, and first 16 bytes, so one exported log shows whether the
+ *   server sent media, an HTML/JSON page, or nothing.
  * URLs go through [LogSanitizer.maskStreamUrl]: no host, user, password,
  * token, id, or query value.
  */
@@ -47,8 +60,16 @@ class VodHttpTrace {
         val position: Long,
         val requestedLength: Long,
         val startMs: Long,
+        val maskedUrl: String,
     ) {
         @Volatile var status: Int = 0
+        // Written on the loader thread, read on the main thread by
+        // logParseFailure; each is a single volatile publish of an immutable
+        // value (head is always a fresh copy), so no lock is needed.
+        @Volatile var contentType: String? = null
+        @Volatile var contentLength: String? = null
+        @Volatile var head: ByteArray? = null
+        @Volatile var byte188: Int = -1
         @Volatile var expected: Long = C.LENGTH_UNSET.toLong()
         @Volatile var bytes: Long = 0L
         @Volatile var ended: String? = null
@@ -85,10 +106,20 @@ class VodHttpTrace {
         }
     }
 
+    /** The newest connection that opened at offset 0: the one whose first
+     *  bytes the extractor sniffed (or, for HLS, the newest playlist or
+     *  segment fetched whole). */
+    private fun lastHeadConn(): Conn? = synchronized(records) {
+        records.lastOrNull { it.position == 0L }
+    }
+
     // ---- data source side: offsets, bytes, how each connection ended ----
 
     private fun begin(spec: DataSpec): Conn {
-        val c = Conn(seq.incrementAndGet(), spec.position, spec.length, SystemClock.elapsedRealtime())
+        val c = Conn(
+            seq.incrementAndGet(), spec.position, spec.length, SystemClock.elapsedRealtime(),
+            LogSanitizer.maskStreamUrl(spec.uri.toString()),
+        )
         synchronized(records) {
             records.addLast(c)
             while (records.size > MAX_RECORDS) records.removeFirst()
@@ -127,6 +158,11 @@ class VodHttpTrace {
     private inner class TracedSource(private val inner: DataSource) : DataSource {
         private var conn: Conn? = null
 
+        // First-bytes capture for an open at offset 0: up to HEAD_BYTES copied
+        // out of the player's own read buffers, plus the byte at TS_SECOND_SYNC
+        // if the reads pass it. Loader thread only; published through Conn.
+        private var headBuf: ByteArray? = null
+
         override fun open(dataSpec: DataSpec): Long {
             val scheme = dataSpec.uri.scheme?.lowercase()
             if (scheme != "http" && scheme != "https") {
@@ -135,9 +171,11 @@ class VodHttpTrace {
             }
             val c = begin(dataSpec)
             conn = c
+            headBuf = null
             try {
                 val len = inner.open(dataSpec)
                 c.expected = len
+                noteResponse(c, dataSpec)
                 return len
             } catch (t: Throwable) {
                 end(c, "open-failed ${describe(t)}")
@@ -156,8 +194,10 @@ class VodHttpTrace {
                 throw t
             }
             if (n > 0) {
+                captureHead(c, buffer, offset, n)
                 c.bytes += n
             } else if (n == C.RESULT_END_OF_INPUT) {
+                if (headBuf != null && c.bytes == 0L) c.head = ByteArray(0)
                 val exp = c.expected
                 when {
                     exp < 0 -> end(c, "eof (length unknown)")
@@ -166,6 +206,31 @@ class VodHttpTrace {
                 }
             }
             return n
+        }
+
+        private fun noteResponse(c: Conn, spec: DataSpec) {
+            // Headers the open already received; a map lookup, no I/O.
+            runCatching {
+                val h = inner.responseHeaders
+                c.contentType = headerOf(h, "Content-Type")
+                c.contentLength = headerOf(h, "Content-Length")
+            }
+            if (spec.position == 0L) headBuf = ByteArray(HEAD_BYTES)
+        }
+
+        private fun captureHead(c: Conn, buffer: ByteArray, offset: Int, n: Int) {
+            val buf = headBuf ?: return
+            val start = c.bytes
+            if (start < HEAD_BYTES) {
+                val take = minOf(n.toLong(), HEAD_BYTES - start).toInt()
+                System.arraycopy(buffer, offset, buf, start.toInt(), take)
+                c.head = buf.copyOf(start.toInt() + take)
+            }
+            if (start <= TS_SECOND_SYNC && start + n > TS_SECOND_SYNC) {
+                c.byte188 = buffer[offset + (TS_SECOND_SYNC - start).toInt()].toInt() and 0xFF
+            }
+            // Past both marks: stop looking for the rest of this connection.
+            if (start + n > TS_SECOND_SYNC) headBuf = null
         }
 
         override fun addTransferListener(transferListener: TransferListener) {
@@ -179,6 +244,7 @@ class VodHttpTrace {
         override fun close() {
             val c = conn
             conn = null
+            headBuf = null
             try {
                 inner.close()
             } finally {
@@ -286,6 +352,153 @@ class VodHttpTrace {
     companion object {
         private const val TAG = "AerioTrace"
         private const val MAX_RECORDS = 64
+        private const val HEAD_BYTES = 16
+        private const val TS_SECOND_SYNC = 188L
+        private const val MAX_CAUSES = 6
+
+        private val PARSING_CODES = setOf(
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        )
+
+        /**
+         * `[VOD-PARSE]` lines for a PARSING_* playback error; any other error
+         * returns at once. Diagnostic only: never throws, changes nothing.
+         * Runs on the main thread; the connection fields it reads were
+         * published by the loader thread through volatile writes.
+         */
+        fun logParseFailure(player: Player, error: PlaybackException, screenKind: String) {
+            if (error.errorCode !in PARSING_CODES) return
+            runCatching { writeParseFailure(player, error, screenKind) }
+                .onFailure { Log.w(TAG, "[VOD-PARSE] diagnostics failed: ${it.javaClass.simpleName}") }
+        }
+
+        private fun writeParseFailure(player: Player, error: PlaybackException, screenKind: String) {
+            val local = player.currentMediaItem?.localConfiguration
+            val rawUrl = local?.uri?.toString()
+            val source = local?.let {
+                if (Util.inferContentTypeForUriAndMimeType(it.uri, it.mimeType) == C.CONTENT_TYPE_HLS) {
+                    "hls"
+                } else {
+                    "progressive"
+                }
+            } ?: "unknown"
+            Log.w(
+                TAG,
+                "[VOD-PARSE] ${error.errorCodeName} kind=${kindOf(rawUrl)} screen=$screenKind " +
+                    "source=$source url=${LogSanitizer.maskStreamUrl(rawUrl)}",
+            )
+
+            // Cause chain, outermost first; the guard stops a self-referencing chain.
+            var t: Throwable? = error
+            var i = 0
+            val seen = HashSet<Throwable>()
+            while (t != null && i < MAX_CAUSES && seen.add(t)) {
+                i++
+                Log.w(TAG, "[VOD-PARSE] cause $i ${t.javaClass.simpleName}: ${clean(t.message)}")
+                if (t is UnrecognizedInputFormatException) {
+                    // t.uri is deliberately not printed; the masked URL is above.
+                    val sniff = t.sniffFailures.joinToString(", ") { describeSniff(it) }
+                    Log.w(TAG, "[VOD-PARSE] sniff-failures ${if (sniff.isEmpty()) "none" else sniff}")
+                }
+                if (t is ParserException) {
+                    Log.w(
+                        TAG,
+                        "[VOD-PARSE] parser malformed=${t.contentIsMalformed} dataType=${t.dataType}",
+                    )
+                }
+                t = t.cause
+            }
+
+            val trace = forPlayer(player)
+            val c = trace?.lastHeadConn()
+            if (c == null) {
+                // Local file:// recordings and adopted players without a trace land here.
+                Log.w(TAG, "[VOD-PARSE] head none (no HTTP open at offset 0 traced)")
+                return
+            }
+            val head = c.head
+            val label = guess(head, c.byte188)
+            val hex = when {
+                head == null -> "not-read"
+                head.isEmpty() -> "empty"
+                // A JSON body can open with a credential field; its label is enough.
+                label == "json" -> "withheld"
+                else -> head.joinToString("") { String.format(java.util.Locale.US, "%02X", it) }
+            }
+            val exp = if (c.expected >= 0) c.expected.toString() else "unknown"
+            Log.w(
+                TAG,
+                "[VOD-PARSE] head #${c.seq} @0 status=${if (c.status > 0) c.status else "-"} " +
+                    "ct=${clean(c.contentType ?: "none")} cl=${c.contentLength ?: "none"} " +
+                    "open-len=$exp read=${c.bytes} first16=$hex guess=$label " +
+                    "url=${c.maskedUrl}",
+            )
+        }
+
+        /** Item kind from the playback URL's route words (the screen does not
+         *  pass its movie / episode / recording classification here). */
+        private fun kindOf(rawUrl: String?): String {
+            val u = rawUrl?.lowercase() ?: return "unknown"
+            return when {
+                u.startsWith("file:") || u.startsWith("content:") -> "local-recording"
+                "/recordings/" in u -> "recording"
+                "/timeshift/" in u || "/proxy/catchup/" in u -> "catchup"
+                "/episode" in u || "/series/" in u -> "episode"
+                "/movie" in u -> "movie"
+                else -> "unknown"
+            }
+        }
+
+        private fun clean(text: String?): String {
+            if (text.isNullOrEmpty()) return ""
+            return LogSanitizer.redact(LogSanitizer.maskUrlsIn(text)).take(300)
+        }
+
+        private fun describeSniff(f: SniffFailure): String = when (f) {
+            is UnsupportedBrandsSniffFailure ->
+                "UnsupportedBrands(major=${fourCc(f.majorBrand)} compatible=" +
+                    "${f.compatibleBrands.asList().joinToString("/") { fourCc(it) }})"
+            is AtomSizeTooSmallSniffFailure ->
+                "AtomSizeTooSmall(type=${fourCc(f.atomType)} size=${f.atomSize} min=${f.minimumHeaderSize})"
+            is IncorrectFragmentationSniffFailure ->
+                "IncorrectFragmentation(fileIsFragmented=${f.fileIsFragmented})"
+            is NoDeclaredBrandSniffFailure -> "NoDeclaredBrand"
+            else -> f.javaClass.simpleName
+        }
+
+        private fun fourCc(v: Int): String {
+            val chars = CharArray(4) { k -> ((v ushr (24 - 8 * k)) and 0xFF).toChar() }
+            return if (chars.all { it.code in 0x20..0x7E }) String(chars) else "0x%08X".format(v)
+        }
+
+        /** A short label for what the first bytes look like. */
+        private fun guess(head: ByteArray?, byte188: Int): String {
+            if (head == null) return "no-bytes-read"
+            if (head.isEmpty()) return "no-body"
+            fun u(k: Int) = if (k < head.size) head[k].toInt() and 0xFF else -1
+            if (u(0) == 0x1A && u(1) == 0x45 && u(2) == 0xDF && u(3) == 0xA3) return "matroska/ebml"
+            if (head.size >= 8 && String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp") return "mp4"
+            if (u(0) == 0x47) {
+                return when (byte188) {
+                    0x47 -> "mpeg-ts"
+                    -1 -> "mpeg-ts?(byte188-not-read)"
+                    else -> "mpeg-ts?(no-sync-at-188)"
+                }
+            }
+            // Skip a UTF-8 byte order mark and leading whitespace for text checks.
+            var k = if (u(0) == 0xEF && u(1) == 0xBB && u(2) == 0xBF) 3 else 0
+            while (k < head.size && u(k) in setOf(0x20, 0x09, 0x0A, 0x0D)) k++
+            val text = String(head, k, head.size - k, Charsets.ISO_8859_1)
+            return when {
+                text.startsWith("#EXTM3U") -> "hls-playlist"
+                text.startsWith("<") -> "text/html-or-xml"
+                text.startsWith("{") || text.startsWith("[") -> "json"
+                else -> "unknown"
+            }
+        }
 
         // The phone mini (PhoneVodMini) hands a running player to a new
         // screen; the trace stays with the player that owns the factory.
@@ -298,3 +511,7 @@ class VodHttpTrace {
         fun forPlayer(player: Player): VodHttpTrace? = synchronized(byPlayer) { byPlayer[player] }
     }
 }
+
+/** Case-insensitive header lookup; OkHttp lowercases names, others may not. */
+private fun headerOf(headers: Map<String, List<String>>, name: String): String? =
+    headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
