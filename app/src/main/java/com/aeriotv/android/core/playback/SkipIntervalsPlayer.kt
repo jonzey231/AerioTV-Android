@@ -15,12 +15,54 @@ import com.aeriotv.android.core.ui.SkipIntervals
  * [isHoldingForBuffer] reports a resume gate or audio-only hold, which drops
  * playWhenReady only to fill the buffer. The session then sees playWhenReady
  * true and STATE_BUFFERING, so Cast senders, the notification, and the system
- * media controls show buffering, not paused. Everything else passes through.
+ * media controls show buffering, not paused.
+ *
+ * GH #178 follow-up: session STOP, PAUSE, and PLAY (notification, lock screen,
+ * Bluetooth, the launcher's media card, `cmd media_session dispatch`) arrive
+ * here and never pass through [AerioExoPlayerHolder]. [onSessionStop] replaces
+ * the raw player stop with the app's own close, [onSessionPause] runs before a
+ * pause reaches the player, and [onSessionPlay] may consume a play (returns
+ * true) when the holder tunes instead. Everything else passes through.
  */
 class SkipIntervalsPlayer(
     player: Player,
     private val isHoldingForBuffer: () -> Boolean = { false },
+    private val onSessionStop: (() -> Unit)? = null,
+    private val onSessionPause: () -> Unit = {},
+    private val onSessionPlay: () -> Boolean = { false },
+    /** True when the holder owns the next tune, so a session prepare of the
+     *  (empty) playlist is skipped: it would only drive the player to ENDED. */
+    private val isTuneOwnedByHolder: () -> Boolean = { false },
 ) : ForwardingPlayer(player) {
+
+    override fun stop() {
+        val hook = onSessionStop
+        if (hook != null) hook() else super.stop()
+    }
+
+    override fun pause() {
+        onSessionPause()
+        super.pause()
+    }
+
+    override fun play() {
+        if (onSessionPlay()) return
+        super.play()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (playWhenReady) {
+            if (onSessionPlay()) return
+        } else {
+            onSessionPause()
+        }
+        super.setPlayWhenReady(playWhenReady)
+    }
+
+    override fun prepare() {
+        if (isTuneOwnedByHolder()) return
+        super.prepare()
+    }
 
     override fun getSeekBackIncrement(): Long = SkipIntervals.backMs
 

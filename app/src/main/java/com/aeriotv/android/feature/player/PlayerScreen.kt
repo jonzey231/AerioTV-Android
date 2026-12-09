@@ -3306,21 +3306,22 @@ private fun StreamUnavailableCard(
 ) {
     var unavailableRetrySerial by unavailableRetrySerialState
     val lastErrorText by exoHolder.lastErrorText.collectAsStateWithLifecycle()
-    var retryCountdown by remember { mutableIntStateOf(0) }
+    // GH #178: the holder owns the flat 5 s countdown and the retry, so it
+    // keeps running while the activity is stopped (a composable loop did
+    // not). The card only shows it.
+    val retryCountdown by exoHolder.unavailableRetryCountdown.collectAsStateWithLifecycle()
     var reconnecting by remember { mutableStateOf(false) }
-    LaunchedEffect(unavailableRetrySerial) {
-        reconnecting = false
-        // Flat 5s between every auto-retry (Archie, 2026-07-12).
-        var remaining = 5
-        while (remaining > 0) {
-            retryCountdown = remaining
-            kotlinx.coroutines.delay(1_000)
-            remaining -= 1
+    var lastSeenCountdown by remember { mutableIntStateOf(0) }
+    LaunchedEffect(retryCountdown) {
+        if (retryCountdown > 0) {
+            reconnecting = false
+        } else if (lastSeenCountdown == 1) {
+            // The holder's countdown just ran out and it is retrying: same
+            // "Reconnecting…" line and TV chrome re-summon as the old loop.
+            reconnecting = true
+            unavailableRetrySerial += 1
         }
-        retryCountdown = 0
-        reconnecting = true
-        unavailableRetrySerial += 1
-        exoHolder.retryUnavailable()
+        lastSeenCountdown = retryCountdown
     }
     Column(
         modifier = Modifier
