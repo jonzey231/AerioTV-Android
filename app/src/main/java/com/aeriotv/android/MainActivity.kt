@@ -970,7 +970,10 @@ class MainActivity : ComponentActivity() {
         if (!player.playWhenReady) return
         val disp = currentDisplay() ?: return
         val current = disp.mode ?: return
-        if (kotlin.math.abs(current.refreshRate - rate) <= 0.5f) return
+        // The request is a snapped standard rate (50 / 59.94 / 60), so 60 vs
+        // 59.94 is a real difference: a 0.5 tolerance left a 59.94 request
+        // sitting on the 60 Hz mode.
+        if (kotlin.math.abs(current.refreshRate - rate) <= 0.03f) return
         // Too soon after the resolution switch: defer, never drop (the
         // Streamer measured 50 fps 2.93s after the 2160p switch and the
         // request was lost to a 3s guard).
