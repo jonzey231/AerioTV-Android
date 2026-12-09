@@ -404,9 +404,14 @@ class CastNotificationController @Inject constructor(
         } else {
             "Casting disconnected"
         }
-        val body = buildString {
-            if (!end.contentTitle.isNullOrBlank()) append("${end.contentTitle} stopped. ")
-            append("The connection to the TV was lost. Open AerioTV to cast again.")
+        // Same facts as the in-app message: after a lost link the TV can keep
+        // playing (Wi-Fi loss, Z Fold 5 to Google TV Streamer, 2026-12-09), so
+        // only a receiver that stopped (2055) is described as stopped.
+        val tv = if (end.deviceName.isNullOrBlank()) "the TV" else end.deviceName
+        val body = if (end.receiverStopped) {
+            "AerioTV on $tv stopped. Open AerioTV to cast again."
+        } else {
+            "The connection to $tv was lost. It may still be playing on the TV. Open AerioTV to cast again."
         }
         val notif = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)

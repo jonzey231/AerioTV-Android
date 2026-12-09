@@ -1007,7 +1007,12 @@ class AerioCastSender @Inject constructor(
      *  it (network loss, receiver died). CastNotificationController renders it
      *  as a heads-up notification so a backgrounded phone still tells the user
      *  why the TV fell back to the idle screen. */
-    data class InvoluntaryEnd(val deviceName: String?, val contentTitle: String?)
+    data class InvoluntaryEnd(
+        val deviceName: String?,
+        val contentTitle: String?,
+        /** The receiver app stopped (2055); otherwise the link dropped. */
+        val receiverStopped: Boolean = false,
+    )
     private val _involuntaryEnd = kotlinx.coroutines.flow.MutableSharedFlow<InvoluntaryEnd>(extraBufferCapacity = 4)
     val involuntaryEnd: kotlinx.coroutines.flow.SharedFlow<InvoluntaryEnd> = _involuntaryEnd
 
@@ -1072,7 +1077,7 @@ class AerioCastSender @Inject constructor(
                 val what = _content.value?.title
                 Log.w(TAG, "cast session ended involuntarily: error=$error " +
                     castStatusMeaning(error))
-                _involuntaryEnd.tryEmit(InvoluntaryEnd(device, what))
+                _involuntaryEnd.tryEmit(InvoluntaryEnd(device, what, receiverStopped = error == 2055))
                 // Same words as AerioTV for Apple, by end reason. 2055: the
                 // receiver app stopped (closed on the TV, or replaced), so
                 // nothing plays there. Anything else is the link dropping,
