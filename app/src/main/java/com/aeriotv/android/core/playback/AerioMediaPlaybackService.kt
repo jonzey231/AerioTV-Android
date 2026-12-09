@@ -63,6 +63,8 @@ class AerioMediaPlaybackService : MediaLibraryService() {
     @Inject lateinit var profileManager: com.aeriotv.android.core.profiles.ProfileManager
     @Inject lateinit var castReceiver: com.aeriotv.android.core.cast.AerioCastReceiverController
     @Inject lateinit var castSender: com.aeriotv.android.core.cast.AerioCastSender
+    @Inject lateinit var exoWindowState: com.aeriotv.android.feature.player.ExoWindowState
+    @Inject lateinit var miniPlayerSession: com.aeriotv.android.feature.miniplayer.MiniPlayerSession
 
     private var mediaSession: MediaLibrarySession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -93,7 +95,18 @@ class AerioMediaPlaybackService : MediaLibraryService() {
         // SkipIntervalsPlayer: seek back / forward from the notification, lock
         // screen, and Bluetooth follow Settings > Skip Intervals live (an
         // ExoPlayer's own increments are fixed when it is built).
-        mediaSession = MediaLibrarySession.Builder(this, SkipIntervalsPlayer(player) { exoHolder.isHoldingForBuffer() }, LibraryCallback())
+        mediaSession = MediaLibrarySession.Builder(
+            this,
+            SkipIntervalsPlayer(
+                player,
+                isHoldingForBuffer = { exoHolder.isHoldingForBuffer() },
+                onSessionStop = ::onSessionStop,
+                onSessionPause = exoHolder::onMediaSessionPause,
+                onSessionPlay = exoHolder::onMediaSessionPlay,
+                isTuneOwnedByHolder = exoHolder::isStreamUnavailable,
+            ),
+            LibraryCallback(),
+        )
             .setSessionActivity(launchPi)
             .build()
 
@@ -169,7 +182,26 @@ class AerioMediaPlaybackService : MediaLibraryService() {
         // hold drops right before the retry's playUrl, and the check must see
         // the state after it (BUFFERING keeps Media3's own path).
         scope.launch {
+            // Logged on every transition, not only when Media3 asks: on the
+            // Z Fold 5 (2026-12-09) Media3 never consulted onUpdateNotification
+            // (the session is not added to its notification manager until a
+            // controller binds the service), so the foreground came from
+            // onStartCommand and the old lines inside onUpdateNotification
+            // never printed. These say which mechanism is in charge.
+            var held = false
             exoHolder.foregroundHold.collect { hold ->
+                if (hold != held) {
+                    held = hold
+                    android.util.Log.i(
+                        TAG,
+                        if (hold) {
+                            "[UNAVAILABLE] holder recovery pending; keeping the media service in the foreground " +
+                                "(${foregroundStateForLog()})"
+                        } else {
+                            "[UNAVAILABLE] holder recovery ended; releasing foreground (${foregroundStateForLog()})"
+                        },
+                    )
+                }
                 if (hold || !skippedIdleUpdate) return@collect
                 mainHandler.post {
                     val session = mediaSession ?: return@post
@@ -257,6 +289,62 @@ class AerioMediaPlaybackService : MediaLibraryService() {
             return
         }
         super.onUpdateNotification(session, startInForegroundRequired)
+    }
+
+    /** Media3 tracking, the service's foreground state, and the player state,
+     *  for the hold log lines. */
+    private fun foregroundStateForLog(): String {
+        val session = mediaSession
+        val tracked = session != null && isSessionAdded(session)
+        val fg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            (foregroundServiceType != 0).toString()
+        } else {
+            "unknown"
+        }
+        val state = when (session?.player?.playbackState) {
+            androidx.media3.common.Player.STATE_IDLE -> "IDLE"
+            androidx.media3.common.Player.STATE_BUFFERING -> "BUFFERING"
+            androidx.media3.common.Player.STATE_READY -> "READY"
+            androidx.media3.common.Player.STATE_ENDED -> "ENDED"
+            else -> "none"
+        }
+        return "media3Notification=$tracked foreground=$fg player=$state"
+    }
+
+    /**
+     * GH #178 follow-up. A media session STOP (notification, lock screen,
+     * Bluetooth, the launcher's media card, `cmd media_session dispatch stop`)
+     * used to stop the raw ExoPlayer under the holder. Z Fold 5, 14:33:08:
+     * it landed during the auto-retry's tune, the player went IDLE with no
+     * error, nothing cleaned up, the notification stayed about 95 s until
+     * the X, and the reopened player was black with no card. It now runs the
+     * player X's teardown (the mini X's when the mini was up), so the end
+     * state matches a user close.
+     */
+    private fun onSessionStop() {
+        val mode = exoWindowState.mode.value
+        android.util.Log.i(TAG, "[SESSION] media session stop; closing playback (window=$mode)")
+        // Logs the retry cancel under this name before stop() would.
+        exoHolder.onMediaSessionStop(
+            exitPlayer = mode == com.aeriotv.android.feature.player.ExoWindowState.Mode.Fullscreen,
+        )
+        if (com.aeriotv.android.feature.player.RadioMode.isActive) {
+            // Radio Mode's own stop (the notification's Stop button) already
+            // tears down the holder, the window, and this service.
+            com.aeriotv.android.feature.player.RadioMode.stop(this, "media session stop")
+            return
+        }
+        runCatching { miniPlayerSession.dismiss() }
+        runCatching { exoWindowState.hide() }
+        runCatching { exoHolder.stop() }
+        if (mode == com.aeriotv.android.feature.player.ExoWindowState.Mode.Mini) {
+            // The mini X's Keep Recent Channels Live decision. The full-screen
+            // player makes its own when the exit pops it.
+            runCatching { timeshiftController.onMiniClosed("media session stop") }
+        }
+        // Posted: this runs inside the session's own command dispatch, and
+        // stopping the service releases the session.
+        mainHandler.post { stop(applicationContext) }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

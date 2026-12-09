@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -1873,6 +1874,8 @@ class AerioExoPlayerHolder @Inject constructor(
     private fun clearFailureOnRecovery(why: String) {
         // A recovered stream starts the next outage's attempt count at 1.
         if (!_streamUnavailable.value) unavailableAutoRetryAttempts = 0
+        // Playing again: an earlier media session pause no longer applies.
+        pausedBySession = false
         val id = _failedChannelId.value ?: return
         if (_streamUnavailable.value) return
         _failedChannelId.value = null
@@ -2062,6 +2065,58 @@ class AerioExoPlayerHolder @Inject constructor(
             .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
     }.getOrDefault(false)
 
+    // ---- media session commands (GH #178 follow-up) ----
+    // Notification, lock screen, Bluetooth, the launcher's media card, and
+    // `cmd media_session dispatch` reach the shared ExoPlayer through the
+    // MediaSession's SkipIntervalsPlayer, never through this holder. A session
+    // STOP during the retry's tune (Z Fold 5, 14:33:08) left the player IDLE
+    // with no error, so nothing re-armed and nothing cleaned up: black player,
+    // no card, notification up until the X. The service routes those commands
+    // here.
+
+    /** Set by a media session pause; cleared by a session play, an in-app
+     *  resume, real playback, a stop, or a new stream. While set, a failure
+     *  does not arm the auto-retry: a paused session must not start playing
+     *  by itself. */
+    private var pausedBySession = false
+
+    private val _sessionStopExits = kotlinx.coroutines.channels.Channel<Unit>(
+        kotlinx.coroutines.channels.Channel.CONFLATED,
+    )
+    /** A media session STOP closed the full-screen player while it was up;
+     *  MainActivity leaves the player route the way the X does. Buffered, so
+     *  a stop in the background is applied when the app comes back. */
+    val sessionStopExits: kotlinx.coroutines.flow.Flow<Unit> = _sessionStopExits.receiveAsFlow()
+
+    /** A media session STOP is about to close playback (the service runs the
+     *  X-close teardown next). Cancels a pending retry under its own name. */
+    fun onMediaSessionStop(exitPlayer: Boolean) {
+        cancelUnavailableRetry("media session stop")
+        if (exitPlayer) _sessionStopExits.trySend(Unit)
+    }
+
+    /** A media session PAUSE: a pending retry would start playback the
+     *  user just paused, so it is cancelled; Play (or Retry Now) tunes again. */
+    fun onMediaSessionPause() {
+        pausedBySession = true
+        cancelUnavailableRetry("media session pause")
+    }
+
+    /** A media session PLAY. Returns true when it was consumed: on Channel
+     *  Unavailable the player holds no media item, so the play becomes a
+     *  normal retry instead of preparing an empty playlist. */
+    fun onMediaSessionPlay(): Boolean {
+        pausedBySession = false
+        if (!_streamUnavailable.value) return false
+        Log.i(TAG, "[UNAVAILABLE] media session play on Channel Unavailable; retrying now")
+        retryUnavailable()
+        return true
+    }
+
+    /** True while Channel Unavailable stands (the player then has no media
+     *  item to prepare). */
+    fun isStreamUnavailable(): Boolean = _streamUnavailable.value
+
     /** Task #150: manual retry for the unavailable overlay (and the
      *  connection-limit notice's re-tune). A pending countdown is dropped and
      *  the retry runs once, now. */
@@ -2093,6 +2148,7 @@ class AerioExoPlayerHolder @Inject constructor(
         // Restore the id stop() cleared BEFORE the rebuild hook reads it.
         val channelId = currentChannelIdForRebuild ?: currentChannelId ?: reconnectChannelId
         channelId?.let { currentChannelIdForRebuild = it }
+        val failureText = _lastErrorText.value
         _streamUnavailable.value = false
         _lastErrorText.value = null
         noDataHealAttempts = 0
@@ -2105,6 +2161,13 @@ class AerioExoPlayerHolder @Inject constructor(
                     // rebuild was on the network ends this retry.
                     if (generation != unavailableRetryGeneration) {
                         Log.i(TAG, "[UNAVAILABLE] retry dropped: session changed during url rebuild")
+                        // A media session pause is not a close: the channel is
+                        // still down, so put the card (and its Retry) back
+                        // instead of leaving a black player with no card.
+                        if (pausedBySession && lastPlayUrl == null) {
+                            _lastErrorText.value = failureText
+                            _streamUnavailable.value = true
+                        }
                         return@withContext
                     }
                     releaseRetryForegroundHold()
@@ -4672,6 +4735,8 @@ class AerioExoPlayerHolder @Inject constructor(
         // never resurrect a session that was ended. Before the null-player
         // guard, since the retry needs no player to be armed.
         cancelUnavailableRetry("stop")
+        // A stopped session has nothing left to keep paused.
+        pausedBySession = false
         val p = player ?: return
         resetForceHlsCushion("stop")
         _pipelineLabel.value = null
@@ -4722,6 +4787,9 @@ class AerioExoPlayerHolder @Inject constructor(
         if (paused) {
             if (resumeGateActive) clearResumeGateSilently()
             if (audioOnlyHoldActive) endAudioOnlyHold("viewer pause", resume = false)
+        } else {
+            // An in-app resume ends a media session pause.
+            pausedBySession = false
         }
         player?.playWhenReady = !paused
     }
@@ -5785,10 +5853,18 @@ class AerioExoPlayerHolder @Inject constructor(
         // A catch-up replay shows its own card with no auto-retry; keep it so.
         val wasCatchup = isCatchup
         val reason = _lastErrorText.value ?: "unknown"
+        // Read before stop(), which clears it.
+        val sessionPaused = pausedBySession
         // stop() cancels any pending retry (it is also the user's close), so
         // the countdown is armed after it.
         stop()
-        if (!wasCatchup) armUnavailableRetry(reason)
+        if (wasCatchup) return
+        if (sessionPaused) {
+            // The card's Retry Now and a media session Play still retry.
+            Log.i(TAG, "[UNAVAILABLE] auto-retry not armed: playback was paused from the media session")
+            return
+        }
+        armUnavailableRetry(reason)
     }
 
     /** Last-resort black-screen heal: full player teardown + rebuild + replay.
@@ -5867,6 +5943,8 @@ class AerioExoPlayerHolder @Inject constructor(
         // Any tune (channel change, catch-up, adopted live, the retry's own
         // playUrl) supersedes a pending Channel Unavailable countdown.
         cancelUnavailableRetry("new tune")
+        // A tune is a request to play.
+        pausedBySession = false
         _streamUnavailable.value = false
         _lastErrorText.value = null
         _connectionLimit.value = null

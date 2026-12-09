@@ -1367,6 +1367,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // GH #178 follow-up: a media session STOP (notification, lock screen,
+        // Bluetooth) closed the full-screen player, possibly while the app
+        // was in the background. Leave the player route the way the chrome X
+        // does, so the app never comes back to a black player with no card.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                exoHolder.sessionStopExits.collect {
+                    deepLinkTarget.value = DeepLinkTarget.ExitPlayer
+                }
+            }
+        }
         // Multiview over Cast Connect: the receiver already staged the
         // channels; navigate to Multiview. No-op off Android TV.
         lifecycleScope.launch {
