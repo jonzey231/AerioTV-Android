@@ -1225,6 +1225,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             appPreferences.matchFrameRate.collect { enabled ->
                 matchFrameRateEnabled = enabled
+                // jonzey231/AerioTV-Android#168: the Surface.setFrameRate vote
+                // follows the setting too (off clears any vote in place).
+                com.aeriotv.android.feature.player.DisplayFrameRateMatcher.setUserMatchEnabled(enabled)
                 if (!enabled) {
                     restoreDisplayMode()
                     // Resolution matching survives on its own.

@@ -94,6 +94,62 @@ object DisplayFrameRateMatcher {
         java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any, Player.Listener>())
 
     /**
+     * Mirrors Settings > Player > Match Frame Rate; MainActivity sets it from
+     * the preference. While false no attachment calls Surface.setFrameRate,
+     * so the app casts no refresh-rate vote at all (jonzey231/AerioTV-Android#168:
+     * with the setting off the matcher still voted CHANGE_FRAME_RATE_ALWAYS,
+     * and a measured rate that flapped between classes switched the mode
+     * over and over). Measuring keeps running for the format badge and
+     * Stream Info. Defaults to false, the preference's own default, so
+     * nothing votes before the stored value is known.
+     */
+    @Volatile var userMatchEnabled: Boolean = false
+        private set
+
+    /** Guards [userMatchEnabled] against a vote in flight on the playback
+     *  thread, so turning the setting off can never be followed by a late
+     *  vote that outlives the clear. */
+    private val voteLock = Any()
+
+    /** Bumped on every setting change; each attachment re-requests its rate
+     *  on the next frame after a bump (so turning the setting on votes
+     *  without waiting for the rate to change). */
+    private val voteEpoch = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Surfaces that currently carry a vote from this matcher. */
+    private val votedSurfaces: MutableSet<SurfaceView> =
+        java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+
+    /** Apply the Match Frame Rate setting. Turning it off clears every vote
+     *  this matcher cast; the window's mode pin is MainActivity's to drop. */
+    fun setUserMatchEnabled(enabled: Boolean) {
+        synchronized(voteLock) {
+            if (userMatchEnabled == enabled) return
+            userMatchEnabled = enabled
+            voteEpoch.incrementAndGet()
+            if (!enabled) {
+                votedSurfaces.toList().forEach(::clearVote)
+                votedSurfaces.clear()
+                Log.i(TAG, "[AerioFpsMatch] Match Frame Rate off: votes cleared")
+            }
+        }
+    }
+
+    private fun clearVote(surfaceView: SurfaceView?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val surface = surfaceView?.holder?.surface
+        if (surface != null && surface.isValid) {
+            runCatching {
+                surface.setFrameRate(
+                    0f,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
+                )
+            }
+        }
+    }
+
+    /**
      * Start measuring [player]'s frame rate and request a refresh-rate match on
      * [surfaceView]'s Surface (framework arbitrates via the user's OS Match
      * content frame rate setting). Returns an opaque handle to pass back to
@@ -131,23 +187,37 @@ object DisplayFrameRateMatcher {
         val resetWindow = java.util.concurrent.atomic.AtomicBoolean(false)
         var paused = false
         var lastDeclared = 0f
+        var seenEpoch = voteEpoch.get()
         fun request(target: Float, fps: Float) {
+            val epoch = voteEpoch.get()
+            if (epoch != seenEpoch) {
+                seenEpoch = epoch
+                lastAppliedFps = 0f
+            }
             if (!(matchRate && target > 0f && abs(target - lastAppliedFps) > 1.0f)) return
             lastAppliedFps = target
             lastRequestedRate = target
+            // MainActivity's mode pin gates itself on the same setting.
             onRateRequested?.invoke(target)
-            val surface = surfaceView.holder.surface
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                surface != null && surface.isValid
-            ) {
-                runCatching {
-                    surface.setFrameRate(
-                        target,
-                        Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                        Surface.CHANGE_FRAME_RATE_ALWAYS,
-                    )
-                }.onSuccess {
-                    Log.i(TAG, "setFrameRate(${"%.2f".format(target)}) for content ${"%.2f".format(fps)}fps strategy=ALWAYS")
+            synchronized(voteLock) {
+                if (!userMatchEnabled) {
+                    Log.i(TAG, "[AerioFpsMatch] no vote for ${"%.2f".format(target)}: Match Frame Rate off")
+                    return
+                }
+                val surface = surfaceView.holder.surface
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    surface != null && surface.isValid
+                ) {
+                    runCatching {
+                        surface.setFrameRate(
+                            target,
+                            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                            Surface.CHANGE_FRAME_RATE_ALWAYS,
+                        )
+                    }.onSuccess {
+                        votedSurfaces.add(surfaceView)
+                        Log.i(TAG, "setFrameRate(${"%.2f".format(target)}) for content ${"%.2f".format(fps)}fps strategy=ALWAYS")
+                    }
                 }
             }
         }
@@ -291,17 +361,9 @@ object DisplayFrameRateMatcher {
             runCatching { player?.clearVideoFrameMetadataListener(l) }
             speedListeners.remove(l)?.let { sl -> runCatching { player?.removeListener(sl) } }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val surface = surfaceView?.holder?.surface
-            if (surface != null && surface.isValid) {
-                runCatching {
-                    surface.setFrameRate(
-                        0f,
-                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
-                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
-                    )
-                }
-            }
+        synchronized(voteLock) {
+            surfaceView?.let { votedSurfaces.remove(it) }
+            clearVote(surfaceView)
         }
     }
 }
