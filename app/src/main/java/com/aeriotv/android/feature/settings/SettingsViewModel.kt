@@ -452,10 +452,12 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { prefs.setMatchContentResolution(value) }
     }
 
-    /** Android#134: refresh-rate matching, independent of resolution. */
-    val matchFrameRate: Flow<Boolean> = prefs.matchFrameRate
-    fun setMatchFrameRate(value: Boolean) {
-        viewModelScope.launch { prefs.setMatchFrameRate(value) }
+    /** Android#134 / #168: refresh-rate matching (Off, Follow System
+     *  Setting, Always), independent of resolution. */
+    val matchFrameRateMode: Flow<com.aeriotv.android.core.preferences.MatchFrameRateMode> =
+        prefs.matchFrameRateMode
+    fun setMatchFrameRateMode(mode: com.aeriotv.android.core.preferences.MatchFrameRateMode) {
+        viewModelScope.launch { prefs.setMatchFrameRateMode(mode) }
     }
 
     fun setRemoteControlMap(map: com.aeriotv.android.core.remote.RemoteControlMap) {

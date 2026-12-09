@@ -29,6 +29,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -884,16 +885,37 @@ class AppPreferences @Inject constructor(
     }
 
     /**
-     * Android#134: switch the display's refresh rate to the measured content
-     * rate (50 / 59.94 / 60 class) while keeping the CURRENT resolution.
-     * Independent of [matchContentResolution]. Before 0.5.12 the rate switch
-     * only ran as part of resolution matching, so an unset key inherits that
-     * toggle and existing users keep exactly what they had. Device-local.
+     * Match Frame Rate, three options (jonzey231/AerioTV-Android#168); see
+     * [MatchFrameRateMode]. Stored in [KEY_MATCH_FRAME_RATE_MODE]; while that
+     * is unset the mode is derived from the older boolean
+     * [KEY_MATCH_FRAME_RATE] (Android#134), which itself inherited
+     * [matchContentResolution] when unset, so no install changes behavior on
+     * upgrade ([MatchFrameRateMode.resolve]). Device-local, not per profile,
+     * and not in the sync catalog.
+     */
+    val matchFrameRateMode: Flow<MatchFrameRateMode> =
+        scopedData.map {
+            MatchFrameRateMode.resolve(
+                storedMode = it[KEY_MATCH_FRAME_RATE_MODE],
+                legacyMatchFrameRate = it[KEY_MATCH_FRAME_RATE],
+                matchContentResolution = it[KEY_MATCH_CONTENT_RESOLUTION],
+            )
+        }.distinctUntilChanged()
+
+    /**
+     * Android#134: true when the app also picks a same-resolution display
+     * mode at the content rate ([MatchFrameRateMode.ALWAYS]).
      */
     val matchFrameRate: Flow<Boolean> =
-        scopedData.map { it[KEY_MATCH_FRAME_RATE] ?: it[KEY_MATCH_CONTENT_RESOLUTION] ?: false }
-    suspend fun setMatchFrameRate(value: Boolean) {
-        store.edit { it[KEY_MATCH_FRAME_RATE] = value }
+        matchFrameRateMode.map { it == MatchFrameRateMode.ALWAYS }.distinctUntilChanged()
+
+    /** Writes the new key, and keeps the old boolean in step so a build
+     *  that only knows the boolean still reads Always as on. */
+    suspend fun setMatchFrameRateMode(mode: MatchFrameRateMode) {
+        store.edit {
+            it[KEY_MATCH_FRAME_RATE_MODE] = mode.wire
+            it[KEY_MATCH_FRAME_RATE] = mode == MatchFrameRateMode.ALWAYS
+        }
     }
 
     /**
@@ -3109,6 +3131,8 @@ class AppPreferences @Inject constructor(
         val KEY_DVR_SORT_ORDER = stringPreferencesKey("dvr_sort_order")
         val KEY_MATCH_CONTENT_RESOLUTION = booleanPreferencesKey("match_content_resolution")
         val KEY_MATCH_FRAME_RATE = booleanPreferencesKey("match_frame_rate")
+        /** jonzey231/AerioTV-Android#168: "off" | "system" | "always". */
+        val KEY_MATCH_FRAME_RATE_MODE = stringPreferencesKey("match_frame_rate_mode")
         val KEY_AUTO_RECOVER_FROZEN_STREAMS =
             booleanPreferencesKey("app_behaviors_auto_recover_frozen_streams")
         // Player Info Card element toggles (App Behaviors); device-local.
