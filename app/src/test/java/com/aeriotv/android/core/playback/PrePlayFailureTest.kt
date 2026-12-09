@@ -83,6 +83,22 @@ class PrePlayFailureTest {
     }
 
     @Test
+    fun everySettledFailureSchedulesTheNextAttempt() {
+        // Device runs 2026-12-09: the chain stopped after attempt 1 or 2.
+        // Attempts 1 through 8 must each schedule a positive wait, capped at
+        // 30 s, so retries continue for as long as the card is up.
+        val waits = (1..8).map { PrePlayFailure.autoRetrySeconds(resolving = false, error = dns, attempt = it) }
+        assertEquals(listOf(10, 20, 30, 30, 30, 30, 30, 30), waits)
+        for (attempt in 1..8) {
+            val wait = PrePlayFailure.autoRetrySeconds(false, dns, attempt)!!
+            assertTrue("attempt $attempt", wait in 1..30)
+        }
+        assertEquals(30, PrePlayFailure.autoRetrySeconds(false, dns, 1_000))
+        // In flight: no countdown; the card shows "Reconnecting…" instead.
+        assertEquals(null, PrePlayFailure.autoRetrySeconds(resolving = true, error = dns, attempt = 3))
+    }
+
+    @Test
     fun logLineKeepsTheDetailButNotTheServer() {
         val line = PrePlayFailure.logLine("movie", dns, FailureCategory.OFFLINE)
         assertTrue(line, line.startsWith("[FAILURE] pre-play movie UnknownHostException: Unable to resolve host \"<host>\""))

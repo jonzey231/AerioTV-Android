@@ -115,10 +115,21 @@ internal fun rememberVodPrePlay(key: String): VodPrePlay = remember(key) { VodPr
 internal fun VodPrePlayFailureCard(state: VodPrePlay, isTv: Boolean, onClose: () -> Unit) {
     val message = state.message ?: return
     var countdown by remember { mutableIntStateOf(0) }
-    LaunchedEffect(state.attempt, state.resolving) {
+    // Device runs 2026-12-09 (Z Fold 5): the chain stopped after an attempt
+    // whose resolve failed within about 11 ms. The effect read the LIVE
+    // `state.resolving` instead of its key: the route's resolve effect
+    // (relaunched by the same attempt bump) had already set it true, so this
+    // effect returned; the resolve then failed before the next frame, the
+    // composition never saw `true`, the key stayed `false`, and the effect
+    // never relaunched (empty retry line, no further attempt). Using the
+    // composed values makes the effect act on the state it is keyed on; any
+    // in-flight resolve a frame observes relaunches it.
+    val attempt = state.attempt
+    val resolving = state.resolving
+    LaunchedEffect(attempt, resolving) {
         countdown = 0
-        if (state.resolving) return@LaunchedEffect
-        var left = PrePlayFailure.countdownSeconds(state.lastError, state.attempt)
+        var left = PrePlayFailure.autoRetrySeconds(resolving, state.lastError, attempt)
+            ?: return@LaunchedEffect
         while (left > 0) {
             countdown = left
             delay(1_000L)

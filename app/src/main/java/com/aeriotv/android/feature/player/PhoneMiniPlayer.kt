@@ -637,12 +637,39 @@ internal fun BoxScope.PhoneMiniFailureStatus(
             kotlinx.coroutines.delay(500L)
         }
     }
+    // Device run 2026-12-09 (Z Fold 5, live in the mini, network cut): the
+    // holder published its stall "Reconnecting..." (the line the full-screen
+    // player draws from [AerioExoPlayerHolder.liveStatusText]) and the mini,
+    // which read only the unavailable and retry-hold flows, sat on a frozen
+    // frame with no indicator for about 14 s. Then the in-place reload cleared
+    // the stall line and the mini was plain black for about 2.4 s until
+    // "Channel Unavailable". The status line now drives the mini too, and a
+    // recovery latch keeps the spinner from that line until the player is
+    // READY again (or no longer meant to play).
+    val liveStatus by holder.liveStatusText.collectAsStateWithLifecycle()
+    val livePlayer by holder.playerInstance.collectAsStateWithLifecycle()
+    var liveRecovering by remember(livePlayer) { mutableStateOf(false) }
+    if (vodPlayer == null) LaunchedEffect(liveStatus, livePlayer) {
+        if (liveStatus != null) {
+            liveRecovering = true
+            return@LaunchedEffect
+        }
+        if (!liveRecovering) return@LaunchedEffect
+        val p = livePlayer
+        while (p != null &&
+            p.playbackState != androidx.media3.common.Player.STATE_READY &&
+            p.playWhenReady
+        ) {
+            kotlinx.coroutines.delay(500L)
+        }
+        liveRecovering = false
+    }
     val shown: Pair<String?, String?> = when {
         vodPlayer != null && vodState == 2 -> "Playback Problem" to null
         vodPlayer != null && vodState == 1 -> null to null
         vodPlayer != null || limit != null -> return
         unavailable -> "Channel Unavailable" to (if (countdown > 0) "Retrying in ${countdown}s" else "Reconnecting…")
-        retrying -> null to "Reconnecting…"
+        retrying || liveStatus != null || liveRecovering -> null to "Reconnecting…"
         else -> return
     }
     val (title, status) = shown

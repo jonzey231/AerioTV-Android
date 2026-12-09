@@ -57,6 +57,15 @@ object PrePlayFailure {
         return maxOf(retrySeconds(attempt).toLong(), wait.coerceAtMost(600L)).toInt()
     }
 
+    /**
+     * The card's next automatic attempt for the state it was COMPOSED with:
+     * null while a resolve is in flight (the card shows "Reconnecting…"),
+     * otherwise a positive countdown. Every settled failure schedules one, so
+     * the ladder never ends (5, 10, 20, then 30 s for good).
+     */
+    fun autoRetrySeconds(resolving: Boolean, error: Throwable?, attempt: Int): Int? =
+        if (resolving) null else countdownSeconds(error, attempt)
+
     /** The `[FAILURE]` log line: the raw detail with the server's address
      *  masked (the exportable file masks it again). */
     fun logLine(what: String, error: Throwable, category: FailureCategory): String =

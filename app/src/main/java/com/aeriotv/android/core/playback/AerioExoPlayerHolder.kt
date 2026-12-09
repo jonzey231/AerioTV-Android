@@ -5118,7 +5118,19 @@ class AerioExoPlayerHolder @Inject constructor(
                 val bufferEmpty = bufferAheadNowMs < STALL_OVERLAY_EMPTY_BUFFER_MS && ingestSilent
                 // An audio-only pause-to-fill hold freezes the playhead on
                 // purpose; Radio Mode shows Buffering for it, not Reconnecting.
-                val reallyStalled = stallWatchLive && !audioOnlyHoldActive &&
+                // The start gate is not a stall. Z Fold 5 2026-12-09 (and the
+                // same code in v0.5.15): on healthy tunes the first frame
+                // renders while the load control still holds playback for its
+                // ~8 s start gate, which arms stallWatchLive through
+                // videoFrameRendered; the BUFFERING hold then read as an
+                // underrun ("playback stalled: state=2 frozen=true buffered
+                // ahead 7236ms, ingest quiet 0ms") and "Reconnecting..." showed
+                // over live video for ~2 s until READY. Before the tune's first
+                // READY, a BUFFERING player with bytes still arriving is the
+                // gate filling; a silent ingest still shows the status.
+                val startGateFilling = !hasReachedPlaybackRestart &&
+                    p.playbackState == Player.STATE_BUFFERING && !ingestSilent
+                val reallyStalled = stallWatchLive && !audioOnlyHoldActive && !startGateFilling &&
                     (underrunBuffering || playheadFrozen || bufferEmpty)
                 if (reallyStalled) {
                     if (!ingestStallStatusShown) {
