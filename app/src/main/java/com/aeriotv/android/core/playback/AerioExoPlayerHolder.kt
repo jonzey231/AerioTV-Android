@@ -1871,6 +1871,8 @@ class AerioExoPlayerHolder @Inject constructor(
 
     /** Clears the failure once the stream is READY and playing again. */
     private fun clearFailureOnRecovery(why: String) {
+        // A recovered stream starts the next outage's attempt count at 1.
+        if (!_streamUnavailable.value) unavailableAutoRetryAttempts = 0
         val id = _failedChannelId.value ?: return
         if (_streamUnavailable.value) return
         _failedChannelId.value = null
@@ -1967,24 +1969,145 @@ class AerioExoPlayerHolder @Inject constructor(
      *  (phone log 2026-09-14 15:06:42 / 15:07:10, ESPN2 HD). */
     private var reconnectChannelId: String? = null
 
-    /** Task #150: manual/auto retry for the unavailable overlay. Clears the
-     *  flag, resets the no-data heal budget, and re-primes the last URL --
-     *  through the LAN/WAN re-probe hook when the screen wired one, so a
-     *  network flip since the failure is picked up. */
+    // ---- Channel Unavailable auto-retry (GH AerioTV-Android#178) ----
+    // The flat 5 s countdown used to live in the Channel Unavailable card's
+    // LaunchedEffect. A stopped activity does not recompose, so with the app
+    // in the background the countdown never ran and the channel stayed down
+    // until the app came back to the front. The holder is process-scoped, so
+    // the countdown lives here (Apple parity: PlayerSession owns it) and the
+    // card, the TV chrome, and the Radio sheet only display it.
+
+    /** The running countdown (one per holder). */
+    private var unavailableRetryJob: Job? = null
+    /** Bumped by every cancel, so a retry whose URL rebuild is still on the
+     *  network cannot re-tune after the user ended or changed the session. */
+    private var unavailableRetryGeneration = 0
+    /** Auto retries fired in the current outage, for the log only. */
+    private var unavailableAutoRetryAttempts = 0
+    private val _unavailableRetryCountdown = MutableStateFlow(0)
+    /** Seconds until the next automatic Channel Unavailable retry; 0 when
+     *  none is pending (a retry is running, or nothing failed). */
+    val unavailableRetryCountdown: StateFlow<Int> = _unavailableRetryCountdown.asStateFlow()
+
+    private val _foregroundHoldForRetry = MutableStateFlow(false)
+    private val _foregroundHoldForHalRebuild = MutableStateFlow(false)
+    private val _foregroundHold = MutableStateFlow(false)
+    /** True while the holder is between a stop it caused and the re-prime it
+     *  has scheduled (the unavailable countdown, a codec HAL rebuild). Media3
+     *  1.4.1 drops the media service out of the foreground as soon as the
+     *  player is IDLE; in the background the process can then be frozen
+     *  before the re-prime runs, and Android 12+ refuses the re-promotion.
+     *  [AerioMediaPlaybackService] keeps its foreground state while this is
+     *  set. */
+    val foregroundHold: StateFlow<Boolean> = _foregroundHold.asStateFlow()
+
+    private fun publishForegroundHold() {
+        _foregroundHold.value = _foregroundHoldForRetry.value || _foregroundHoldForHalRebuild.value
+    }
+
+    /** Starts the flat 5 s countdown (Archie, 2026-07-12: flat 5 s between
+     *  every auto-retry, no cap), then retries the way the card did. */
+    private fun armUnavailableRetry(reason: String) {
+        unavailableRetryJob?.cancel()
+        _foregroundHoldForRetry.value = true
+        publishForegroundHold()
+        Log.i(
+            TAG,
+            "[UNAVAILABLE] auto-retry armed in ${UNAVAILABLE_RETRY_SECONDS}s reason=$reason " +
+                "ch=${reconnectChannelId ?: currentChannelId} appStarted=${isAppStarted()}",
+        )
+        unavailableRetryJob = watchdogScope.launch {
+            for (left in UNAVAILABLE_RETRY_SECONDS downTo 1) {
+                _unavailableRetryCountdown.value = left
+                delay(1_000)
+            }
+            _unavailableRetryCountdown.value = 0
+            unavailableRetryJob = null
+            if (!_streamUnavailable.value) {
+                // Something else already cleared the failure (a new tune
+                // normally cancels first; this is the belt to that).
+                _foregroundHoldForRetry.value = false
+                publishForegroundHold()
+                return@launch
+            }
+            unavailableAutoRetryAttempts += 1
+            Log.i(
+                TAG,
+                "[UNAVAILABLE] auto-retry firing attempt=$unavailableAutoRetryAttempts " +
+                    "ch=${reconnectChannelId ?: currentChannelId} appStarted=${isAppStarted()}",
+            )
+            performUnavailableRetry()
+        }
+    }
+
+    /** Cancels a pending automatic retry. [by] names the caller for the log;
+     *  silent when nothing was pending. */
+    private fun cancelUnavailableRetry(by: String) {
+        unavailableRetryGeneration++
+        val pending = unavailableRetryJob != null || _foregroundHoldForRetry.value
+        unavailableRetryJob?.cancel()
+        unavailableRetryJob = null
+        _unavailableRetryCountdown.value = 0
+        if (!pending) return
+        unavailableAutoRetryAttempts = 0
+        _foregroundHoldForRetry.value = false
+        publishForegroundHold()
+        Log.i(TAG, "[UNAVAILABLE] auto-retry cancelled by $by")
+    }
+
+    /** Whether any activity of the app is STARTED, for the retry log lines.
+     *  Main thread only (ProcessLifecycleOwner). */
+    private fun isAppStarted(): Boolean = runCatching {
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
+            .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    }.getOrDefault(false)
+
+    /** Task #150: manual retry for the unavailable overlay (and the
+     *  connection-limit notice's re-tune). A pending countdown is dropped and
+     *  the retry runs once, now. */
     fun retryUnavailable() {
+        unavailableRetryJob?.let {
+            it.cancel()
+            unavailableRetryJob = null
+            _unavailableRetryCountdown.value = 0
+            Log.i(TAG, "[UNAVAILABLE] auto-retry cancelled by manual retry; retrying now")
+        }
+        performUnavailableRetry()
+    }
+
+    /** Clears the flag, resets the no-data heal budget, and re-primes the last
+     *  URL, through the LAN/WAN re-probe hook when the screen wired one, so a
+     *  network flip since the failure is picked up. */
+    private fun performUnavailableRetry() {
         // lastPlayUrl is null here (markStreamUnavailable -> stop() cleared it),
         // so fall back to the URL preserved at markStreamUnavailable time.
-        val url = lastPlayUrl ?: reconnectUrl ?: return
+        val url = lastPlayUrl ?: reconnectUrl ?: run {
+            // Nothing to re-tune. The card's loop used to count down again in
+            // this case, so the holder does the same while the flag stands.
+            if (_streamUnavailable.value) armUnavailableRetry("no url to replay") else {
+                _foregroundHoldForRetry.value = false
+                publishForegroundHold()
+            }
+            return
+        }
         // Restore the id stop() cleared BEFORE the rebuild hook reads it.
         val channelId = currentChannelIdForRebuild ?: currentChannelId ?: reconnectChannelId
         channelId?.let { currentChannelIdForRebuild = it }
         _streamUnavailable.value = false
         _lastErrorText.value = null
         noDataHealAttempts = 0
+        val generation = unavailableRetryGeneration
         if (onTerminalErrorRebuildUrl != null) {
             watchdogScope.launch {
                 val fresh = rebuildUrlForCurrentChannel()
                 withContext(Dispatchers.Main) {
+                    // A close, a new tune, or a cast takeover while the
+                    // rebuild was on the network ends this retry.
+                    if (generation != unavailableRetryGeneration) {
+                        Log.i(TAG, "[UNAVAILABLE] retry dropped: session changed during url rebuild")
+                        return@withContext
+                    }
+                    releaseRetryForegroundHold()
                     playUrl(
                         if (!fresh.isNullOrBlank()) fresh else url,
                         lastPlayTitle, lastPlaySubtitle, lastPlayArtworkUri,
@@ -1993,8 +2116,17 @@ class AerioExoPlayerHolder @Inject constructor(
                 }
             }
         } else {
+            releaseRetryForegroundHold()
             playUrl(url, lastPlayTitle, lastPlaySubtitle, lastPlayArtworkUri, channelId = channelId)
         }
+    }
+
+    /** Dropped right before the retry's playUrl: from there the player is
+     *  BUFFERING, which keeps Media3's own foreground decision. */
+    private fun releaseRetryForegroundHold() {
+        if (!_foregroundHoldForRetry.value) return
+        _foregroundHoldForRetry.value = false
+        publishForegroundHold()
     }
 
     /**
@@ -2176,6 +2308,8 @@ class AerioExoPlayerHolder @Inject constructor(
     private var halRebuildStartedAtMs = 0L
     private var halRebuildMode: CodecHalRecovery.Mode? = null
     private var halRebuildJob: Job? = null
+    /** Identifies the newest HAL rebuild for [foregroundHold]. */
+    private var halRebuildHoldToken = 0
 
     /** Completed by the analytics listener when a decoder is released. */
     @Volatile private var decoderReleaseSignal: CompletableDeferred<Unit>? = null
@@ -2264,15 +2398,31 @@ class AerioExoPlayerHolder @Inject constructor(
                 halRebuildJob?.cancel()
                 halRebuildStartedAtMs = SystemClock.elapsedRealtime()
                 halRebuildMode = d.mode
+                // GH #178: the rebuild stops the player (IDLE) and re-primes
+                // after the settle. In the background (a decoder reclaim by
+                // another app) Media3 would drop the service out of the
+                // foreground in between, so hold it until the re-prime.
+                _foregroundHoldForHalRebuild.value = true
+                publishForegroundHold()
+                // A newer rebuild replaces this one; only the newest may drop
+                // the hold (a cancelled job's finally can run after it armed).
+                val holdToken = ++halRebuildHoldToken
                 halRebuildJob = watchdogScope.launch {
-                    stopAndAwaitDecoderRelease(p)
-                    Log.i(TAG, "[CODEC] hal settle ${d.settleMs}ms")
-                    delay(d.settleMs)
-                    if (player !== p || lastPlayUrl == null) return@launch
-                    if (d.mode == CodecHalRecovery.Mode.RADIO) radioVideoOff = true
-                    setVideoTrackEnabled(d.mode == CodecHalRecovery.Mode.VIDEO)
-                    radioStartInFlight = false
-                    reprimeSameUrl("codec HAL rebuild (${d.mode.logName})", rejoinNearLive = true)
+                    try {
+                        stopAndAwaitDecoderRelease(p)
+                        Log.i(TAG, "[CODEC] hal settle ${d.settleMs}ms")
+                        delay(d.settleMs)
+                        if (player !== p || lastPlayUrl == null) return@launch
+                        if (d.mode == CodecHalRecovery.Mode.RADIO) radioVideoOff = true
+                        setVideoTrackEnabled(d.mode == CodecHalRecovery.Mode.VIDEO)
+                        radioStartInFlight = false
+                        reprimeSameUrl("codec HAL rebuild (${d.mode.logName})", rejoinNearLive = true)
+                    } finally {
+                        if (holdToken == halRebuildHoldToken) {
+                            _foregroundHoldForHalRebuild.value = false
+                            publishForegroundHold()
+                        }
+                    }
                 }
                 true
             }
@@ -3671,6 +3821,9 @@ class AerioExoPlayerHolder @Inject constructor(
         val p = player ?: return false
         val ts = timeshift.get()
         if (ts.activeWriter == null) return false
+        // Live Rewind entry owns the player now; a pending live re-tune would
+        // yank it back to the channel.
+        cancelUnavailableRetry("Live Rewind entry")
         val takeover = prepareLiveTakeover(ts)
         isTimeshifting = true
         isAdoptedLive = false
@@ -4514,6 +4667,11 @@ class AerioExoPlayerHolder @Inject constructor(
      *  and the mini's 3rd-Back dismiss. Equivalent of MPV's
      *  command("stop"). */
     fun stop() {
+        // Every user close, cast takeover, TV leave, multiview launch and
+        // playlist switch lands here: a pending Channel Unavailable retry must
+        // never resurrect a session that was ended. Before the null-player
+        // guard, since the retry needs no player to be armed.
+        cancelUnavailableRetry("stop")
         val p = player ?: return
         resetForceHlsCushion("stop")
         _pipelineLabel.value = null
@@ -4612,6 +4770,8 @@ class AerioExoPlayerHolder @Inject constructor(
     /** Full teardown for the X-close button. Releases the codec,
      *  audio renderer, and DataSource. Next acquire creates fresh. */
     fun destroy() {
+        // Holder release (app exit, recreate heals): no retry outlives it.
+        cancelUnavailableRetry("destroy")
         val p = player ?: return
         player = null
         _playerInstance.value = null
@@ -5622,7 +5782,13 @@ class AerioExoPlayerHolder @Inject constructor(
         failedChannelId = reconnectChannelId
         tracer.recover("stream unavailable; stopping")
         liveFailover.halt("channel unavailable")
+        // A catch-up replay shows its own card with no auto-retry; keep it so.
+        val wasCatchup = isCatchup
+        val reason = _lastErrorText.value ?: "unknown"
+        // stop() cancels any pending retry (it is also the user's close), so
+        // the countdown is armed after it.
         stop()
+        if (!wasCatchup) armUnavailableRetry(reason)
     }
 
     /** Last-resort black-screen heal: full player teardown + rebuild + replay.
@@ -5698,6 +5864,9 @@ class AerioExoPlayerHolder @Inject constructor(
         stoppingRetryJob?.cancel()
         stoppingRetryJob = null
         serverReason = null
+        // Any tune (channel change, catch-up, adopted live, the retry's own
+        // playUrl) supersedes a pending Channel Unavailable countdown.
+        cancelUnavailableRetry("new tune")
         _streamUnavailable.value = false
         _lastErrorText.value = null
         _connectionLimit.value = null
@@ -5965,6 +6134,9 @@ class AerioExoPlayerHolder @Inject constructor(
 
     companion object {
         private const val TAG = "AerioExoPlayer"
+        /** Flat wait before each Channel Unavailable auto-retry (the card's
+         *  cadence since 2026-07-12; GH #178 moved it into the holder). */
+        const val UNAVAILABLE_RETRY_SECONDS = 5
         /** Ingest silence that COUNTS toward a stall, once the player is also
          *  starving. Silence alone means nothing: the Dispatcharr proxy delivers
          *  in bursts (Streamer 2026-09-14: routine 8 to 9.5 s gaps with 10 s

@@ -66,6 +66,10 @@ class AerioMediaPlaybackService : MediaLibraryService() {
 
     private var mediaSession: MediaLibrarySession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** An IDLE notification update was skipped under the holder's recovery
+     *  hold and has not been handed back to Media3 yet. Main thread only. */
+    private var skippedIdleUpdate = false
 
     /** Tap target for the foreground notification -> back into the app (the
      *  stream when local, the cast remote when casting via the mini controller). */
@@ -158,6 +162,26 @@ class AerioMediaPlaybackService : MediaLibraryService() {
                     android.util.Log.i(TAG, "[RADIO] notification ${if (failed) "Channel Unavailable" else if (status == 2) "Buffering" else "Live"}")
                 }
         }
+        // GH #178: when the holder's recovery hold ends with the player still
+        // IDLE (the retry was cancelled, or the HAL rebuild gave up), hand the
+        // update Media3 was refused back to it, so the notification and the
+        // foreground state end as they would have. Posted, never inline: the
+        // hold drops right before the retry's playUrl, and the check must see
+        // the state after it (BUFFERING keeps Media3's own path).
+        scope.launch {
+            exoHolder.foregroundHold.collect { hold ->
+                if (hold || !skippedIdleUpdate) return@collect
+                mainHandler.post {
+                    val session = mediaSession ?: return@post
+                    if (exoHolder.foregroundHold.value || !skippedIdleUpdate) return@post
+                    skippedIdleUpdate = false
+                    if (session.player.playbackState == androidx.media3.common.Player.STATE_IDLE) {
+                        android.util.Log.i(TAG, "[UNAVAILABLE] recovery hold ended with the player idle; releasing foreground")
+                        onUpdateNotification(session, false)
+                    }
+                }
+            }
+        }
         setMediaNotificationProvider(
             androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId(CHANNEL_ID)
@@ -209,6 +233,31 @@ class AerioMediaPlaybackService : MediaLibraryService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaSession
+
+    /**
+     * GH #178. Media3 1.4.1 (MediaNotificationManager) stops the foreground
+     * service and removes the notification as soon as the player is IDLE.
+     * The holder stops the player itself before a scheduled re-prime (the
+     * Channel Unavailable countdown, a codec HAL rebuild after a decoder
+     * reclaim). In the background that demotion lets the system freeze the
+     * process before the re-prime runs, and on Android 12+ the re-promotion
+     * from the background is refused (ForegroundServiceStartNotAllowed), so
+     * the channel stayed down until the app was opened. While the holder
+     * holds, the IDLE update is skipped and the service stays as it was; any
+     * non-IDLE update (the re-prime's BUFFERING) goes to Media3 as usual.
+     */
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        if (exoHolder.foregroundHold.value &&
+            session.player.playbackState == androidx.media3.common.Player.STATE_IDLE
+        ) {
+            if (!skippedIdleUpdate) {
+                android.util.Log.i(TAG, "[UNAVAILABLE] player idle during holder recovery; keeping the media service in the foreground")
+            }
+            skippedIdleUpdate = true
+            return
+        }
+        super.onUpdateNotification(session, startInForegroundRequired)
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
