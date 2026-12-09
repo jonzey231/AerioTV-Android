@@ -147,9 +147,10 @@ class VodHttpTrace {
     }
 
     private fun describe(t: Throwable): String {
-        val msg = t.message?.let { LogSanitizer.maskUrlsIn(it).take(160) } ?: ""
+        // Masked BEFORE the cut, so a truncated host can never survive.
+        val msg = t.message?.let { LogSanitizer.maskNetworkText(it).take(160) } ?: ""
         val cause = t.cause?.let { cause ->
-            val cm = cause.message?.let { LogSanitizer.maskUrlsIn(it).take(120) } ?: ""
+            val cm = cause.message?.let { LogSanitizer.maskNetworkText(it).take(120) } ?: ""
             " cause=${cause.javaClass.simpleName}: $cm"
         } ?: ""
         return "${t.javaClass.simpleName}: $msg$cause"
@@ -454,7 +455,7 @@ class VodHttpTrace {
 
         private fun clean(text: String?): String {
             if (text.isNullOrEmpty()) return ""
-            return LogSanitizer.redact(LogSanitizer.maskUrlsIn(text)).take(300)
+            return LogSanitizer.redact(LogSanitizer.maskNetworkText(text)).take(300)
         }
 
         private fun describeSniff(f: SniffFailure): String = when (f) {

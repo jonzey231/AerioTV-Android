@@ -1233,6 +1233,9 @@ fun MultiviewScreen(
 /** Leading-edge width the Close X occupies: 14 dp inset + 44 dp circle + 8 dp gap. */
 private val CLOSE_BUTTON_CLEARANCE = 66.dp
 
+/** How far below the status bar inset the Close X reaches: 14 dp inset + 44 dp circle. */
+private val CLOSE_BUTTON_BOTTOM = 58.dp
+
 @Composable
 private fun BoxScope.CloseButton(onClose: () -> Unit) {
     Box(
@@ -1986,7 +1989,12 @@ private fun Tile(
                     .getTop(density)
                 var tileOriginPx by remember { mutableStateOf(Offset.Zero) }
                 val badgeTopDp = with(density) { (statusTopPx - tileOriginPx.y).coerceAtLeast(0f).toDp() }
-                val badgeStartDp = if (badgeTopDp > 0.dp) {
+                // The X (touch only) reaches down to the status inset + 58 dp; a tile
+                // that starts above that line shares its corner even when it sits
+                // below the status bar (Z Fold cover screen, landscape).
+                val sharesCloseCorner = !com.aeriotv.android.ui.settings.rememberIsTvDevice() &&
+                    tileOriginPx.y < statusTopPx + with(density) { CLOSE_BUTTON_BOTTOM.toPx() }
+                val badgeStartDp = if (badgeTopDp > 0.dp || sharesCloseCorner) {
                     with(density) { (CLOSE_BUTTON_CLEARANCE.toPx() - tileOriginPx.x).coerceAtLeast(0f).toDp() }
                 } else {
                     0.dp
@@ -2229,29 +2237,6 @@ internal object TileLogoCrop {
 }
 
 /**
- * Per-tile Media3 ExoPlayer + PlayerView. Direct counterpart of the
- * libmpv tile we deleted (task #63).
- *
- * Lifetime: factory builds one ExoPlayer per tile. update() handles
- * channel swap (setMediaItem on the same player -- no rebuild),
- * audio-focus changes (volume), and paused flag (playWhenReady).
- * onRelease releases the player.
- *
- * Audio strategy: libmpv used `mute` because `aid=no` didn't survive
- * the async file-load. Media3 exposes a direct `volume` (0f..1f) on
- * Player that applies immediately and persists across setMediaItem,
- * so the two-knob libmpv dance collapses to one knob here.
- *
- * Resource budget: each tile is one ExoPlayer = one MediaCodec
- * instance + one AudioRenderer. The Streamer (MediaTek, modest 32-bit
- * SoC) caps at ~8 concurrent MediaCodec instances; the existing
- * Multiview UI already exposes N=1..9 tiles. If we hit
- * MediaCodec.CONFIGURE_ERROR / INSUFFICIENT_RESOURCE we surface
- * the failure via the player's Listener; the existing N-aware audio
- * strategy + thermal/soft-limit/OOM guards (task #35) still apply.
- */
-@OptIn(UnstableApi::class)
-/**
  * A Multiview tile's Playback Problem line for [error]: the plain
  * [com.aeriotv.android.core.playback.PlaybackFailureCopy] sentence ("channel"
  * for a live tile, "title" for on demand and recordings) with its action.
@@ -2276,7 +2261,8 @@ private fun tileFailureText(
     )
     Log.w(
         TAG,
-        "[FAILURE] tile $channelName ${error.errorCodeName}: ${error.cause?.message} " +
+        "[FAILURE] tile $channelName ${error.errorCodeName}: " +
+            "${com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(error.cause?.message)} " +
             "category=$category http=${httpStatus ?: "-"}",
     )
     return com.aeriotv.android.core.playback.PlaybackFailureCopy.text(
@@ -2288,6 +2274,51 @@ private fun tileFailureText(
     )
 }
 
+/**
+ * The line for a live tile whose loader has delivered nothing through two
+ * stall re-primes in a row: no data from the server, or this device is
+ * offline. Logged as a `[FAILURE]` line like a player error.
+ */
+private fun tileStallFailureText(context: android.content.Context, channelName: String, stalledMs: Long): String {
+    val category = com.aeriotv.android.core.playback.PlaybackFailureCopy.classify(
+        errorCode = null,
+        cause = null,
+        httpStatus = null,
+        serverReason = null,
+        noData = true,
+        online = com.aeriotv.android.core.playback.AerioExoPlayerHolder.deviceOnline(context),
+    )
+    Log.w(TAG, "[FAILURE] tile $channelName no data after two stall re-primes (${stalledMs}ms) category=$category")
+    return com.aeriotv.android.core.playback.PlaybackFailureCopy.text(
+        category,
+        com.aeriotv.android.core.playback.FailureNoun.CHANNEL,
+        hasRetryControl = false,
+    )
+}
+
+/**
+ * Per-tile Media3 ExoPlayer + PlayerView. Direct counterpart of the
+ * libmpv tile we deleted (task #63).
+ *
+ * Lifetime: factory builds one ExoPlayer per tile. update() handles
+ * channel swap (setMediaItem on the same player -- no rebuild),
+ * audio-focus changes (volume), and paused flag (playWhenReady).
+ * onRelease releases the player.
+ *
+ * Audio strategy: libmpv used `mute` because `aid=no` didn't survive
+ * the async file-load. Media3 exposes a direct `volume` (0f..1f) on
+ * Player that applies immediately and persists across setMediaItem,
+ * so the two-knob libmpv dance collapses to one knob here.
+ *
+ * Resource budget: each tile is one ExoPlayer = one MediaCodec
+ * instance + one AudioRenderer. The Streamer (MediaTek, modest 32-bit
+ * SoC) caps at ~8 concurrent MediaCodec instances; the existing
+ * Multiview UI already exposes N=1..9 tiles. If we hit
+ * MediaCodec.CONFIGURE_ERROR / INSUFFICIENT_RESOURCE we surface
+ * the failure via the player's Listener; the existing N-aware audio
+ * strategy + thermal/soft-limit/OOM guards (task #35) still apply.
+ */
+@OptIn(UnstableApi::class)
 @Composable
 private fun ExoTile(
     tile: MultiviewTile,
@@ -2380,6 +2411,10 @@ private fun ExoTile(
     // Rate-limit waits spent on this tile (StreamGate): [0] count; reset when
     // the tile plays again.
     val tileRateWaits = remember { intArrayOf(0) }
+    // Stall re-primes in a row without reaching READY: [0]. The second shows
+    // the Playback Problem card instead of re-priming silently again.
+    val tileStallReprimes = remember { intArrayOf(0) }
+    val tileContext = androidx.compose.ui.platform.LocalContext.current
     val tileRetrySerial = remember { mutableIntStateOf(0) }
     // Live tile stream walk and 503 handling (Apple TSHLSRemuxer tile
     // parity): the player's LiveStreamFailover, one per tile, walking on the
@@ -2756,6 +2791,8 @@ private fun ExoTile(
             player.addListener(object : Player.Listener {
                 private var lastRetryAtMs = 0L
                 private var consecutiveRetries = 0
+                // An error inside the 5 s cooldown is waiting for it to end.
+                private var cooldownErrorPending = false
 
                 // The tracer's AnalyticsListener does not observe first frame,
                 // so the summary line is emitted here (once per tune; the
@@ -2780,6 +2817,7 @@ private fun ExoTile(
                     if (playbackState == Player.STATE_READY) {
                         tileRateWaits[0] = 0
                         consecutiveRetries = 0
+                        tileStallReprimes[0] = 0
                         tile503[0] = 0L
                         tile503[1] = 0L
                         tile503[3] = 0L
@@ -3001,7 +3039,28 @@ private fun ExoTile(
                         return
                     }
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (now - lastRetryAtMs < 5_000L) return
+                    val cooldownLeftMs = 5_000L - (now - lastRetryAtMs)
+                    if (cooldownLeftMs > 0L) {
+                        // An error inside the cooldown used to be dropped, which
+                        // left the tile IDLE: black, no card, and no retry ever
+                        // again (offline test 2026-12-09: the re-prepare failed
+                        // 3 s later and the tile stayed black). Handle it when
+                        // the cooldown ends, unless something re-primed meanwhile.
+                        if (cooldownErrorPending) return
+                        cooldownErrorPending = true
+                        Log.w(TAG, "Tile error inside the retry cooldown: $channelName ${error.errorCodeName}; handling it in ${cooldownLeftMs}ms")
+                        failoverScope.launch {
+                            kotlinx.coroutines.delay(cooldownLeftMs)
+                            cooldownErrorPending = false
+                            if (playerRef.value === player && player.playerError != null &&
+                                tileError.value == null && tileLimit.value == null &&
+                                currentUrlRef.value == retryUrl
+                            ) {
+                                onPlayerError(error)
+                            }
+                        }
+                        return
+                    }
                     if (consecutiveRetries >= 3) {
                         Log.w(TAG, "Tile giving up after $consecutiveRetries retries: $channelName (${error.errorCodeName})")
                         // Task #150: the internal fast ladder is exhausted --
@@ -3271,9 +3330,20 @@ private fun ExoTile(
                     bufferingSinceMs = nowMs
                     bufferedAtCheckMs = buffered
                 } else if (nowMs - bufferingSinceMs >= TILE_STALL_REPRIME_MS) {
-                    Log.w(TAG, "[RECOVER] tile $channelName no buffer growth for ${nowMs - bufferingSinceMs}ms (buffered=${buffered}ms); re-priming")
+                    val stalledMs = nowMs - bufferingSinceMs
                     bufferingSinceMs = 0L
-                    tileRetryRef.value?.invoke()
+                    tileStallReprimes[0] += 1
+                    if (tileStallReprimes[0] >= 2) {
+                        // The re-prime delivered nothing either: say so on the
+                        // tile instead of staying black. The card's own ladder
+                        // (5 s, 10 s, 20 s, 30 s) keeps retrying, and READY
+                        // clears it.
+                        tileStallReprimes[0] = 0
+                        tileError.value = tileStallFailureText(tileContext, channelName, stalledMs)
+                    } else {
+                        Log.w(TAG, "[RECOVER] tile $channelName no buffer growth for ${stalledMs}ms (buffered=${buffered}ms); re-priming")
+                        tileRetryRef.value?.invoke()
+                    }
                 }
             } else {
                 bufferingSinceMs = 0L

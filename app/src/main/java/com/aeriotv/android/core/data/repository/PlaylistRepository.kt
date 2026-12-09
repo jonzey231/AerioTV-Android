@@ -2762,7 +2762,8 @@ class PlaylistRepository @Inject constructor(
                 Log.w(
                     "PlaylistRepo",
                     "[EPG] sources list unreadable; falling back to the " +
-                        "${EPG_CHUNK_TTL_MS / 3_600_000}h chunk TTL: $it",
+                        "${EPG_CHUNK_TTL_MS / 3_600_000}h chunk TTL: " +
+                        com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(it.toString()),
                 )
             }
             return null

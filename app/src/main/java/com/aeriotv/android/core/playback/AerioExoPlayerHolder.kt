@@ -2092,7 +2092,8 @@ class AerioExoPlayerHolder @Inject constructor(
         publishForegroundHold("auto-retry armed")
         Log.i(
             TAG,
-            "[UNAVAILABLE] auto-retry armed in ${UNAVAILABLE_RETRY_SECONDS}s reason=$reason " +
+            "[UNAVAILABLE] auto-retry armed in ${UNAVAILABLE_RETRY_SECONDS}s " +
+                "reason=${com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(reason)} " +
                 "ch=${reconnectChannelId ?: currentChannelId} appStarted=${isAppStarted()}",
         )
         unavailableRetryJob = watchdogScope.launch {
@@ -6292,7 +6293,9 @@ class AerioExoPlayerHolder @Inject constructor(
             Log.w(
                 TAG,
                 "load error uri=${com.aeriotv.android.core.debug.LogSanitizer.maskStreamUrl(loadEventInfo.uri.toString())} " +
-                    "${error.javaClass.simpleName}: ${error.message}${causeChain(error)}",
+                    com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(
+                        "${error.javaClass.simpleName}: ${error.message}${causeChain(error)}",
+                    ),
             )
             // The stream's key was refused and held (StreamAuth): stop.
             if (keyRejected) {

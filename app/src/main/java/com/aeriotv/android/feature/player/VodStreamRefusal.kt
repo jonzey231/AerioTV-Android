@@ -122,7 +122,9 @@ internal object VodStreamRefusal {
         )
         android.util.Log.w(
             "VODPlayerScreen",
-            "[FAILURE] ${error.errorCodeName}: ${error.cause?.message} category=$category http=${httpStatus ?: "-"}",
+            "[FAILURE] ${error.errorCodeName}: " +
+                "${com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(error.cause?.message)} " +
+                "category=$category http=${httpStatus ?: "-"}",
         )
         return PlaybackFailureCopy.text(
             category,

@@ -1,0 +1,189 @@
+package com.aeriotv.android.feature.player
+
+import android.util.Log
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.aeriotv.android.core.playback.AerioExoPlayerHolder
+import com.aeriotv.android.core.playback.FailureNoun
+import com.aeriotv.android.core.playback.PrePlayFailure
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+
+/**
+ * The movie and episode routes resolve a playback session before
+ * [VODPlayerScreen] has a URL to play. When that step fails (offline, server
+ * unreachable, access refused) the route shows the same Playback Problem card
+ * a failure after playback started shows: the plain sentence, the retry
+ * status, Retry Now, and Close, retrying on the same 5 s, 10 s, 20 s, 30 s
+ * ladder, so the title starts by itself once the network returns. The
+ * exception text never reaches the screen; it is logged, masked, with its
+ * category. Kept out of VODPlayerScreen, which sits at the ART verifier's
+ * register limit.
+ */
+@Stable
+internal class VodPrePlay {
+    /** The card line, or null while nothing has failed (or after success). */
+    var message by mutableStateOf<String?>(null)
+        private set
+
+    /** Resolve attempts after the first; each Retry (manual or automatic) adds one. */
+    var attempt by mutableIntStateOf(0)
+        private set
+
+    /** A resolve is in flight. */
+    var resolving by mutableStateOf(false)
+        private set
+
+    /** The last failure, for a rate-limit wait. */
+    var lastError: Throwable? = null
+        private set
+
+    /** Starts the next attempt (the route's resolve effect is keyed on [attempt]). */
+    fun retry() {
+        attempt += 1
+    }
+
+    /**
+     * Runs one resolve. Returns the value on success; on failure records the
+     * card line, logs the raw detail (hosts masked) with its category, and
+     * returns null. Cancellation propagates (the route left, or a newer
+     * attempt started).
+     */
+    suspend fun <T> run(what: String, context: android.content.Context, resolve: suspend () -> Result<T>): T? {
+        resolving = true
+        val result = try {
+            resolve()
+        } finally {
+            resolving = false
+        }
+        val error = result.exceptionOrNull()
+        if (error == null) {
+            message = null
+            lastError = null
+            return result.getOrNull()
+        }
+        if (error is CancellationException) throw error
+        currentCoroutineContext().ensureActive()
+        val online = AerioExoPlayerHolder.deviceOnline(context)
+        val category = PrePlayFailure.category(error, online)
+        Log.w("VODPlayerScreen", PrePlayFailure.logLine(what, error, category) + " attempt=$attempt")
+        lastError = error
+        message = PrePlayFailure.text(error, FailureNoun.TITLE, online)
+        return null
+    }
+}
+
+/** One [VodPrePlay] per route entry and item. */
+@Composable
+internal fun rememberVodPrePlay(key: String): VodPrePlay = remember(key) { VodPrePlay() }
+
+/**
+ * The Playback Problem card for a failed resolve, over the route's loading
+ * screen. Nothing is drawn until a resolve has failed.
+ */
+@Composable
+internal fun VodPrePlayFailureCard(state: VodPrePlay, isTv: Boolean, onClose: () -> Unit) {
+    val message = state.message ?: return
+    var countdown by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.attempt, state.resolving) {
+        countdown = 0
+        if (state.resolving) return@LaunchedEffect
+        var left = PrePlayFailure.countdownSeconds(state.lastError, state.attempt)
+        while (left > 0) {
+            countdown = left
+            delay(1_000L)
+            left -= 1
+        }
+        countdown = 0
+        Log.i("VODPlayerScreen", "[RETRY] pre-play auto-retry attempt=${state.attempt + 1}")
+        state.retry()
+    }
+    val retryFocus = remember { FocusRequester() }
+    if (isTv) {
+        // TV: nothing else on this card is focusable; focus Retry Now so the
+        // remote reaches both buttons (same as the in-player card).
+        LaunchedEffect(message) {
+            repeat(5) {
+                if (runCatching { retryFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+                delay(50)
+            }
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.85f))
+            .padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Warning,
+            contentDescription = null,
+            tint = Color(0xFFFF9800),
+            modifier = Modifier.size(44.dp),
+        )
+        Text(
+            text = "Playback Problem",
+            style = MaterialTheme.typography.headlineSmall,
+            color = Color.White,
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.85f),
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = when {
+                state.resolving -> "Reconnecting…"
+                countdown > 0 -> "Retrying in ${countdown}s"
+                else -> " "
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.72f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                onClick = {
+                    Log.i("VODPlayerScreen", "[RETRY] pre-play manual retry attempt=${state.attempt + 1}")
+                    state.retry()
+                },
+                modifier = Modifier.focusRequester(retryFocus),
+            ) {
+                Text("Retry Now")
+            }
+            Button(onClick = onClose) {
+                Text("Close")
+            }
+        }
+    }
+}
