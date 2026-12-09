@@ -6409,8 +6409,10 @@ class AerioExoPlayerHolder @Inject constructor(
     companion object {
         private const val TAG = "AerioExoPlayer"
 
-        /** True when [ctx]'s active network carries validated internet, false
-         *  when there is none, null when it cannot be read. Uses only
+        /** True when [ctx] has an active network, false when it has none, null
+         *  when it cannot be read. Deliberately not "validated internet": a
+         *  home network with no internet still reaches a server on the LAN, and
+         *  calling that device offline would be wrong. Uses only
          *  ACCESS_NETWORK_STATE, which the merged manifest already holds. */
         internal fun deviceOnline(ctx: android.content.Context?): Boolean? {
             if (ctx == null) return null
@@ -6418,9 +6420,7 @@ class AerioExoPlayerHolder @Inject constructor(
                 val cm = ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
                     as? android.net.ConnectivityManager ?: return null
                 val net = cm.activeNetwork ?: return@runCatching false
-                val caps = cm.getNetworkCapabilities(net) ?: return@runCatching false
-                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                cm.getNetworkCapabilities(net) != null
             }.getOrNull()
         }
         /** Flat wait before each Channel Unavailable auto-retry (the card's
