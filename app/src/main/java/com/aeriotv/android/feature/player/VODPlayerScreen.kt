@@ -1339,8 +1339,13 @@ fun VODPlayerScreen(
                                                 // Silent recovery failed: the
                                                 // card (with its remint-aware
                                                 // Retry) takes over.
+                                                Log.w(TAG, "Catch-up session expired (HTTP $status); re-mint failed")
                                                 playbackErrorMessage =
-                                                    "Catch-up session expired (HTTP $status)"
+                                                    com.aeriotv.android.core.playback.PlaybackFailureCopy.text(
+                                                        com.aeriotv.android.core.playback.FailureCategory.CATCHUP_EXPIRED,
+                                                        com.aeriotv.android.core.playback.FailureNoun.CHANNEL,
+                                                        hasRetryControl = true,
+                                                    )
                                                 errorReconnecting = false
                                             }
                                         }
@@ -1389,11 +1394,12 @@ fun VODPlayerScreen(
                                     return
                                 }
                                 // Task #150 (iOS parity): every other failure
-                                // surfaces the error card with the REAL error;
-                                // the card auto-retries and offers manual Retry.
-                                playbackErrorMessage = error.cause?.message
-                                    ?.let { "${error.errorCodeName}: $it" }
-                                    ?: error.errorCodeName
+                                // surfaces the error card; the card auto-retries
+                                // and offers manual Retry. It shows the plain
+                                // category sentence, never the raw error (a
+                                // screenshot must not expose the server); the
+                                // raw error is in the log line above.
+                                playbackErrorMessage = VodStreamRefusal.failureText(error, isCatchup, ctx)
                                 errorReconnecting = false
                             }
 

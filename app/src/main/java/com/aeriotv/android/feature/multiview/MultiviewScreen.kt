@@ -2251,6 +2251,43 @@ internal object TileLogoCrop {
  * strategy + thermal/soft-limit/OOM guards (task #35) still apply.
  */
 @OptIn(UnstableApi::class)
+/**
+ * A Multiview tile's Playback Problem line for [error]: the plain
+ * [com.aeriotv.android.core.playback.PlaybackFailureCopy] sentence ("channel"
+ * for a live tile, "title" for on demand and recordings) with its action.
+ * Never the raw player error, which can carry the server's address; the raw
+ * detail is logged here with its category. The tile has a Retry button, not
+ * Retry Now, so a catch-up action never applies.
+ */
+private fun tileFailureText(
+    error: PlaybackException,
+    live: Boolean,
+    context: android.content.Context,
+    channelName: String,
+): String {
+    val httpStatus = com.aeriotv.android.core.playback.Dispatcharr503.findInvalidResponseCode(error)?.responseCode
+    val category = com.aeriotv.android.core.playback.PlaybackFailureCopy.classify(
+        errorCode = error.errorCode,
+        cause = error,
+        httpStatus = httpStatus,
+        serverReason = null,
+        noData = false,
+        online = com.aeriotv.android.core.playback.AerioExoPlayerHolder.deviceOnline(context),
+    )
+    Log.w(
+        TAG,
+        "[FAILURE] tile $channelName ${error.errorCodeName}: ${error.cause?.message} " +
+            "category=$category http=${httpStatus ?: "-"}",
+    )
+    return com.aeriotv.android.core.playback.PlaybackFailureCopy.text(
+        category,
+        if (live) com.aeriotv.android.core.playback.FailureNoun.CHANNEL
+        else com.aeriotv.android.core.playback.FailureNoun.TITLE,
+        httpStatus,
+        hasRetryControl = false,
+    )
+}
+
 @Composable
 private fun ExoTile(
     tile: MultiviewTile,
@@ -2362,6 +2399,9 @@ private fun ExoTile(
     // Reset by a channel change; [0], [1] and [3] also by steady playback.
     val tile503 = remember { longArrayOf(0L, 0L, 0L, 0L, 0L, 0L) }
     val tileServerReason = remember { mutableStateOf<String?>(null) }
+    // Whether tileServerReason came from the 503's JSON `error` field (a raw
+    // body is never shown on screen).
+    val tileServerReasonFromField = remember { booleanArrayOf(true) }
     val liveTileIdRef = remember { mutableStateOf(if (tile.kind == TileKind.Live) tile.id else null) }
     DisposableEffect(Unit) {
         onDispose {
@@ -2644,7 +2684,7 @@ private fun ExoTile(
                 val delayMs = com.aeriotv.android.core.playback.TileLive503Policy.standingRetryDelayMs(n)
                 failover.disarm()
                 liveCalls.stop(player)
-                failover.showServerStatus(tileServerReason.value, "Reconnecting...")
+                failover.showServerStatus(tileServerReason.value, "Reconnecting...", tileServerReasonFromField[0])
                 Log.i(TAG, "[RECOVER] tile ${channelNameNow.value} standing retry #$n in ${delayMs}ms ($reason)")
                 scheduleLive(delayMs, "standing retry") { reprimeLive("tile standing retry #$n") }
             }
@@ -2665,6 +2705,7 @@ private fun ExoTile(
             fun handleTile503(info: com.aeriotv.android.core.playback.Dispatcharr503.Info) {
                 if (liveTileIdRef.value == null) return
                 tileServerReason.value = info.reason
+                tileServerReasonFromField[0] = info.fromErrorField
                 val now = android.os.SystemClock.elapsedRealtime()
                 when (
                     val a = com.aeriotv.android.core.playback.TileLive503Policy.decide(
@@ -2693,7 +2734,7 @@ private fun ExoTile(
                         // the walk's outcome restarts the pipeline or falls to
                         // the standing retry.
                         liveCalls.stop(player)
-                        failover.onServer503(info.reason)
+                        failover.onServer503(info.reason, info.fromErrorField)
                     }
                     com.aeriotv.android.core.playback.TileLive503Policy.Action.StandingRetry -> {
                         Log.i(
@@ -2870,7 +2911,10 @@ private fun ExoTile(
                         Log.w(TAG, "[AUTH] tile $channelName: stream key rejected; stopping, no retry")
                         failover.halt("key rejected")
                         liveCalls.stop(player)
-                        tileError.value = com.aeriotv.android.core.playback.StreamAuth.find(error)?.message ?: error.errorCodeName
+                        // The exception's message is one of the app's own fixed
+                        // notices (API key no longer valid / server unreachable).
+                        tileError.value = com.aeriotv.android.core.playback.StreamAuth.find(error)?.message
+                            ?: tileFailureText(error, tile.kind == TileKind.Live, ctx, channelName)
                         return
                     }
                     // Dispatcharr rate-limited this network (StreamGate): count the
@@ -2951,9 +2995,9 @@ private fun ExoTile(
                         error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
                     ) {
                         Log.w(TAG, "Tile format unplayable on this device, not retrying: $channelName (${error.errorCodeName})")
-                        // Task #150: surface the real reason on the tile.
-                        tileError.value = error.cause?.message
-                            ?.let { "${error.errorCodeName}: $it" } ?: error.errorCodeName
+                        // Task #150: surface the reason on the tile, as the plain
+                        // category sentence (never the raw error).
+                        tileError.value = tileFailureText(error, tile.kind == TileKind.Live, ctx, channelName)
                         return
                     }
                     val now = android.os.SystemClock.elapsedRealtime()
@@ -2963,8 +3007,7 @@ private fun ExoTile(
                         // Task #150: the internal fast ladder is exhausted --
                         // show the error card; its Retry / auto-reconnect
                         // takes over from here.
-                        tileError.value = error.cause?.message
-                            ?.let { "${error.errorCodeName}: $it" } ?: error.errorCodeName
+                        tileError.value = tileFailureText(error, tile.kind == TileKind.Live, ctx, channelName)
                         return
                     }
                     lastRetryAtMs = now

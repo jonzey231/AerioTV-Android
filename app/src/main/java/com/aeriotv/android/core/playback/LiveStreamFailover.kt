@@ -164,8 +164,11 @@ class LiveStreamFailover(
     private var steps = 0
     private var walkStartedAtMs = 0L
     /** The server's verbatim 503 reason for this tune, so the walk's own status
-     *  lines can keep quoting it instead of inventing a cause. */
+     *  lines can keep quoting it instead of inventing a cause (only when it is
+     *  safe to show, see [PlaybackFailureCopy.statusLine]; the log keeps it raw). */
     private var serverReason: String? = null
+    /** Whether [serverReason] came from the 503 body's JSON `error` field. */
+    private var serverReasonFromField = false
 
     /**
      * A live stream has just been primed. [userInitiated] is true for a real
@@ -237,14 +240,16 @@ class LiveStreamFailover(
      * already tried this channel's streams, so there is nothing to wait for:
      * start the SAME walk the first-byte deadline uses, right now.
      *
-     * [reason] is the server's own text, shown verbatim so the user never sees a
-     * guessed cause.
+     * [reason] is the server's own text, quoted so the user never sees a
+     * guessed cause when it came from the JSON field ([fromErrorField]) and is
+     * safe to show; otherwise the status line carries the category sentence.
      */
-    fun onServer503(reason: String) {
+    fun onServer503(reason: String, fromErrorField: Boolean = true) {
         scope.launch {
             val id = channelId ?: return@launch
             val h = hooks
             serverReason = reason
+            serverReasonFromField = fromErrorField
             // The deadline is moot: we have a definitive answer already.
             deadlineJob?.cancel()
             deadlineJob = null
@@ -261,7 +266,7 @@ class LiveStreamFailover(
                 return@launch
             }
             Log.i(TAG, "[FAILOVER] 503 reason=\"$reason\" -> next stream")
-            showStatus("Server: $reason. Trying another stream...")
+            showStatus(serverStatusText(reason, "Trying another stream...", fromErrorField))
             if (stepJob?.isActive == true) {
                 Log.i(TAG, "[FAILOVER] channel=$channelName 503 during a walk step; the running step continues")
                 return@launch
@@ -277,11 +282,12 @@ class LiveStreamFailover(
         scope.launch { _statusText.value = text }
     }
 
-    /** Publish "Server: <reason>. <tail>" when the server explained itself,
-     *  else [tail] alone (Apple showStatus(serverReason:tail:)); a line that
-     *  quotes the server is logged as [STATUS]. Main thread. */
-    fun showServerStatus(serverReason: String?, tail: String) {
-        showStatus(serverStatusText(serverReason, tail))
+    /** Publish "Server: <reason>. <tail>" when the server explained itself
+     *  and its words are safe to show, the category sentence then [tail] when
+     *  they are not, else [tail] alone (Apple showStatus(serverReason:tail:));
+     *  a line that quotes the server is logged as [STATUS]. Main thread. */
+    fun showServerStatus(serverReason: String?, tail: String, fromErrorField: Boolean = true) {
+        showStatus(serverStatusText(serverReason, tail, fromErrorField))
     }
 
     /** True when a tune of [channelId] can walk member streams (Dispatcharr
@@ -324,6 +330,7 @@ class LiveStreamFailover(
         steps = 0
         walkStartedAtMs = 0L
         serverReason = null
+        serverReasonFromField = false
         _statusText.value = null
     }
 
@@ -483,11 +490,7 @@ class LiveStreamFailover(
         activeStreamId = target
         // Quote the server when it told us why we are moving; otherwise this was
         // our own first-byte deadline and there is no server text to show.
-        showStatus(
-            serverReason
-                ?.let { "Server: $it. Trying another stream..." }
-                ?: "Trying another stream...",
-        )
+        showStatus(serverStatusText(serverReason, "Trying another stream...", serverReasonFromField))
         Log.i(
             TAG,
             "[FAILOVER] channel=$channelName stream $step/${ids.size} id=$target " +
@@ -527,12 +530,13 @@ class LiveStreamFailover(
     companion object {
         private const val TAG = "AerioTrace"
 
-        /** Apple serverStatus(_:_:): the server's sentence verbatim apart
-         *  from its first letter and trailing periods, then [tail]. */
-        fun serverStatusText(serverReason: String?, tail: String): String {
-            val text = serverReason?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return tail
-            return "Server: ${text[0].uppercaseChar()}${text.substring(1)}. $tail"
-        }
+        /** Apple PlaybackFailure.statusLine: the server's sentence verbatim
+         *  apart from its first letter and trailing periods, then [tail], when
+         *  it came from the JSON `error` field and passes
+         *  [PlaybackFailureCopy.safeServerReason]; otherwise the category
+         *  sentence for a 503 with that reason, then [tail]. */
+        fun serverStatusText(serverReason: String?, tail: String, fromErrorField: Boolean = true): String =
+            PlaybackFailureCopy.statusLine(serverReason, fromErrorField, 503, tail)
 
         /** Pure stop conditions for a walk step; null = the step may proceed. */
         internal fun walkBlockReason(

@@ -3249,7 +3249,7 @@ private fun CatchupUnavailableCard(
     exoHolder: com.aeriotv.android.core.playback.AerioExoPlayerHolder,
     onClose: () -> Unit,
 ) {
-    val lastErrorText by exoHolder.lastErrorText.collectAsStateWithLifecycle()
+    val failureCategory by exoHolder.failureCategory.collectAsStateWithLifecycle()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3263,31 +3263,22 @@ private fun CatchupUnavailableCard(
             style = MaterialTheme.typography.headlineSmall,
             color = Color.White,
         )
-        // A 4xx really means "no archive"; anything else (decoder,
-        // network) gets neutral copy so we don't blame the provider
-        // for a local failure.
-        val noArchive = lastErrorText.orEmpty().let {
-            it.contains("404") || it.contains("Not Found", ignoreCase = true) ||
-                it.contains("BAD_HTTP_STATUS")
-        }
+        // A 4xx really means "no archive" (the holder classifies it as
+        // ARCHIVE_UNAVAILABLE); anything else (decoder, network) gets its
+        // own category sentence so we don't blame the provider for a local
+        // failure. Never the raw player error: it can carry the server.
+        // This card has Go Back only, so no "Retry Now" action.
         Text(
-            text = if (noArchive) {
-                "Your provider doesn't have an archive for this programme."
-            } else {
-                "Playback of this programme's archive failed."
-            },
+            text = com.aeriotv.android.core.playback.PlaybackFailureCopy.text(
+                failureCategory ?: com.aeriotv.android.core.playback.FailureCategory.GENERIC,
+                com.aeriotv.android.core.playback.FailureNoun.CHANNEL,
+                exoHolder.failureHttpStatus,
+                hasRetryControl = false,
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.72f),
             textAlign = TextAlign.Center,
         )
-        if (!lastErrorText.isNullOrBlank()) {
-            Text(
-                text = lastErrorText.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.6f),
-                textAlign = TextAlign.Center,
-            )
-        }
         Button(onClick = onClose) {
             Text("Go Back")
         }
@@ -3369,7 +3360,8 @@ private fun StreamUnavailableCard(
             text = if (isTvForm) {
                 "Retry is highlighted below - press Select. Back to exit, or D-pad up/down to change channels."
             } else {
-                "Press Back to exit, or use the D-pad up/down to change channels."
+                // Touch: no D-pad, and the card's own Retry Now is the action.
+                "Tap Retry Now, or close the player."
             },
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.6f),
