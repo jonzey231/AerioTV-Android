@@ -942,12 +942,51 @@ class AerioCastSender @Inject constructor(
             "(receiver-side error or the Cast page went away)"
         2155 -> "the receiver could not be reached (network loss or the device went away)"
         2161 -> "the session was ended deliberately (Stop Casting)"
+        2252 -> "the Cast connection to the receiver timed out (socket status 2252)"
         else -> com.google.android.gms.cast.CastStatusCodes.getStatusCodeString(code)
     }
 
-    /** Set by onSessionEnding, which the Cast SDK only calls for a deliberate,
-     *  graceful teardown. An involuntary drop never sets it. */
+    private fun isUnreachable(error: Int): Boolean =
+        error == com.google.android.gms.cast.CastStatusCodes.TIMEOUT ||
+            error == com.google.android.gms.cast.CastStatusCodes.NETWORK_ERROR ||
+            error == 2155 || error == 2252
+
+    /** A failed session start (user pick) on screen, through the same surface
+     *  as the involuntary-end message. A canceled pick says nothing. */
+    private fun reportStartFailure(deviceName: String?, error: Int) {
+        if (error == com.google.android.gms.cast.CastStatusCodes.CANCELED) return
+        val unreachable = isUnreachable(error)
+        val named = !deviceName.isNullOrBlank()
+        surfaceCastFailure(
+            if (unreachable) {
+                "${if (named) deviceName else "The TV"} isn't answering Cast. Check that the TV is on, then try again."
+            } else {
+                "Couldn't start casting to ${if (named) deviceName else "the TV"}."
+            },
+        )
+    }
+
+    /** Set by onSessionEnding. The Cast SDK announces an orderly teardown
+     *  there; a killed receiver skips it. It is NOT proof the user stopped the
+     *  cast: a Wi-Fi loss on the phone is announced the same way with 2155
+     *  (Z Fold 5, 2026-12-09), so see [appStopRequested]. */
     private var endingGracefully = false
+
+    /** The app itself asked for the session to end (X, Stop casting, a device
+     *  switch): the only certain sign of a deliberate stop. */
+    private var appStopRequested = false
+
+    /** Name of the TV the user picked, kept from the pick because a session
+     *  that never connects has no CastDevice to read it from. */
+    private var pickedDeviceName: String? = null
+
+    /** False from onSessionStarting until the session connects. A session that
+     *  ends while this is false never reached the TV. */
+    private var sessionConnected = false
+
+    /** The user backed out of a connect in progress (Stop, or another pick
+     *  while connecting); the end that follows is theirs and says nothing. */
+    private var userAbortedConnect = false
 
     /** Friendly name of the most recently connected receiver, captured while the
      *  session still exposes its CastDevice (see onConnected). */
@@ -968,17 +1007,34 @@ class AerioCastSender @Inject constructor(
      *  it (network loss, receiver died). CastNotificationController renders it
      *  as a heads-up notification so a backgrounded phone still tells the user
      *  why the TV fell back to the idle screen. */
-    data class InvoluntaryEnd(val deviceName: String?, val contentTitle: String?)
+    data class InvoluntaryEnd(
+        val deviceName: String?,
+        val contentTitle: String?,
+        /** The receiver app stopped (2055); otherwise the link dropped. */
+        val receiverStopped: Boolean = false,
+    )
     private val _involuntaryEnd = kotlinx.coroutines.flow.MutableSharedFlow<InvoluntaryEnd>(extraBufferCapacity = 4)
     val involuntaryEnd: kotlinx.coroutines.flow.SharedFlow<InvoluntaryEnd> = _involuntaryEnd
 
     private val sessionListener = object : SessionManagerListener<CastSession> {
-        override fun onSessionStarted(session: CastSession, sessionId: String) = onConnected(session)
-        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = onConnected(session)
+        override fun onSessionStarted(session: CastSession, sessionId: String) {
+            sessionConnected = true
+            userAbortedConnect = false
+            onConnected(session)
+        }
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+            sessionConnected = true
+            onConnected(session)
+        }
         override fun onSessionStarting(session: CastSession) {
+            sessionConnected = false
+            session.castDevice?.friendlyName?.takeIf { it.isNotBlank() }?.let { pickedDeviceName = it }
             _state.value = State.Connecting(session.castDevice?.friendlyName)
         }
         override fun onSessionResuming(session: CastSession, sessionId: String) {
+            // A resume belongs to a session that was connected before; if it
+            // ends here it is not a failed pick.
+            sessionConnected = true
             _state.value = State.Connecting(session.castDevice?.friendlyName)
         }
         // A true END clears the cast content (hides the Now-Casting controller).
@@ -992,15 +1048,36 @@ class AerioCastSender @Inject constructor(
             // discovery) while the app was backgrounded, and the only visible
             // effect was the ongoing notification silently vanishing. A
             // non-zero error means the user did NOT stop this cast; say so.
-            val graceful = endingGracefully
+            // Deliberate: the app asked for the end, or the SDK announced it
+            // with anything but 2155. An announced 2155 with no app stop is the
+            // phone losing the receiver (Wi-Fi off mid-cast ended this way with
+            // the TV still playing and nothing on screen, Z Fold 5 2026-12-09).
+            val graceful = appStopRequested || (endingGracefully && error != 2155)
             endingGracefully = false
-            Log.i(TAG, "cast session ended: error=$error graceful=$graceful")
-            if (!graceful && error != com.google.android.gms.cast.CastStatusCodes.SUCCESS) {
+            appStopRequested = false
+            val neverConnected = !sessionConnected
+            val aborted = userAbortedConnect
+            sessionConnected = false
+            userAbortedConnect = false
+            Log.i(TAG, "cast session ended: error=$error graceful=$graceful" +
+                if (neverConnected) " (never connected, userAborted=$aborted)" else "")
+            // Z Fold 5 2026-12-09: the TV dropped out of discovery during the
+            // connect; MediaRouter unselected the route and the SDK reported a
+            // graceful end (2155) without ever calling onSessionStartFailed, so
+            // the pick died with nothing on screen. A session that ends before
+            // it connected, with the receiver unreachable and no user abort, is
+            // a failed start.
+            if (neverConnected && !aborted && isUnreachable(error)) {
+                val device = session.castDevice?.friendlyName?.takeIf { it.isNotBlank() } ?: pickedDeviceName
+                Log.w(TAG, "[Cast] session ended before connecting on ${device ?: "unknown device"}: " +
+                    "error=$error ${castStatusMeaning(error)}")
+                reportStartFailure(device, error)
+            } else if (!graceful && error != com.google.android.gms.cast.CastStatusCodes.SUCCESS) {
                 val device = session.castDevice?.friendlyName ?: lastDeviceName
                 val what = _content.value?.title
                 Log.w(TAG, "cast session ended involuntarily: error=$error " +
                     castStatusMeaning(error))
-                _involuntaryEnd.tryEmit(InvoluntaryEnd(device, what))
+                _involuntaryEnd.tryEmit(InvoluntaryEnd(device, what, receiverStopped = error == 2055))
                 // Same words as AerioTV for Apple, by end reason. 2055: the
                 // receiver app stopped (closed on the TV, or replaced), so
                 // nothing plays there. Anything else is the link dropping,
@@ -1023,26 +1100,37 @@ class AerioCastSender @Inject constructor(
                 switchTarget = null
                 Log.i(TAG, "[Cast] switch: previous session ended, selecting ${route.name}")
                 runCatching { router.selectRoute(route) }
+                    .onFailure { Log.w(TAG, "[Cast] switch: select ${route.name} failed: $it") }
             }
         }
         override fun onSessionSuspended(session: CastSession, reason: Int) = refreshFromContext()
+        // Google TV Streamer 2026-11-17: the Cast socket timed out (status
+        // 2252; cause not established, not reproduced 2026-12-09) and the pick
+        // failed with no log line and nothing on screen. Say which code, and
+        // tell the user.
         override fun onSessionStartFailed(session: CastSession, error: Int) {
+            val device = session.castDevice?.friendlyName
+            Log.w(TAG, "[Cast] session start failed on ${device ?: "unknown device"}: error=$error " +
+                castStatusMeaning(error))
             endCleanup()
             setLaunchIntent(CastLaunchIntent.WebReceiver)
+            reportStartFailure(device, error)
         }
         override fun onSessionResumeFailed(session: CastSession, error: Int) {
+            Log.w(TAG, "[Cast] session resume failed on ${session.castDevice?.friendlyName ?: "unknown device"}: " +
+                "error=$error ${castStatusMeaning(error)}")
             endCleanup()
             setLaunchIntent(CastLaunchIntent.WebReceiver)
         }
         override fun onSessionEnding(session: CastSession) {
-            // The SDK announces a GRACEFUL end here before onSessionEnded. An
-            // abrupt loss (receiver died, network dropped) skips this callback
-            // entirely, which is the only reliable way to tell the two apart:
-            // measured on a Z Fold 5 against a Google TV Streamer, a deliberate
-            // Stop Casting ends with error=2161 while a killed receiver ends
-            // with 2155/2055, so the error code alone cannot discriminate.
+            // The SDK announces an orderly end here before onSessionEnded; a
+            // killed receiver skips this callback (Z Fold 5 against a Google TV
+            // Streamer: a deliberate Stop Casting ends with 2161, a killed
+            // receiver with 2155/2055 and no announcement). A Wi-Fi loss on the
+            // phone IS announced, with 2155, so onSessionEnded also checks
+            // appStopRequested.
             endingGracefully = true
-            Log.i(TAG, "cast session ending gracefully (user-initiated)")
+            Log.i(TAG, "cast session ending (announced by the Cast SDK; appStop=$appStopRequested)")
         }
     }
 
@@ -1196,7 +1284,27 @@ class AerioCastSender @Inject constructor(
             armHandoff(handoff ?: keep)
             return
         }
+        // Google TV Streamer 2026-11-17: after a failed start MediaRouter can
+        // still hold the route as selected with no session behind it, and
+        // selecting a selected route is a no-op, so the pick did nothing.
+        // Unselect it first so the tap starts a fresh session. Only when no
+        // session is connected, connecting, resuming, or suspended (state
+        // reads Available during a suspend, and unselecting then would end a
+        // session that is about to resume): one pass per tap, no loop.
+        // Picking while a connect is in progress replaces that connect; the
+        // end it causes is the user's.
+        if (_state.value is State.Connecting) userAbortedConnect = true
+        route.name.takeIf { it.isNotBlank() }?.let { pickedDeviceName = it }
+        val live = currentSession()?.let { it.isConnected || it.isConnecting || it.isResuming || it.isSuspended } == true
+        if (router != null && route.isSelected && !live && _state.value !is State.Connected &&
+            _state.value !is State.Connecting
+        ) {
+            Log.i(TAG, "[Cast] picker: ${route.name} is selected with no session; unselecting before selecting again")
+            runCatching { router.unselect(MediaRouter.UNSELECT_REASON_STOPPED) }
+                .onFailure { Log.w(TAG, "[Cast] picker: unselect failed: $it") }
+        }
         runCatching { router?.selectRoute(route) }
+            .onFailure { Log.w(TAG, "[Cast] picker: select ${route.name} failed: $it") }
     }
 
     /**
@@ -1226,7 +1334,9 @@ class AerioCastSender @Inject constructor(
     }
 
     fun routeSelector(): MediaRouteSelector? =
-        runCatching { CastContext.getSharedInstance()?.mergedSelector }.getOrNull()
+        runCatching { CastContext.getSharedInstance()?.mergedSelector }
+            .onFailure { Log.w(TAG, "[Cast] route selector unavailable: $it") }
+            .getOrNull()
 
     /** Set (or clear, with null) the content mirrored to the cast device. When a
      *  session is already connected the load fires immediately; otherwise it is
@@ -1252,13 +1362,17 @@ class AerioCastSender @Inject constructor(
      * and release its decoders in the normal order before the app goes away.
      */
     fun stopCasting() {
+        if (_state.value is State.Connecting) userAbortedConnect = true
         endingGracefully = true
+        appStopRequested = true
         handoffChannelId = null
         // Best effort and deliberately not awaited: the session teardown below
         // must happen even if the receiver never answers (a wedged receiver is
         // exactly when the user reaches for the X).
         runCatching { currentSession()?.remoteMediaClient?.stop() }
+            .onFailure { Log.w(TAG, "[Cast] stop casting: media STOP failed: $it") }
         runCatching { CastContext.getSharedInstance()?.sessionManager?.endCurrentSession(true) }
+            .onFailure { Log.w(TAG, "[Cast] stop casting: ending the session failed: $it") }
     }
 
     /**
@@ -1736,10 +1850,15 @@ class AerioCastSender @Inject constructor(
     }
 
     private fun surfaceCastFailure(message: String) {
-        val ctx = appContext ?: return
+        val ctx = appContext
+        if (ctx == null) {
+            Log.w(TAG, "[Cast] message not shown (no context): $message")
+            return
+        }
+        Log.i(TAG, "[Cast] message shown: $message")
         runCatching {
             android.widget.Toast.makeText(ctx, message, android.widget.Toast.LENGTH_LONG).show()
-        }
+        }.onFailure { Log.w(TAG, "[Cast] message could not be shown: $it") }
     }
 
     fun setRemoteAudioTrack(id: String) =

@@ -254,6 +254,13 @@ class AerioCastReceiverController @Inject constructor(
         override fun onNullBinding(name: ComponentName?) {
             android.util.Log.i("CastReceiver", "[CAST-RX] keep-alive: bound (no interface returned; the binding still holds the receiver up)")
         }
+        // A dead binding (mediashell updated or its package restarted) never
+        // reconnects on its own; drop it and bind again while in the foreground.
+        override fun onBindingDied(name: ComponentName?) {
+            android.util.Log.w("CastReceiver", "[CAST-RX] keep-alive: binding died; rebinding=$started")
+            if (keepAliveBound) unbindCastService("binding died")
+            if (started) startCastServiceKeepAlive()
+        }
     }
 
     private fun startCastServiceKeepAlive() {
