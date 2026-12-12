@@ -901,7 +901,8 @@ class MainActivity : ComponentActivity() {
 
     /** True while GH #40 matching is enabled in Settings. */
     private var matchContentResolutionEnabled = false
-    /** Android#134: refresh-rate matching, independent of resolution. */
+    /** Android#134: the app's own same-resolution mode pick, independent of
+     *  resolution. True only for Match Frame Rate = Always (#168). */
     private var matchFrameRateEnabled = false
     /** Non-zero once #40 switched the mode; cleared on restore. */
     private var resolutionModeApplied = false
@@ -958,8 +959,10 @@ class MainActivity : ComponentActivity() {
      *  3:2 cadence that reads as slow motion - Logan, Streamer 2026-09-02). */
     private fun onContentRateRequested(rate: Float) {
         lastContentRate = rate
-        // Android#134: gated by Match Frame Rate alone. The mode pick below
-        // keeps the current physical size, so this never changes resolution.
+        // Android#134: gated by Match Frame Rate alone (Always only; Follow
+        // System Setting leaves the switch to the framework-arbitrated vote,
+        // #168). The mode pick below keeps the current physical size, so
+        // this never changes resolution.
         if (!matchFrameRateEnabled || !isTelevisionDevice()) return
         // The player the matcher measured (VOD builds its own), else live.
         val player = com.aeriotv.android.feature.player.DisplayFrameRateMatcher.attachedPlayer
@@ -967,7 +970,10 @@ class MainActivity : ComponentActivity() {
         if (!player.playWhenReady) return
         val disp = currentDisplay() ?: return
         val current = disp.mode ?: return
-        if (kotlin.math.abs(current.refreshRate - rate) <= 0.5f) return
+        // The request is a snapped standard rate (50 / 59.94 / 60), so 60 vs
+        // 59.94 is a real difference: a 0.5 tolerance left a 59.94 request
+        // sitting on the 60 Hz mode.
+        if (kotlin.math.abs(current.refreshRate - rate) <= 0.03f) return
         // Too soon after the resolution switch: defer, never drop (the
         // Streamer measured 50 fps 2.93s after the 2160p switch and the
         // request was lost to a 3s guard).
@@ -1223,8 +1229,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            appPreferences.matchFrameRate.collect { enabled ->
+            appPreferences.matchFrameRateMode.collect { mode ->
+                val enabled = mode == com.aeriotv.android.core.preferences.MatchFrameRateMode.ALWAYS
                 matchFrameRateEnabled = enabled
+                // jonzey231/AerioTV-Android#168: the Surface.setFrameRate vote
+                // runs for Follow System Setting and Always, never for Off
+                // (switching to Off clears any vote in place).
+                com.aeriotv.android.feature.player.DisplayFrameRateMatcher.setUserMatchEnabled(mode.votes)
                 if (!enabled) {
                     restoreDisplayMode()
                     // Resolution matching survives on its own.
@@ -1352,6 +1363,17 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 castReceiver.exitRequests.collect {
+                    deepLinkTarget.value = DeepLinkTarget.ExitPlayer
+                }
+            }
+        }
+        // GH #178 follow-up: a media session STOP (notification, lock screen,
+        // Bluetooth) closed the full-screen player, possibly while the app
+        // was in the background. Leave the player route the way the chrome X
+        // does, so the app never comes back to a black player with no card.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                exoHolder.sessionStopExits.collect {
                     deepLinkTarget.value = DeepLinkTarget.ExitPlayer
                 }
             }

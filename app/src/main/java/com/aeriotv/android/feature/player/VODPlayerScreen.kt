@@ -1284,6 +1284,9 @@ fun VODPlayerScreen(
                                 Log.e(TAG, "VOD ExoPlayer error: ${error.errorCodeName}", error)
                                 com.aeriotv.android.core.playback.VodHttpTrace.forPlayer(this@apply)
                                     ?.logSummary(error.errorCodeName)
+                                // [VOD-PARSE] cause chain + first bytes; PARSING_* only.
+                                com.aeriotv.android.core.playback.VodHttpTrace
+                                    .logParseFailure(this@apply, error, traceKind)
                                 // Stream 429 (shared spec 2026-11-10): Dispatcharr
                                 // rate-limited this network, or the stream limit.
                                 // Before the catch-up 4xx rules: timeshift says

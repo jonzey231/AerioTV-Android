@@ -120,6 +120,7 @@ fun <T> ColumnScope.SettingsPickerRow(
         SettingsTvOptionsSheetRow(
             title = title,
             summary = summaryOverride ?: options.firstOrNull { it.value == selected }?.label.orEmpty(),
+            subtitle = subtitle,
             leadingIcon = leadingIcon,
             footer = footer,
             modifier = modifier,
@@ -267,6 +268,9 @@ private fun SettingsTvOptionsSheetRow(
     footer: String?,
     modifier: Modifier,
     initialFocus: androidx.compose.ui.focus.FocusRequester? = null,
+    /** Caption under the row title (Match Frame Rate); the sheet row
+     *  used to drop a picker's subtitle on TV. */
+    subtitle: String? = null,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
@@ -280,13 +284,29 @@ private fun SettingsTvOptionsSheetRow(
         traceTitle = title,
     ) {
         if (leadingIcon != null) SettingsLeadingGlyph(leadingIcon)
-        Text(
-            text = title,
-            style = settingsRowTitleStyle(),
-            color = MaterialTheme.colorScheme.onBackground,
-            fontWeight = settingsRowTitleWeight(),
-            modifier = Modifier.weight(1f),
-        )
+        if (subtitle == null) {
+            Text(
+                text = title,
+                style = settingsRowTitleStyle(),
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = settingsRowTitleWeight(),
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = settingsRowTitleStyle(),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = settingsRowTitleWeight(),
+                )
+                Text(
+                    text = subtitle,
+                    style = settingsFootnoteStyle(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         Spacer(Modifier.width(12.dp))
         Text(
             text = summary,

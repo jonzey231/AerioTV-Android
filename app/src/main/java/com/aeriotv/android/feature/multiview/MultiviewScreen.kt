@@ -2516,6 +2516,14 @@ private fun ExoTile(
                     // Per-frame render cadence for the [PERF] line: tiles never
                     // installed it, so every tile logged render=0.0fps.
                     setVideoFrameMetadataListener(tracer.frameMetadataListener())
+                    // jonzey231/AerioTV-Android#168: Media3's default
+                    // (ONLY_IF_SEAMLESS) votes a refresh rate on the tile's
+                    // SurfaceView. With Match Frame Rate Off the app votes
+                    // nothing; Follow System Setting and Always keep the
+                    // default. Read at tile creation.
+                    if (!com.aeriotv.android.feature.player.DisplayFrameRateMatcher.userMatchEnabled) {
+                        setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+                    }
                     // Audio focus is a VOLUME flip, never a track toggle
                     // (Logan 2026-09-02: switching the focused tile froze the
                     // stream for a moment). Disabling/enabling the audio track

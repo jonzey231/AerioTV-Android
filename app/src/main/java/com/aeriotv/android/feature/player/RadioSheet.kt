@@ -102,23 +102,18 @@ fun RadioTransportCard(
     // once when the player reaches READY and plays after a retry.
     val failedId by holder.failedChannel.collectAsStateWithLifecycle()
     val retrying = failedId != null && failedId == channel.id
-    var retryCountdown by remember { mutableIntStateOf(0) }
+    // GH #178: the holder owns the 5 s countdown and its retry (Radio Mode
+    // plays in the background, where this sheet does not recompose); the
+    // sheet shows it and Retry Now asks the holder to retry at once.
+    val retryCountdown by holder.unavailableRetryCountdown.collectAsStateWithLifecycle()
     val retryNow: () -> Unit = {
         Log.i(TAG, "[RADIO] retry ${channel.name}")
-        retryCountdown = 0
         retrySerial += 1
         holder.retryUnavailable()
     }
     if (unavailable) {
         LaunchedEffect(retrySerial, channel.id) {
             Log.i(TAG, "[RADIO] channel unavailable ${channel.name}")
-            var remaining = 5
-            while (remaining > 0) {
-                retryCountdown = remaining
-                kotlinx.coroutines.delay(1_000)
-                remaining -= 1
-            }
-            retryNow()
         }
     }
     val failed = unavailable || retrying
