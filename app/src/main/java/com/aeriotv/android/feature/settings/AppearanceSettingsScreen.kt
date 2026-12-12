@@ -585,6 +585,7 @@ private fun themeSubtitle(theme: AppTheme): String = when (theme) {
     AppTheme.Lavender -> "Purple on near-black"
     AppTheme.Monochrome -> "Grayscale on near-black"
     AppTheme.Light -> "Neutral teal-gray that reads on white"
+    AppTheme.Primetime -> "Azure on charcoal (the Broadcast guide's default)"
     AppTheme.Custom -> "Your own color, with a matching accent"
 }
 
