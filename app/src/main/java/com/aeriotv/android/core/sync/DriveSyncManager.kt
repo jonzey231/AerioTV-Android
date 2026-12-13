@@ -2070,6 +2070,13 @@ class DriveSyncManager @Inject constructor(
                 }
             }
         }
+        // A value this build cannot read is not applied, so it must not advance
+        // the baseline either (see DriveMerge.dropUnreadable).
+        val readable = DriveMerge.dropUnreadable(accepted) { key, value -> appPreferences.driveValueReadable(key, value) }
+        if (readable.size != accepted.size) {
+            Log.i(TAG, "[DRIVE] apply Preferences: leaving ${(accepted.keys - readable.keys).sorted().joinToString(",")} (value from a newer app)")
+            accepted.keys.retainAll(readable.keys)
+        }
         // A sync apply, not a change made here: no change time is stamped.
         appPreferences.syncApply {
             appPreferences.applySyncedPreferences(

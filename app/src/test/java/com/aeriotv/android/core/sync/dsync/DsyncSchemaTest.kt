@@ -93,6 +93,15 @@ class DsyncSchemaTest {
         assertEquals(o, DsyncPayloads.decodeGroupOrder(d2))
     }
 
+    @Test fun aNewerValueOnTheServerIsLeftAloneNotOverwritten() {
+        // "Primetime" is unknown to a build that predates it; a wrong-typed value is corrupt.
+        val remote = obj("""{"v":{"selectedTheme":"FutureTheme","trueBlack":"oops","textScale":1.2},"tv":{"appearanceMode":"hyper"}}""")
+        val left = DsyncPayloads.unreadableRemoteNames(remote)
+        assertEquals(setOf("selectedTheme", "appearanceMode"), left)
+        assertEquals(emptySet<String>(), DsyncPayloads.unreadableRemoteNames(null))
+        assertEquals(emptySet<String>(), DsyncPayloads.unreadableRemoteNames(obj("""{"v":{"selectedTheme":"Aerio"}}""")))
+    }
+
     @Test fun settingsRoundTripKeepsUnknownNames() {
         val remote = obj("""{"v":{"selectedTheme":"ocean","categoryColor.sports":"#FF0000","customCategories":"[]"},"future":1}""")
         val owned = setOf("selectedTheme", "trueBlack", "textScale")

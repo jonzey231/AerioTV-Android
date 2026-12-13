@@ -495,6 +495,16 @@ object DsyncPayloads {
 
     val SETTINGS_LANES = listOf("v", "tv", "mobile")
 
+    /**
+     * Names this build must leave out of a settings push because the server
+     * already holds a value for them that this build cannot read (a setting a
+     * newer app added). The piece simply does not sync until this build knows
+     * the value; nothing fails and nothing is overwritten.
+     */
+    fun unreadableRemoteNames(base: JsonObject?): Set<String> =
+        base?.let { decodeSettingsLanes(it) }.orEmpty().values
+            .flatMapTo(LinkedHashSet()) { DsyncSettingsValidator.unknownEnumNames(it) }
+
     fun encodeSettings(base: JsonObject?, owned: Set<String>, values: Map<String, JsonPrimitive>): JsonObject {
         val prev = base?.get("v") as? JsonObject
         val m = LinkedHashMap<String, JsonElement>()

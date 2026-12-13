@@ -23,7 +23,11 @@ class DsyncSettingsValidatorTest {
         assertFalse(ok("guideSidebarLayout", JsonPrimitive("push")))
         listOf("off", "current", "all").forEach { assertTrue(ok("guideProgramInfoButton", JsonPrimitive(it))) }
         assertFalse(ok("guideProgramInfoButton", JsonPrimitive("on")))
+        assertEquals(setOf("selectedTheme"), DsyncSettingsValidator.unknownEnumNames(mapOf("selectedTheme" to JsonPrimitive("Ocean"), "trueBlack" to JsonPrimitive("x"))))
+        assertEquals(emptySet<String>(), DsyncSettingsValidator.unknownEnumNames(mapOf("selectedTheme" to JsonPrimitive("Primetime"))))
         assertTrue(ok("selectedTheme", JsonPrimitive("Midnight")))
+        assertTrue(ok("selectedTheme", JsonPrimitive("Primetime")))
+        assertFalse(ok("selectedTheme", JsonPrimitive("primetime")))
         assertFalse(ok("selectedTheme", JsonPrimitive("midnight")))
     }
 

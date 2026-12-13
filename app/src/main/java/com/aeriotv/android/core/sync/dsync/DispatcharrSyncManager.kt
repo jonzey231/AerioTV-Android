@@ -2313,8 +2313,12 @@ class DispatcharrSyncManager @Inject constructor(
             // Each name goes to the lane its item's scope picks on this device
             // (v, or this device class's own lane); Off writes nothing.
             val scopes = prefs.syncScopesOnce()
+            // A value the server holds that this build cannot read (a newer app's
+            // theme, say) is left alone: this device does not push over it.
+            val unreadable = DsyncPayloads.unreadableRemoteNames(base)
+            if (unreadable.isNotEmpty()) Log.i(TAG, "[DSYNC] settings: leaving ${unreadable.joinToString()} (newer value on the server)")
             val lanes = com.aeriotv.android.core.sync.laneValues(
-                v.filterKeys { DsyncSettingsValidator.isOwned(it) }, { prefs.syncScopeForName(scopes, it) }, isTv,
+                v.filterKeys { DsyncSettingsValidator.isOwned(it) && it !in unreadable }, { prefs.syncScopeForName(scopes, it) }, isTv,
             )
             Log.i(TAG, "[DSYNC] settings: lanes ${lanes.entries.joinToString { "${it.key}=${it.value.size}" }}")
             DsyncPayloads.encodeSettingsLanes(base, lanes)
