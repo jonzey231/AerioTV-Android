@@ -146,7 +146,8 @@ class AerioTVApplication : Application(), Configuration.Provider, SingletonImage
                 // honouring a hostile value.
                 add(SafeUrlInterceptor(activeCredentials))
             }
-            .crossfade(true)
+            // Shorter than Coil's 200 ms default so artwork reads as already there.
+            .crossfade(100)
             .build()
     }
 
