@@ -138,6 +138,7 @@ android {
         // android.util.Log / android.os stubs return defaults instead of
         // throwing, so JVM tests can run code that logs (RefreshPerf).
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
         // Gradle's -D flags configure Gradle's JVM, not the test JVM. Forward the
         // benchmark knobs so `-Pperf.scale=1.0` (or -Dperf.scale) reaches the tests.
         unitTests.all { test ->
@@ -244,6 +245,10 @@ dependencies {
 
     // Pure-JVM unit tests for the cast HLS proxy remuxer (test scope only).
     testImplementation(libs.junit)
+    // End-to-end refresh benchmarks (perf/): real repository code on the JVM via Robolectric.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.mockk)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.ktor.client.core)
