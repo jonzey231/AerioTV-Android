@@ -134,6 +134,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions {
+        // android.util.Log / android.os stubs return defaults instead of
+        // throwing, so JVM tests can run code that logs (RefreshPerf).
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

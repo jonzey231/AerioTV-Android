@@ -2001,6 +2001,7 @@ class PlaylistRepository @Inject constructor(
         binding: com.aeriotv.android.core.profiles.ScopeBinding =
             com.aeriotv.android.core.profiles.ScopeBinding.capture(playlist.id),
     ): Result<List<M3UChannel>> = runCatching {
+        val refreshStartedAt = System.nanoTime()
         binding.ensureCurrent("channel refresh")
         val sourceType = playlist.resolvedSourceType()
         val base = effectiveBaseUrl(playlist)
@@ -2097,6 +2098,10 @@ class PlaylistRepository @Inject constructor(
             android.util.Log.w("PlaylistRepository", "saveChannelsToCache failed (refresh)", t)
         }
         publishActiveCredentials(refreshed)
+        com.aeriotv.android.core.debug.RefreshPerf.emit(
+            "refresh.total ${(System.nanoTime() - refreshStartedAt) / 1_000_000}ms " +
+                "${channels.size} channels source=$sourceType",
+        )
         channels
     }
 
@@ -4058,7 +4063,9 @@ class PlaylistRepository @Inject constructor(
         // Drop exact-duplicate streams (same URL) before persisting so the cache
         // stays clean and reloads never feed a duplicate key to the url-keyed
         // Live TV lists. Distinct streams that share a tvg-id are kept.
-        val channels = rawChannels.distinctBy { it.url }
+        val channels = com.aeriotv.android.core.debug.RefreshPerf.stage(
+            "snapshot.distinct", { "${rawChannels.size} rows" },
+        ) { rawChannels.distinctBy { it.url } }
         DeletedPlaylists.ensureAlive(playlistId, "channel snapshot", binding.instance)
         // GH #31: persist in CHUNKS inside ONE transaction instead of mapping the
         // whole ~100k-row entity list + one giant insertAll. That overlap (the
@@ -4070,6 +4077,7 @@ class PlaylistRepository @Inject constructor(
         // The delete-first is MANDATORY: ChannelSnapshotEntity's PK is
         // autoGenerate with only a NON-unique index on playlistId, so REPLACE
         // never dedups, chunked inserts without it would duplicate every row.
+        val writeStartedAt = System.nanoTime()
         database.withTransaction {
             binding.ensureCurrent("channel snapshot write")
             channelSnapshotDao.deleteForPlaylistKey(binding.cacheKey)
@@ -4095,6 +4103,9 @@ class PlaylistRepository @Inject constructor(
             // profile's count lives with its own snapshot, never on the row.
             if (binding.isDefaultProfile) dao.updateChannelCount(playlistId, channels.size)
         }
+        com.aeriotv.android.core.debug.RefreshPerf.emit(
+            "snapshot.write ${(System.nanoTime() - writeStartedAt) / 1_000_000}ms ${channels.size} rows",
+        )
         stampSnapshot(playlistId, binding)
         // Reminders kept from a deleted playlist come back on this one when it
         // has their channel, and this playlist's own reminders get their
@@ -4879,8 +4890,13 @@ class PlaylistRepository @Inject constructor(
         // a 72.8s Davey, which the reporter experienced as "locked up".
         val tmp = java.io.File.createTempFile("aerio_dl", suffix, context.cacheDir)
         try {
-            fetcher.fetchToFile(url, tmp)
-            parse(tmp)
+            val kind = suffix.trimStart('.')
+            com.aeriotv.android.core.debug.RefreshPerf.stage(
+                "download.$kind", { "${tmp.length() / 1_000_000}MB" },
+            ) { fetcher.fetchToFile(url, tmp) }
+            com.aeriotv.android.core.debug.RefreshPerf.stage(
+                "parse.$kind", { "${tmp.length() / 1_000_000}MB" },
+            ) { parse(tmp) }
         } finally {
             tmp.delete()
         }
