@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.aeriotv.android.core.playback.AerioExoPlayerHolder
 import com.aeriotv.android.core.playback.FailureNoun
 import com.aeriotv.android.core.playback.PrePlayFailure
+import com.aeriotv.android.ui.settings.dpadFocusRing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -194,17 +196,24 @@ internal fun VodPrePlayFailureCard(state: VodPrePlay, isTv: Boolean, onClose: ()
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.72f),
         )
+        // Streamer 2026-12-13: on TV the focused button was only a slightly
+        // darker teal than the other, hard to tell apart from the couch. The
+        // TV dialogs' convention (AlertPrompt): a white ring on a filled
+        // button. Touch never focuses these, so phones look unchanged. One
+        // call per button: the ring remembers its own focus state.
+        @Composable
+        fun tvRing(): Modifier = if (isTv) Modifier.dpadFocusRing(RoundedCornerShape(50), onFilled = true) else Modifier
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
                 onClick = {
                     Log.i("VODPlayerScreen", "[RETRY] pre-play manual retry attempt=${state.attempt + 1}")
                     state.retry()
                 },
-                modifier = Modifier.focusRequester(retryFocus),
+                modifier = Modifier.focusRequester(retryFocus).then(tvRing()),
             ) {
                 Text("Retry Now")
             }
-            Button(onClick = onClose) {
+            Button(onClick = onClose, modifier = tvRing()) {
                 Text("Close")
             }
         }
