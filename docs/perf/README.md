@@ -295,6 +295,16 @@ user-chosen profile and the two guide-key lookups still fall back quietly.
 `RefreshEndToEndTest.accountProfileFilterStaysFailClosed` runs in every test run and pins both
 outcomes: members only when the membership answers, a failed refresh when it does not.
 
+## Compression (client side verified; the server decides)
+
+`RefreshEndToEndTest.clientNegotiatesGzipAndDecodesIt` (always on): the client sends
+`Accept-Encoding: gzip` and decodes a compressed Dispatcharr response. The one refresh below
+(7,894 channels, 16,746 EPG rows) put 8,529,902 bytes on the wire uncompressed and 715,794 with
+gzip, 8%. The app cannot compress for the server: a Dispatcharr (or the proxy in front of it)
+that sends JSON uncompressed costs every remote, VPN and mobile-data user roughly 12x the bytes.
+Check with `curl.exe -s -o NUL -D - -H "Accept-Encoding: gzip" -H "X-API-Key: ..." <server>/api/channels/channels/`
+and look for `Content-Encoding: gzip`.
+
 ## Not measured yet (needs a device)
 
 - Room snapshot write (`snapshot.write`) and the download.

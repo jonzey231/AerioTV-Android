@@ -192,4 +192,34 @@ class RefreshEndToEndTest {
             }
         }
     }
+
+    /**
+     * Always on: the client advertises gzip and reads a compressed response. Compression is the
+     * server's to switch on (a stock Dispatcharr behind some proxies sends JSON uncompressed);
+     * this pins that the app side of the bargain holds, and reports what it is worth.
+     */
+    @Test
+    fun clientNegotiatesGzipAndDecodesIt() = runBlocking {
+        val channels = DispatcharrFixtures.channelsJson(7_894)
+        val routes = mapOf(
+            "/api/channels/channels/" to channels, "/api/channels/groups/" to "[]",
+            "/api/epg/epgdata/" to DispatcharrFixtures.epgDataJson(16_746), "/api/epg/sources/" to "[]",
+        )
+        var plainBytes = 0L; var gzBytes = 0L
+        for (gz in listOf(false, true)) {
+            FakeDispatcharrServer(routes, gzip = gz).use { server ->
+                RefreshHarness().use { h ->
+                    val pl = PlaylistEntity(name = "d", urlString = server.baseUrl, sourceType = "DispatcharrApiKey", apiKey = "test-key")
+                    h.db.playlistDao().upsert(pl)
+                    val r = h.repository.refresh(pl)
+                    assertTrue(r.exceptionOrNull()?.toString(), r.isSuccess)
+                    org.junit.Assert.assertEquals(7_894, r.getOrThrow().size)
+                    assertTrue("Accept-Encoding was ${server.lastAcceptEncoding}", server.lastAcceptEncoding?.contains("gzip") == true)
+                    if (gz) gzBytes = server.bytes.get() else plainBytes = server.bytes.get()
+                }
+            }
+        }
+        println("GZIP refresh bytes on the wire: uncompressed=$plainBytes gzip=$gzBytes (${gzBytes * 100 / plainBytes}%)")
+        assertTrue("gzip $gzBytes vs plain $plainBytes", gzBytes < plainBytes / 2)
+    }
 }
