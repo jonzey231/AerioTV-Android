@@ -199,3 +199,21 @@ private fun ShowAllChannelsButton(
         )
     }
 }
+
+/** The guide while its channels or stored guide data are still being read. */
+@Composable
+fun GuideLoadingNotice(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        androidx.compose.material3.CircularProgressIndicator()
+        Text(
+            text = "Loading guide",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 14.dp),
+        )
+    }
+}

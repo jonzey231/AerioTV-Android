@@ -3872,8 +3872,8 @@ private data class VodPresence(
         fun from(s: com.aeriotv.android.feature.ondemand.OnDemandViewModel.UiState) = VodPresence(
             unsupportedSource = s.unsupportedSource,
             // Stored catalog counts (GH #109: the lists are no longer in memory).
-            hasMovies = s.totalCount > 0,
-            hasSeries = s.seriesTotalCount > 0,
+            hasMovies = s.totalCount > 0 || s.hasStoredMovies,
+            hasSeries = s.seriesTotalCount > 0 || s.hasStoredSeries,
             isLoading = s.isLoading,
             isLoadingSeries = s.isLoadingSeries,
             hasDeferredXtreamContent = s.hasDeferredXtreamContent,

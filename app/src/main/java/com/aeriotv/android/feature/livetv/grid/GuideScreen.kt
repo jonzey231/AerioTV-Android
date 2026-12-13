@@ -1609,6 +1609,10 @@ fun GuideScreen(
                 onTryAgain = { viewModel.refreshPlaylist() },
                 modifier = Modifier.fillMaxSize(),
             )
+        } else if (rows.isEmpty && (state.guidePaintPending || (state.isLoading && state.channels.isEmpty()))) {
+            // Launch: the rows are held until the stored guide is read. Say so,
+            // not "No Channels in This Group".
+            com.aeriotv.android.feature.livetv.GuideLoadingNotice(Modifier.fillMaxSize())
         } else if (rows.isEmpty) {
             EmptyGroupNotice(
                 isSearching = state.searchQuery.isNotBlank(),
