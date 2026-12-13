@@ -6,6 +6,8 @@ import com.aeriotv.android.core.network.RateLimitReason
 import com.aeriotv.android.core.network.rateLimitedMessage
 import com.aeriotv.android.core.network.serverBusyCountdown
 import com.aeriotv.android.core.playback.DispatcharrConnectionLimit
+import com.aeriotv.android.core.playback.FailureNoun
+import com.aeriotv.android.core.playback.PlaybackFailureCopy
 import com.aeriotv.android.core.playback.StreamGate
 
 /**
@@ -99,6 +101,37 @@ internal object VodStreamRefusal {
         final = false
         limited = false
         keyHeld = false
+    }
+
+    /**
+     * The Playback Problem card line for any other failure: the plain
+     * [PlaybackFailureCopy] sentence ("channel" for catch-up, "title" for
+     * movies, episodes, and recordings) and its action. Never the raw player
+     * error, which can carry the server's address; the raw detail is logged
+     * here with its category.
+     */
+    fun failureText(error: androidx.media3.common.PlaybackException, isCatchup: Boolean, context: android.content.Context): String {
+        val httpStatus = com.aeriotv.android.core.playback.Dispatcharr503.findInvalidResponseCode(error)?.responseCode
+        val category = PlaybackFailureCopy.classify(
+            errorCode = error.errorCode,
+            cause = error,
+            httpStatus = httpStatus,
+            serverReason = null,
+            noData = false,
+            online = com.aeriotv.android.core.playback.AerioExoPlayerHolder.deviceOnline(context),
+        )
+        android.util.Log.w(
+            "VODPlayerScreen",
+            "[FAILURE] ${error.errorCodeName}: " +
+                "${com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(error.cause?.message)} " +
+                "category=$category http=${httpStatus ?: "-"}",
+        )
+        return PlaybackFailureCopy.text(
+            category,
+            if (isCatchup) FailureNoun.CHANNEL else FailureNoun.TITLE,
+            httpStatus,
+            hasRetryControl = true,
+        )
     }
 
     /** A manual Retry from the card earns the budget again. */

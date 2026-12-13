@@ -126,7 +126,7 @@ object PhoneVodMini {
         _session.value?.takeIf { it.player !== p }?.let { close() }
         _session.value = Session(p, info)
         ws.requestMini()
-        android.util.Log.i(TAG, "minimized ${info.title} (key=${info.key.take(80)})")
+        android.util.Log.i(TAG, "minimized ${info.title} (key=${com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(info.key).take(80)})")
         return true
     }
 

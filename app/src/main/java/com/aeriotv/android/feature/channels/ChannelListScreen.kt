@@ -226,9 +226,25 @@ fun ChannelListScreen(
                     )
                 }
                 .onFailure { t ->
+                    // The resolver's own notices are fixed app copy; anything
+                    // else (offline, server unreachable) is the plain category
+                    // sentence, never the exception text (it names the server).
+                    val online = com.aeriotv.android.core.playback.AerioExoPlayerHolder.deviceOnline(listContext)
+                    android.util.Log.w(
+                        "ChannelList",
+                        com.aeriotv.android.core.playback.PrePlayFailure.logLine(
+                            "catch-up", t, com.aeriotv.android.core.playback.PrePlayFailure.category(t, online),
+                        ),
+                    )
                     Toast.makeText(
                         listContext,
-                        t.message ?: "Catch-up is unavailable for this programme.",
+                        if (t is com.aeriotv.android.core.playback.CatchupPlaybackResolver.Failure) {
+                            t.message ?: "Catch-up is unavailable for this program."
+                        } else {
+                            com.aeriotv.android.core.playback.PrePlayFailure.text(
+                                t, com.aeriotv.android.core.playback.FailureNoun.CHANNEL, online,
+                            )
+                        },
                         Toast.LENGTH_LONG,
                     ).show()
                 }

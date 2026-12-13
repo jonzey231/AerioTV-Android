@@ -24,8 +24,10 @@ import androidx.media3.datasource.HttpDataSource
  * We deliberately NEVER infer a cause beyond what the server wrote. The older
  * Apple/Android copy guessed "too many connections", which was wrong for the
  * Nothing Phone ESPN HD session (session4.txt 01:48:51): the body said
- * something else entirely. Whatever text the server sends is what the user is
- * shown, verbatim.
+ * something else entirely. The server's JSON `error` sentence is shown only
+ * when [PlaybackFailureCopy.safeServerReason] passes it (no URL, address, host,
+ * or HTML); otherwise the category sentence shows and the raw text stays in
+ * the log. A raw body (no JSON field) is never shown.
  */
 @UnstableApi
 object Dispatcharr503 {
@@ -45,7 +47,15 @@ object Dispatcharr503 {
         val reason: String,
         /** Retry-After in ms, already clamped; only meaningful for [Kind.STOPPING]. */
         val retryAfterMs: Long,
-    )
+        /** True when [reason] came from the body's JSON `error` field. A raw
+         *  body fallback is for the log only and is never displayed. */
+        val fromErrorField: Boolean = true,
+    ) {
+        /** The server's sentence when it may be shown on screen (JSON field,
+         *  and [PlaybackFailureCopy.safeServerReason] passes), else null. */
+        val displayReason: String?
+            get() = if (fromErrorField) PlaybackFailureCopy.safeServerReason(reason) else null
+    }
 
     /** No usable Retry-After on the response: the ladder below decides alone. */
     const val DEFAULT_RETRY_AFTER_MS = 0L
@@ -102,13 +112,15 @@ object Dispatcharr503 {
     /** The [Info] for a 503 [body] and its response [headers]; the one parse
      *  both the live holder and the Multiview tiles go through. */
     internal fun infoFrom(body: String, headers: Map<String, List<String>>): Info {
-        val reason = reasonFrom(body)
+        val field = errorField(body)
+        val reason = field ?: reasonFrom(body)
         val kind =
             if (reason.contains("stopping", ignoreCase = true)) Kind.STOPPING else Kind.UNAVAILABLE
         return Info(
             kind = kind,
             reason = sentenceCase(reason),
             retryAfterMs = retryAfterMs(headers),
+            fromErrorField = field != null,
         )
     }
 
@@ -128,7 +140,8 @@ object Dispatcharr503 {
     /**
      * Pull `error` out of the JSON body without a parser dependency (the body is
      * a tiny flat object). Falls back to the trimmed body, then to a neutral
-     * phrase; we never substitute a guessed cause.
+     * phrase; we never substitute a guessed cause. The body fallback is for the
+     * log only ([Info.fromErrorField] is false and it is never displayed).
      */
     private fun reasonFrom(body: String): String {
         errorField(body)?.let { return it }

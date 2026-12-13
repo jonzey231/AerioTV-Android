@@ -2038,13 +2038,16 @@ fun AerioTVNavHost(
                             ?.let { OnDemandViewModel.ResolvedVod(it, authSafe = true) },
                     )
                 }
-                var resolveError by remember(episodeUuid) { mutableStateOf<String?>(null) }
-                LaunchedEffect(episodeUuid) {
+                // A failed resolve (offline, server unreachable) shows the
+                // Playback Problem card and retries on the card's ladder; the
+                // exception text never reaches the screen (VodPrePlayFailure.kt).
+                val epPrePlay = com.aeriotv.android.feature.player.rememberVodPrePlay(episodeUuid)
+                val epContext = androidx.compose.ui.platform.LocalContext.current
+                LaunchedEffect(episodeUuid, epPrePlay.attempt) {
                     if (resolved != null) return@LaunchedEffect
-                    onDemandVm.resolveEpisodeUrl(episodeUuid, episode?.firstStreamId).fold(
-                        onSuccess = { resolved = it },
-                        onFailure = { resolveError = it.message ?: it::class.simpleName },
-                    )
+                    epPrePlay.run("episode", epContext) {
+                        onDemandVm.resolveEpisodeUrl(episodeUuid, episode?.firstStreamId)
+                    }?.let { resolved = it }
                 }
 
                 // Series poster fallback for the episode (episodes don't carry
@@ -2133,28 +2136,38 @@ fun AerioTVNavHost(
                     token = epMiniToken,
                     onPop = { navController.popBackStack() },
                 )
-                VODPlayerScreen(
-                    streamUrl = resolved?.url.orEmpty(),
-                    title = episode?.displayName ?: "Episode",
-                    startFromBeginning = epFromStart,
-                    progressMeta = epProgressMeta,
-                    // Audit #53/#38: never replay the API key to a session URL
-                    // that resolved OFF the server's origin.
-                    httpHeaders = if (resolved?.authSafe == false) emptyMap() else headers,
-                    onClose = { if (!epMiniToken.minimized) navController.popBackStack() },
-                    loadingMessage = resolveError ?: if (resolved == null) "Loading…" else null,
-                    videoId = episodeUuid,
-                    posterUrl = parentSeriesPoster,
-                    versionOptions = versionOptions,
-                    selectedVersion = selectedVersion,
-                    onSelectVersion = { option ->
-                        // Episodes pin by m3u_account_id only (no per-copy
-                        // stream id); resolveEpisodeUrl reads the selection.
-                        parentSeriesId?.let { onDemandVm.selectSeriesVersion(it, option) }
-                        onDemandVm.resolveEpisodeUrl(episodeUuid, episode?.firstStreamId)
-                            .getOrNull()?.url
-                    },
-                )
+                val epOnClose: () -> Unit = { if (!epMiniToken.minimized) navController.popBackStack() }
+                Box(Modifier.fillMaxSize()) {
+                    VODPlayerScreen(
+                        streamUrl = resolved?.url.orEmpty(),
+                        title = episode?.displayName ?: "Episode",
+                        startFromBeginning = epFromStart,
+                        progressMeta = epProgressMeta,
+                        // Audit #53/#38: never replay the API key to a session URL
+                        // that resolved OFF the server's origin.
+                        httpHeaders = if (resolved?.authSafe == false) emptyMap() else headers,
+                        onClose = epOnClose,
+                        loadingMessage = if (resolved == null) "Loading…" else null,
+                        videoId = episodeUuid,
+                        posterUrl = parentSeriesPoster,
+                        versionOptions = versionOptions,
+                        selectedVersion = selectedVersion,
+                        onSelectVersion = { option ->
+                            // Episodes pin by m3u_account_id only (no per-copy
+                            // stream id); resolveEpisodeUrl reads the selection.
+                            parentSeriesId?.let { onDemandVm.selectSeriesVersion(it, option) }
+                            onDemandVm.resolveEpisodeUrl(episodeUuid, episode?.firstStreamId)
+                                .getOrNull()?.url
+                        },
+                    )
+                    if (resolved == null) {
+                        com.aeriotv.android.feature.player.VodPrePlayFailureCard(
+                            state = epPrePlay,
+                            isTv = com.aeriotv.android.ui.settings.rememberIsTvDevice(),
+                            onClose = epOnClose,
+                        )
+                    }
+                }
             }
 
             composable(Routes.MULTIVIEW) { entry ->
@@ -2354,13 +2367,15 @@ fun AerioTVNavHost(
                             ?.let { OnDemandViewModel.ResolvedVod(it, authSafe = true) },
                     )
                 }
-                var resolveError by remember(movieUuid) { mutableStateOf<String?>(null) }
-                LaunchedEffect(movieUuid) {
+                // See the episode route: a failed resolve shows the Playback
+                // Problem card and retries on its ladder (VodPrePlayFailure.kt).
+                val moviePrePlay = com.aeriotv.android.feature.player.rememberVodPrePlay(movieUuid)
+                val movieContext = androidx.compose.ui.platform.LocalContext.current
+                LaunchedEffect(movieUuid, moviePrePlay.attempt) {
                     if (resolved != null) return@LaunchedEffect
-                    onDemandVm.resolveMovieUrl(movieUuid).fold(
-                        onSuccess = { resolved = it },
-                        onFailure = { resolveError = it.message ?: it::class.simpleName },
-                    )
+                    moviePrePlay.run("movie", movieContext) {
+                        onDemandVm.resolveMovieUrl(movieUuid)
+                    }?.let { resolved = it }
                 }
 
                 // Phone: Back / top swipe minimize to the floating mini.
@@ -2380,33 +2395,43 @@ fun AerioTVNavHost(
                     token = movieMiniToken,
                     onPop = { navController.popBackStack() },
                 )
-                VODPlayerScreen(
-                    streamUrl = resolved?.url.orEmpty(),
-                    title = movie?.displayName ?: "On Demand",
-                    startFromBeginning = movieFromStart,
-                    // Audit #53/#38: never replay the API key to a session URL
-                    // that resolved OFF the server's origin.
-                    httpHeaders = if (resolved?.authSafe == false) emptyMap() else headers,
-                    onClose = { if (!movieMiniToken.minimized) navController.popBackStack() },
-                    loadingMessage = resolveError ?: if (resolved == null) "Loading…" else null,
-                    videoId = movieUuid,
-                    posterUrl = movie?.posterUrl,
-                    versionOptions = versionOptions,
-                    selectedVersion = selectedVersion,
-                    onSelectVersion = { option ->
-                        // Record the pin, then re-resolve: the proxy URL now
-                        // carries the chosen relation's stream_id +
-                        // m3u_account_id (or neither, for Auto).
-                        movie?.id?.let { onDemandVm.selectMovieVersion(it, option) }
-                        onDemandVm.resolveMovieUrl(movieUuid).getOrNull()?.url
-                    },
-                    // MOVIES ONLY (see the parameter's KDoc): the picker's
-                    // option id is a provider RELATION pk here, which names one
-                    // specific file. The episode route leaves this unwired.
-                    onLearnStream = { relationId, stream ->
-                        onDemandVm.recordLearnedStream(relationId, stream)
-                    },
-                )
+                val movieOnClose: () -> Unit = { if (!movieMiniToken.minimized) navController.popBackStack() }
+                Box(Modifier.fillMaxSize()) {
+                    VODPlayerScreen(
+                        streamUrl = resolved?.url.orEmpty(),
+                        title = movie?.displayName ?: "On Demand",
+                        startFromBeginning = movieFromStart,
+                        // Audit #53/#38: never replay the API key to a session URL
+                        // that resolved OFF the server's origin.
+                        httpHeaders = if (resolved?.authSafe == false) emptyMap() else headers,
+                        onClose = movieOnClose,
+                        loadingMessage = if (resolved == null) "Loading…" else null,
+                        videoId = movieUuid,
+                        posterUrl = movie?.posterUrl,
+                        versionOptions = versionOptions,
+                        selectedVersion = selectedVersion,
+                        onSelectVersion = { option ->
+                            // Record the pin, then re-resolve: the proxy URL now
+                            // carries the chosen relation's stream_id +
+                            // m3u_account_id (or neither, for Auto).
+                            movie?.id?.let { onDemandVm.selectMovieVersion(it, option) }
+                            onDemandVm.resolveMovieUrl(movieUuid).getOrNull()?.url
+                        },
+                        // MOVIES ONLY (see the parameter's KDoc): the picker's
+                        // option id is a provider RELATION pk here, which names one
+                        // specific file. The episode route leaves this unwired.
+                        onLearnStream = { relationId, stream ->
+                            onDemandVm.recordLearnedStream(relationId, stream)
+                        },
+                    )
+                    if (resolved == null) {
+                        com.aeriotv.android.feature.player.VodPrePlayFailureCard(
+                            state = moviePrePlay,
+                            isTv = com.aeriotv.android.ui.settings.rememberIsTvDevice(),
+                            onClose = movieOnClose,
+                        )
+                    }
+                }
             }
 
             // Audit task #43: local DVR recording playback. Takes a raw

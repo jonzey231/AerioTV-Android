@@ -195,6 +195,100 @@ internal object LogSanitizer {
         return URL_IN_TEXT.replace(text) { mr -> maskStreamUrl(mr.value) }
     }
 
+    // ---- bare hosts in exception text ----
+    // The exportable debug log is shared by users, so the server's address
+    // must not ride along inside network exception messages either. Same
+    // `<host>` token as [maskStreamUrl]. Ports become `<port>`.
+
+    /** `Unable to resolve host "panel.example.net": No address associated ...`;
+     *  also a line cut inside the host (no closing quote). */
+    private val RESOLVE_HOST = Regex("(?i)(Unable to resolve host\\s+\")(?!<host>)([^\"\\s]*)(\"?)")
+
+    /** `java.net.UnknownHostException: panel.example.net` (bare message). */
+    private val UNKNOWN_HOST_BARE = Regex("(UnknownHostException:\\s+)(?!Unable to resolve)([^\\s\":;,)]+)")
+
+    /** InetSocketAddress text: `panel.example.net/203.0.113.7:9191`,
+     *  `/203.0.113.7:9191`, `/203.0.113.7`, `/[2001:db8::1]:443`, `/2001:db8::1`
+     *  (OkHttp "Failed to connect to ...", Android "failed to connect to ... from ..."). */
+    private val SOCKET_ADDRESS = Regex(
+        "(?<![\\w/:.\\-])[A-Za-z0-9.\\-]*/" +
+            "(?:\\d{1,3}(?:\\.\\d{1,3}){3}|\\[[0-9A-Fa-f:.%\\w]+]|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,}(?:%\\w+)?)" +
+            "(:\\d{1,5})?",
+    )
+
+    /** `Failed to connect to panel.example.net:9191` / `connect to 203.0.113.7` (no slash form). */
+    private val CONNECT_TO_HOST = Regex("(?i)(\\b(?:failed to )?connect(?:ion)? to\\s+)(?!<host>)([A-Za-z0-9.\\-]+\\.[A-Za-z0-9\\-]+|\\d{1,3}(?:\\.\\d{1,3}){3})(:\\d{1,5})?")
+
+    /** `(port 9191)` in Android's connect-timeout message. */
+    private val PORT_PAREN = Regex("(?i)(\\(port\\s+)\\d{1,5}(\\))")
+
+    /** `Hostname panel.example.net not verified` (certificate mismatch). */
+    private val HOSTNAME_NOT_VERIFIED = Regex("(?i)(Hostname\\s+)(\\S+)(\\s+not verified)")
+
+    /** `CLEARTEXT communication to panel.example.net not permitted ...`. */
+    private val CLEARTEXT_TO = Regex("(?i)(CLEARTEXT communication to\\s+)(\\S+)")
+
+    /** TLS messages naming the peer: `... for host panel.example.net`. */
+    private val FOR_HOST = Regex("(?i)(\\bfor host\\s+)([A-Za-z0-9.\\-]+)")
+
+    /** The app's own `host=panel.example.net` key (live source open / close lines). */
+    private val HOST_KEY = Regex("(?i)(\\bhost=)(?!<host>)([^\\s,;)\\]\"]+)")
+
+    /** The authority of any URL in free text: `https://panel.example.net:9191/x` keeps
+     *  the scheme and path, the userinfo, host, and port become `<host>`. */
+    private val URL_AUTHORITY = Regex("(?i)\\b((?:https?|rtmp|rtsp|rtp|udp)://)(?!<host>)[^/\\s\"'<>?#]+")
+
+    /**
+     * Mask the server's hostname, IP address, and port inside network
+     * exception text: `Unable to resolve host "<host>"`,
+     * `Failed to connect to <host>`, `failed to connect to <host> (port <port>)
+     * from <host> (port <port>)`, `Hostname <host> not verified`,
+     * `CLEARTEXT communication to <host>`. URLs are left to [maskUrlsIn] /
+     * [redact]; everything else in the line is untouched.
+     */
+    fun maskHostsIn(text: String): String {
+        if (text.isEmpty()) return text
+        // Cheap gate: every shape below names a host, a connect, a port, or
+        // cleartext. Most log lines carry none of these and skip the regexes.
+        if (!text.contains("host", ignoreCase = true) && !text.contains("connect", ignoreCase = true) &&
+            !text.contains("(port ", ignoreCase = true) && !text.contains("CLEARTEXT", ignoreCase = true)
+        ) return text
+        var out = text
+        out = RESOLVE_HOST.replace(out) { mr -> mr.groupValues[1] + "<host>" + mr.groupValues[3] }
+        out = UNKNOWN_HOST_BARE.replace(out) { mr -> mr.groupValues[1] + "<host>" }
+        out = SOCKET_ADDRESS.replace(out) { mr -> if (mr.groupValues[1].isNotEmpty()) "<host>:<port>" else "<host>" }
+        out = CONNECT_TO_HOST.replace(out) { mr ->
+            mr.groupValues[1] + "<host>" + (if (mr.groupValues[3].isNotEmpty()) ":<port>" else "")
+        }
+        out = PORT_PAREN.replace(out) { mr -> mr.groupValues[1] + "<port>" + mr.groupValues[2] }
+        out = HOSTNAME_NOT_VERIFIED.replace(out) { mr -> mr.groupValues[1] + "<host>" + mr.groupValues[3] }
+        out = CLEARTEXT_TO.replace(out) { mr -> mr.groupValues[1] + "<host>" }
+        out = FOR_HOST.replace(out) { mr -> mr.groupValues[1] + "<host>" }
+        out = HOST_KEY.replace(out) { mr -> mr.groupValues[1] + "<host>" }
+        return out
+    }
+
+    /** Every URL in [text] keeps its scheme and path, never its userinfo,
+     *  host, or port. */
+    fun maskUrlAuthorities(text: String): String {
+        if (text.isEmpty() || !text.contains("://")) return text
+        return URL_AUTHORITY.replace(text) { mr -> mr.groupValues[1] + "<host>" }
+    }
+
+    /**
+     * For the app's own logcat lines that quote an exception message or a URL:
+     * URLs reduced by [maskUrlsIn] and bare hosts by [maskHostsIn], so adb logs a
+     * tester shares are as clean as the exportable file.
+     */
+    fun maskNetworkText(text: String?): String =
+        if (text == null) "null" else maskHostsIn(maskUrlsIn(text))
+
+    /** What the persistent (shareable) debug log stores: credentials
+     *  redacted ([redact]), the server's address masked in every URL
+     *  ([maskUrlAuthorities]), and bare hosts masked ([maskHostsIn]). The file
+     *  is attached to public issues, so no line may carry the server. */
+    fun forLogFile(message: String): String = maskHostsIn(maskUrlAuthorities(redact(message)))
+
     private fun extensionOf(segment: String?): String {
         val ext = segment?.substringAfterLast('.', "").orEmpty()
         return if (ext.isNotEmpty() && EXTENSION.matches(ext)) ".${ext.lowercase()}" else ""

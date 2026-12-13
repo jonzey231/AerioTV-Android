@@ -797,7 +797,12 @@ fun GuideScreen(
     // Start", so both go through one resolve + navigate path.
     val startCatchup: (M3UChannel, EPGProgramme) -> Unit = { channel, cell ->
         viewModel.playCatchup(channel, cell) { result ->
-            result.onFailure { android.util.Log.w("GuideGrid", "[GUIDE] catch-up resolve failed: ${it.message}") }
+            result.onFailure {
+                android.util.Log.w(
+                    "GuideGrid",
+                    "[GUIDE] catch-up resolve failed: ${com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(it.message)}",
+                )
+            }
             result.onSuccess { r ->
                 // TV: remember the launched cell and the timeline so the
                 // guide that composes again after the replay lands back here.

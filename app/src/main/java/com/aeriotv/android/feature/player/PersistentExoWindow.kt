@@ -669,6 +669,8 @@ fun BoxScope.PersistentExoWindow(
             )
         }
         if (isPhone && mode == ExoWindowState.Mode.Mini && !inPip) {
+            // Failing or retrying: a compact status instead of plain black.
+            PhoneMiniFailureStatus(holder = holder, vodPlayer = vodMiniPlayer)
             PhoneMiniControls(holder = holder, state = state, session = miniSession)
         }
         if (isPhone && mode == ExoWindowState.Mode.Mini && !inPip) {
