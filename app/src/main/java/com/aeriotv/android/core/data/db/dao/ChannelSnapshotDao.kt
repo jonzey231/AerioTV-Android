@@ -75,6 +75,14 @@ interface ChannelSnapshotDao {
     @Query("SELECT * FROM channel_snapshot WHERE playlistId = :playlistId OR playlistId LIKE :playlistId || '@%'")
     suspend fun forPlaylistAllProfiles(playlistId: String): List<ChannelSnapshotEntity>
 
+    /**
+     * The three columns the catch-up history window needs, for every profile's rows. Every EPG
+     * cache save builds that window; reading and mapping whole rows for it cost ~420 ms on a
+     * 53k-channel panel before the save wrote anything.
+     */
+    @Query("SELECT channelId, url, catchupDays FROM channel_snapshot WHERE playlistId = :playlistId OR playlistId LIKE :playlistId || '@%'")
+    suspend fun historyKeyRowsAllProfiles(playlistId: String): List<SnapshotHistoryRow>
+
     /** Playlist delete: the default snapshot and every profile's. */
     @Query("DELETE FROM channel_snapshot WHERE playlistId = :playlistId OR playlistId LIKE :playlistId || '@%'")
     suspend fun deleteAllProfilesForPlaylist(playlistId: String)
@@ -85,3 +93,6 @@ interface ChannelSnapshotDao {
         insertAll(rows)
     }
 }
+
+/** Projection for [ChannelSnapshotDao.historyKeyRowsAllProfiles]. */
+data class SnapshotHistoryRow(val channelId: String, val url: String, val catchupDays: Int)

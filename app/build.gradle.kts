@@ -134,6 +134,26 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions {
+        // android.util.Log / android.os stubs return defaults instead of
+        // throwing, so JVM tests can run code that logs (RefreshPerf).
+        unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        // Gradle's -D flags configure Gradle's JVM, not the test JVM. Forward the
+        // benchmark knobs so `-Pperf.scale=1.0` (or -Dperf.scale) reaches the tests.
+        unitTests.all { test ->
+            val scale = (project.findProperty("perf.scale") as String?)
+                ?: System.getProperty("perf.scale")
+            if (scale != null) test.systemProperty("perf.scale", scale)
+            // Timing benchmarks are opt-in: -Pperf.run=true (see perf/PerfGate.kt).
+            if (project.hasProperty("perf.run") || System.getProperty("perf.run") != null) test.systemProperty("perf.run", "true")
+            // Print each test's stdout (the benchmark tables) without needing -i.
+            test.testLogging { showStandardStreams = true }
+            // Whole-refresh benchmarks hold a 63k-row guide plus Room in memory.
+            test.maxHeapSize = "3g"
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -229,6 +249,10 @@ dependencies {
 
     // Pure-JVM unit tests for the cast HLS proxy remuxer (test scope only).
     testImplementation(libs.junit)
+    // End-to-end refresh benchmarks (perf/): real repository code on the JVM via Robolectric.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.mockk)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.ktor.client.core)

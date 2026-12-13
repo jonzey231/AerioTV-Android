@@ -75,7 +75,9 @@ class PlaylistRefreshWorker @AssistedInject constructor(
         // user-initiated refresh uses. saveChannelsToCache is best-effort
         // inside PlaylistRepository.refresh -- a cache write failure won't
         // fail the network fetch, and vice versa.
-        val channels = repository.refresh(playlist)
+        // conditional = true: an unattended run lets a plain M3U URL answer 304 and
+        // skip the download, parse and rewrite. A user-initiated refresh never does.
+        val channels = repository.refresh(playlist, conditional = true)
         if (channels.isFailure) {
             Log.w(TAG, "Channel refresh failed", channels.exceptionOrNull())
             return@runCatching Result.retry()

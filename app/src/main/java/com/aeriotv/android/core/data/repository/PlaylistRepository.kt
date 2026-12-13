@@ -53,6 +53,7 @@ import com.aeriotv.android.core.preferences.AppPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Instant
 import java.time.OffsetDateTime
+import com.aeriotv.android.core.network.sortedForGuide
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -2000,7 +2001,12 @@ class PlaylistRepository @Inject constructor(
          *  drops the result with [com.aeriotv.android.core.profiles.ScopeMovedException]. */
         binding: com.aeriotv.android.core.profiles.ScopeBinding =
             com.aeriotv.android.core.profiles.ScopeBinding.capture(playlist.id),
+        /** Background refresh only: let a plain M3U URL answer "unchanged" (HTTP 304)
+         *  so the download, parse and snapshot rewrite are skipped. A user tapping
+         *  Refresh leaves this false and always gets the full reload. */
+        conditional: Boolean = false,
     ): Result<List<M3UChannel>> = runCatching {
+        val refreshStartedAt = System.nanoTime()
         binding.ensureCurrent("channel refresh")
         val sourceType = playlist.resolvedSourceType()
         val base = effectiveBaseUrl(playlist)
@@ -2011,64 +2017,90 @@ class PlaylistRepository @Inject constructor(
         // (the server-side assignment can change). A failed whoami (null) falls
         // back to the persisted snapshot so a network blip never widens a kids
         // account to all channels. iOS 1cc51fc59.
-        val liveAccountIds: List<Int>? =
-            if (sourceType == SourceType.DispatcharrApiKey ||
-                sourceType == SourceType.DispatcharrUserPass
-            ) {
-                // Through the key broker: this is the first call of every
-                // refresh, so a rotated key re-signs in here (password
-                // playlists) or starts the hold, instead of spending a
-                // counted failed-key attempt that nothing acts on.
-                if (playlist.apiKey.isNullOrBlank()) null else try {
-                    dispatcharrAuth.withApiKeyRetry(playlist.id) { k ->
-                        dispatcharrClient.fetchCurrentUserProfileIds(base, k)
+        // The two account reads below (whoami for the channel-profile ids, the capability probe)
+        // do not depend on each other, so they overlap instead of costing a round trip each, and
+        // the server-version read overlaps the channel fetch further down. Every failure rule is
+        // the one that was here: a failed whoami is null (fall back to the persisted snapshot,
+        // never widen), a failed probe keeps the last good capabilities.
+        val isDispatcharrSource = sourceType == SourceType.DispatcharrApiKey ||
+            sourceType == SourceType.DispatcharrUserPass
+        val (liveAccountIds, probed) = coroutineScope {
+            val whoami = async {
+                if (isDispatcharrSource) {
+                    // Through the key broker: this is the first call of every
+                    // refresh, so a rotated key re-signs in here (password
+                    // playlists) or starts the hold, instead of spending a
+                    // counted failed-key attempt that nothing acts on.
+                    if (playlist.apiKey.isNullOrBlank()) null else try {
+                        dispatcharrAuth.withApiKeyRetry(playlist.id) { k ->
+                            dispatcharrClient.fetchCurrentUserProfileIds(base, k)
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        null
                     }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
+                } else {
                     null
                 }
-            } else {
-                null
             }
+            // Per-user capabilities: a manual refresh always re-probes, so a
+            // server-side grant or revoke applies without an Edit-Playlist Save.
+            // The probe is authoritative on success (it clears keys the admin
+            // removed) and a no-op on failure (last good snapshot kept, flagged
+            // stale). The row is re-read below so THIS pass uses the fresh values.
+            val probe = async {
+                if (playlist.isDispatcharrDirectConnect()) {
+                    runCatching { probeCapabilities(playlist.id, force = true, trigger = "playlist refresh") }
+                        .getOrDefault(false)
+                } else false
+            }
+            whoami.await() to probe.await()
+        }
         val effectiveAccountIds = liveAccountIds ?: playlist.dispatcharrAccountProfileIdList()
         // Audit gap: re-capture the account level on every refresh so a
         // server-side demote/promote is reflected without a full Edit-Playlist
         // Save. Best-effort: a null read keeps the persisted level (never
         // clobbers a good value with the recording-capable default). Mirrors
         // the loadAndPersist level capture and the liveAccountIds self-heal
-        // just above. iOS d8aa76b re-reads dispatcharrUserLevel on reconnect.
-        // Per-user capabilities: a manual refresh always re-probes, so a
-        // server-side grant or revoke applies without an Edit-Playlist Save.
-        // The probe is authoritative on success (it clears keys the admin
-        // removed) and a no-op on failure (last good snapshot kept, flagged
-        // stale). Re-read the row so THIS pass uses the fresh values.
-        val probed = if (playlist.isDispatcharrDirectConnect()) {
-            runCatching { probeCapabilities(playlist.id, force = true, trigger = "playlist refresh") }
-                .getOrDefault(false)
-        } else false
+        // above. iOS d8aa76b re-reads dispatcharrUserLevel on reconnect.
         val fresh = if (probed) dao.byId(playlist.id) ?: playlist else playlist
-        val liveVersion = if (probed) {
-            playlist.apiKey?.takeIf { it.isNotBlank() }
-                ?.let { dispatcharrClient.fetchServerVersion(base, it) }
+        val m3uConditional = if (conditional && sourceType == SourceType.M3uUrl) {
+            fetchM3uIfChanged(playlist.id, base)
         } else null
-        val channels = when (sourceType) {
-            SourceType.DispatcharrApiKey, SourceType.DispatcharrUserPass ->
-                dispatcharrAuth.withApiKeyRetry(playlist.id) { key ->
-                    fetchChannelsFor(
-                        sourceType, base, playlist.epgUrl, key,
-                        playlist.dispatcharrProfileId, effectiveAccountIds,
-                        catchupEnabled = fresh.dispatcharrCanUseCatchup(),
-                    )
+        // True only when the server said "unchanged" and the cached snapshot stands in.
+        val unchanged = m3uConditional != null && m3uConditional.channels == null
+        // The server-version read overlaps the channel fetch (it only stamps the row afterwards).
+        val (channels, liveVersion) = coroutineScope {
+            val versionJob = if (probed) {
+                async {
+                    playlist.apiKey?.takeIf { it.isNotBlank() }
+                        ?.let { dispatcharrClient.fetchServerVersion(base, it) }
                 }
-            else -> fetchChannelsFor(
-                sourceType, base, playlist.epgUrl, playlist.apiKey,
-                playlist.dispatcharrProfileId, emptyList(),
-                playlist.username, playlist.password,
-            )
+            } else null
+            val list = when {
+                m3uConditional != null -> m3uConditional.channels ?: loadCachedChannelsRaw(playlist.id)
+                sourceType == SourceType.DispatcharrApiKey || sourceType == SourceType.DispatcharrUserPass ->
+                    dispatcharrAuth.withApiKeyRetry(playlist.id) { key ->
+                        fetchChannelsFor(
+                            sourceType, base, playlist.epgUrl, key,
+                            playlist.dispatcharrProfileId, effectiveAccountIds,
+                            catchupEnabled = fresh.dispatcharrCanUseCatchup(),
+                        )
+                    }
+                else -> fetchChannelsFor(
+                    sourceType, base, playlist.epgUrl, playlist.apiKey,
+                    playlist.dispatcharrProfileId, emptyList(),
+                    playlist.username, playlist.password,
+                )
+            }
+
+            list to versionJob?.await()
         }
         val refreshed = fresh.copy(
-            channelCount = channels.size,
+            // Unchanged: the cached list is deduplicated by url, so its size is not the
+            // stored count; keep the stored one rather than let the two drift.
+            channelCount = if (unchanged) fresh.channelCount else channels.size,
             lastRefreshedAt = System.currentTimeMillis(),
             // Persist the self-healed snapshot ONLY when the live whoami
             // succeeded (liveAccountIds != null); a transient failure must not
@@ -2089,14 +2121,28 @@ class PlaylistRepository @Inject constructor(
         // Persist the freshly-fetched channels so the next cold launch repaints
         // the rail INSTANTLY from disk (Phase 130 channel snapshot cache).
         // Best-effort: a cache-write failure must NOT fail the refresh.
-        try {
+        if (unchanged) {
+            // Nothing to write: the snapshot on disk already IS this list.
+            com.aeriotv.android.core.debug.RefreshPerf.emit("refresh.unchanged 304, download/parse/snapshot write skipped")
+        } else try {
             saveChannelsToCache(playlist.id, channels, binding)
+            // Remember the validators only once the list they describe is safely
+            // saved, so a failed write retries next time instead of trusting a 304.
+            m3uConditional?.validators?.let { v ->
+                if (v.etag != null || v.lastModified != null) {
+                    runCatching { appPreferences.setFeedValidators(base, v.etag, v.lastModified) }
+                }
+            }
         } catch (t: com.aeriotv.android.core.profiles.ScopeMovedException) {
             throw t
         } catch (t: Throwable) {
             android.util.Log.w("PlaylistRepository", "saveChannelsToCache failed (refresh)", t)
         }
         publishActiveCredentials(refreshed)
+        com.aeriotv.android.core.debug.RefreshPerf.emit(
+            "refresh.total ${(System.nanoTime() - refreshStartedAt) / 1_000_000}ms " +
+                "${channels.size} channels source=$sourceType conditional=$conditional unchanged=$unchanged",
+        )
         channels
     }
 
@@ -2544,7 +2590,7 @@ class PlaylistRepository @Inject constructor(
      * save use this one rule, so nothing is written that the prune deletes.
      */
     private suspend fun epgHistoryWindow(playlistId: String, now: Long): EpgHistoryWindow? {
-        val snapshot = runCatching { channelSnapshotDao.forPlaylistAllProfiles(playlistId) }
+        val snapshot = runCatching { channelSnapshotDao.historyKeyRowsAllProfiles(playlistId) }
             .getOrElse {
                 Log.w("PlaylistRepo", "[EPG] history window: channel snapshot unreadable", it)
                 return null
@@ -2554,7 +2600,7 @@ class PlaylistRepository @Inject constructor(
         val daysByKey = HashMap<String, Int>()
         for (row in snapshot) {
             val days = minOf(maxOf(row.catchupDays, 0), GUIDE_DAYS_ALL_MAX_BACK)
-            val key = row.toChannel().guideChannelId().value
+            val key = com.aeriotv.android.core.guide.guideChannelIdOf(row.channelId, row.url).value
             val prior = daysByKey[key]
             if (prior == null || days > prior) daysByKey[key] = days
         }
@@ -4059,7 +4105,9 @@ class PlaylistRepository @Inject constructor(
         // Drop exact-duplicate streams (same URL) before persisting so the cache
         // stays clean and reloads never feed a duplicate key to the url-keyed
         // Live TV lists. Distinct streams that share a tvg-id are kept.
-        val channels = rawChannels.distinctBy { it.url }
+        val channels = com.aeriotv.android.core.debug.RefreshPerf.stage(
+            "snapshot.distinct", { "${rawChannels.size} rows" },
+        ) { rawChannels.distinctBy { it.url } }
         DeletedPlaylists.ensureAlive(playlistId, "channel snapshot", binding.instance)
         // GH #31: persist in CHUNKS inside ONE transaction instead of mapping the
         // whole ~100k-row entity list + one giant insertAll. That overlap (the
@@ -4071,6 +4119,7 @@ class PlaylistRepository @Inject constructor(
         // The delete-first is MANDATORY: ChannelSnapshotEntity's PK is
         // autoGenerate with only a NON-unique index on playlistId, so REPLACE
         // never dedups, chunked inserts without it would duplicate every row.
+        val writeStartedAt = System.nanoTime()
         database.withTransaction {
             binding.ensureCurrent("channel snapshot write")
             channelSnapshotDao.deleteForPlaylistKey(binding.cacheKey)
@@ -4096,6 +4145,9 @@ class PlaylistRepository @Inject constructor(
             // profile's count lives with its own snapshot, never on the row.
             if (binding.isDefaultProfile) dao.updateChannelCount(playlistId, channels.size)
         }
+        com.aeriotv.android.core.debug.RefreshPerf.emit(
+            "snapshot.write ${(System.nanoTime() - writeStartedAt) / 1_000_000}ms ${channels.size} rows",
+        )
         stampSnapshot(playlistId, binding)
         // Reminders kept from a deleted playlist come back on this one when it
         // has their channel, and this playlist's own reminders get their
@@ -4880,8 +4932,13 @@ class PlaylistRepository @Inject constructor(
         // a 72.8s Davey, which the reporter experienced as "locked up".
         val tmp = java.io.File.createTempFile("aerio_dl", suffix, context.cacheDir)
         try {
-            fetcher.fetchToFile(url, tmp)
-            parse(tmp)
+            val kind = suffix.trimStart('.')
+            com.aeriotv.android.core.debug.RefreshPerf.stage(
+                "download.$kind", { "${tmp.length() / 1_000_000}MB" },
+            ) { fetcher.fetchToFile(url, tmp) }
+            com.aeriotv.android.core.debug.RefreshPerf.stage(
+                "parse.$kind", { "${tmp.length() / 1_000_000}MB" },
+            ) { parse(tmp) }
         } finally {
             tmp.delete()
         }
@@ -4947,6 +5004,39 @@ class PlaylistRepository @Inject constructor(
 
     private fun deriveName(url: String): String =
         url.substringAfterLast('/').substringBeforeLast('.').ifBlank { "Source" }
+
+    /** Result of a conditional M3U fetch: [channels] null = server says unchanged. */
+    private class ConditionalM3u(
+        val channels: List<M3UChannel>?,
+        val validators: com.aeriotv.android.core.network.FeedValidators?,
+    )
+
+    /**
+     * Conditional GET for a plain M3U URL (background refresh). Returns null when this
+     * source is not eligible, and the caller runs the ordinary full fetch:
+     *  - imported files and Xtream get.php links (those reroute to player_api / use the
+     *    VOD-dropping path, neither of which a bare 304 can stand in for)
+     *  - no cached snapshot yet (a 304 would have nothing to return)
+     * A server that sends no ETag or Last-Modified just answers 200 each time, i.e.
+     * today's behaviour.
+     */
+    private suspend fun fetchM3uIfChanged(playlistId: String, url: String): ConditionalM3u? {
+        if (url.startsWith("file:", ignoreCase = true) || url.contains("get.php", ignoreCase = true)) return null
+        if (newestChannelFetch(playlistId) == null) return null
+        val stored = runCatching { appPreferences.feedValidators(url).first() }.getOrNull()
+        val sent = stored?.let { (etag, lastModified) ->
+            if (etag == null && lastModified == null) null
+            else com.aeriotv.android.core.network.FeedValidators(etag, lastModified)
+        }
+        val result = fetchViaTempFileIfChanged(url, ".m3u", sent) { file ->
+            com.aeriotv.android.core.debug.RefreshPerf.stage("parse.m3u", { "${file.length() / 1_000_000}MB" }) {
+                val out = ArrayList<M3UChannel>()
+                M3UParser.parseFile(file) { out.add(it) }
+                out
+            }
+        }
+        return if (result == null) ConditionalM3u(null, null) else ConditionalM3u(result.first, result.second)
+    }
 
     private suspend fun fetchChannelsFor(
         sourceType: SourceType,
@@ -5054,57 +5144,89 @@ class PlaylistRepository @Inject constructor(
         SourceType.DispatcharrApiKey, SourceType.DispatcharrUserPass -> {
             val key = apiKey?.takeIf { it.isNotBlank() }
                 ?: throw IllegalArgumentException("Dispatcharr API key is required")
-            val groups = dispatcharrClient.listGroups(base, key)
-                .associate { it.id to it.name }
-            // Layer A: child-safety account filter (FAIL-CLOSED). When the
-            // connected account is assigned Channel Profile(s), keep only
-            // channels in the UNION of their memberships. A membership fetch
-            // that throws propagates -> the whole load fails -> the caller keeps
-            // the prior channels instead of leaking the full list. An account
-            // profile that resolves to an empty set is respected literally
-            // (enables no channels). Mirrors iOS 3eb4ae3d8.
-            val accountAllowedIds: Set<Int>? =
-                if (accountProfileIds.isNotEmpty()) {
-                    val union = HashSet<Int>()
-                    for (pid in accountProfileIds) {
-                        union += dispatcharrClient.fetchChannelProfileChannelIds(base, key, pid)
+            // These six requests do not depend on each other, only on the key, so they go out
+            // together instead of one round trip after another. On a server with a real
+            // round trip (VPN, remote host) a refresh paid ~6 of them in a row. The HTTP client
+            // still caps connections per host, so this overlaps pairs at most; it never opens
+            // a burst against the server. Failure rules are unchanged, per request:
+            //  - groups, the account-profile membership and the channel list PROPAGATE (the
+            //    whole load fails and the caller keeps the prior channels), the account filter
+            //    stays FAIL-CLOSED;
+            //  - the user-chosen profile and the two guide-key lookups swallow a failure and
+            //    fall back, exactly as before. A propagating failure cancels its siblings.
+            val fanOut = coroutineScope {
+                val groupsJob = async { dispatcharrClient.listGroups(base, key).associate { it.id to it.name } }
+                // Layer A: child-safety account filter (FAIL-CLOSED). When the
+                // connected account is assigned Channel Profile(s), keep only
+                // channels in the UNION of their memberships. A membership fetch
+                // that throws propagates -> the whole load fails -> the caller keeps
+                // the prior channels instead of leaking the full list. An account
+                // profile that resolves to an empty set is respected literally
+                // (enables no channels). Mirrors iOS 3eb4ae3d8.
+                val accountJob = async {
+                    if (accountProfileIds.isNotEmpty()) {
+                        val union = HashSet<Int>()
+                        for (pid in accountProfileIds) {
+                            union += dispatcharrClient.fetchChannelProfileChannelIds(base, key, pid)
+                        }
+                        union as Set<Int>
+                    } else {
+                        null
                     }
-                    union
-                } else {
-                    null
                 }
-            // Layer B: user-chosen per-playlist profile (FAIL-OPEN, unchanged).
-            // A selected-but-now-deleted profile (firstOrNull == null) falls
-            // back to no manual filter rather than a blank list. Skipped (no
-            // extra request) when no profile is selected.
-            val manualAllowedIds: Set<Int>? = profileId?.let { pid ->
-                runCatching {
-                    dispatcharrClient.listProfiles(base, key).firstOrNull { it.id == pid }
-                }.getOrNull()?.channels?.toSet()
+                // Layer B: user-chosen per-playlist profile (FAIL-OPEN, unchanged).
+                // A selected-but-now-deleted profile (firstOrNull == null) falls
+                // back to no manual filter rather than a blank list. Skipped (no
+                // extra request) when no profile is selected.
+                val manualJob = async {
+                    profileId?.let { pid ->
+                        runCatching {
+                            dispatcharrClient.listProfiles(base, key).firstOrNull { it.id == pid }
+                        }.getOrNull()?.channels?.toSet()
+                    }
+                }
+                // Resolve each channel's EPG via its epg_data_id FK. The grid keys
+                // programmes by the EPGData's tvg_id, which routinely differs from a
+                // channel's own tvg_id, so map epg_data_id -> EPGData.tvg_id and use
+                // THAT as the channel's tvgID below. Without this, only channels
+                // whose raw tvg_id happens to equal the EPGData tvg_id get a guide.
+                // A failure here silently re-keys channels to the legacy guide key
+                // (see [dispatcharrGuideKey]), which changes the EPG identity hash
+                // and purges the cached guide on the next load, so log it.
+                val epgDataJob = async {
+                    runCatching {
+                        dispatcharrClient.listEpgData(base, key).associateBy { it.id }
+                    }.onFailure {
+                        if (it is CancellationException) throw it
+                        Log.w("PlaylistRepo", "Dispatcharr epgdata lookup failed; guide keys fall back to legacy: $it")
+                    }.getOrNull()
+                }
+                // GH #53: which SOURCE an EPGData row came from decides whether its
+                // tvg_id is a real broadcast identity at all. See [dispatcharrGuideKey].
+                val sourcesJob = async {
+                    runCatching {
+                        dispatcharrClient.listEpgSources(base, key).associate { it.id to it.sourceType }
+                    }.onFailure {
+                        if (it is CancellationException) throw it
+                        Log.w("PlaylistRepo", "Dispatcharr EPG sources lookup failed; guide keys fall back to legacy: $it")
+                    }.getOrNull()
+                }
+                val channelsJob = async { dispatcharrClient.listChannels(base, key) }
+                DispatcharrFanOut(
+                    groups = groupsJob.await(),
+                    accountAllowedIds = accountJob.await(),
+                    manualAllowedIds = manualJob.await(),
+                    epgDataById = epgDataJob.await(),
+                    epgSourceTypeById = sourcesJob.await(),
+                    serverChannels = channelsJob.await(),
+                )
             }
-            // Resolve each channel's EPG via its epg_data_id FK. The grid keys
-            // programmes by the EPGData's tvg_id, which routinely differs from a
-            // channel's own tvg_id, so map epg_data_id -> EPGData.tvg_id and use
-            // THAT as the channel's tvgID below. Without this, only channels
-            // whose raw tvg_id happens to equal the EPGData tvg_id get a guide.
-            // A failure here silently re-keys channels to the legacy guide key
-            // (see [dispatcharrGuideKey]), which changes the EPG identity hash
-            // and purges the cached guide on the next load, so log it.
-            val epgDataById: Map<Int, DispatcharrEpgData>? = runCatching {
-                dispatcharrClient.listEpgData(base, key).associateBy { it.id }
-            }.onFailure {
-                if (it is CancellationException) throw it
-                Log.w("PlaylistRepo", "Dispatcharr epgdata lookup failed; guide keys fall back to legacy: $it")
-            }.getOrNull()
-            // GH #53: which SOURCE an EPGData row came from decides whether its
-            // tvg_id is a real broadcast identity at all. See [dispatcharrGuideKey].
-            val epgSourceTypeById: Map<Int, String?>? = runCatching {
-                dispatcharrClient.listEpgSources(base, key).associate { it.id to it.sourceType }
-            }.onFailure {
-                if (it is CancellationException) throw it
-                Log.w("PlaylistRepo", "Dispatcharr EPG sources lookup failed; guide keys fall back to legacy: $it")
-            }.getOrNull()
-            val serverChannels = dispatcharrClient.listChannels(base, key)
+            val groups = fanOut.groups
+            val accountAllowedIds: Set<Int>? = fanOut.accountAllowedIds
+            val manualAllowedIds: Set<Int>? = fanOut.manualAllowedIds
+            val epgDataById: Map<Int, DispatcharrEpgData>? = fanOut.epgDataById
+            val epgSourceTypeById: Map<Int, String?>? = fanOut.epgSourceTypeById
+            val serverChannels = fanOut.serverChannels
             val afterAccount =
                 if (accountAllowedIds != null) serverChannels.filter { it.id in accountAllowedIds } else serverChannels
             val channels =
@@ -5120,10 +5242,7 @@ class PlaylistRepository @Inject constructor(
             )
             channels
                 .filter { !it.uuid.isNullOrBlank() }
-                .sortedWith(compareBy(
-                    { it.displayChannelNumber ?: Double.MAX_VALUE },
-                    { it.displayName.lowercase() },
-                ))
+                .sortedForGuide()
                 .map { ch ->
                     // Stable ID derived from Dispatcharr's server UUID so the
                     // favorites store key survives playlist refreshes. The
@@ -5298,11 +5417,8 @@ data class ChannelProfileOption(
  * Instant first (the common case, no exception on the hot path), then
  * OffsetDateTime. Strictly additive: anything that parsed before still parses.
  */
-private fun parseGridInstantMillis(raw: String?): Long? {
-    val text = raw?.takeIf { it.isNotBlank() } ?: return null
-    runCatching { return Instant.parse(text).toEpochMilli() }
-    return runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }.getOrNull()
-}
+private fun parseGridInstantMillis(raw: String?): Long? =
+    com.aeriotv.android.core.network.GridInstant.parse(raw)
 
 /**
  * The key a Dispatcharr channel's guide programmes will arrive under (GH #53).
@@ -5563,3 +5679,13 @@ private fun PlaylistEntity.permsLevelLabel(): String {
 
 /** Per-stage timing for playlist saves (Edit Playlist / Add Playlist). */
 private const val TAG_SAVE = "AerioSave"
+
+/** The independent Dispatcharr list lookups one channel load needs, fetched together. */
+private class DispatcharrFanOut(
+    val groups: Map<Int, String>,
+    val accountAllowedIds: Set<Int>?,
+    val manualAllowedIds: Set<Int>?,
+    val epgDataById: Map<Int, DispatcharrEpgData>?,
+    val epgSourceTypeById: Map<Int, String?>?,
+    val serverChannels: List<DispatcharrChannel>,
+)

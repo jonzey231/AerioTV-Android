@@ -34,16 +34,30 @@ value class GuideChannelId(val value: String) {
  *    tvg-id can never share a bucket. The url is hashed: XC urls carry
  *    credentials and must not leak into keys, logs or caches.
  */
-fun M3UChannel.guideChannelId(): GuideChannelId = when {
+fun M3UChannel.guideChannelId(): GuideChannelId = guideChannelIdOf(id, url)
+
+/** [M3UChannel.guideChannelId] from just the two fields it reads, for callers that hold a narrow row. */
+fun guideChannelIdOf(id: String, url: String): GuideChannelId = when {
     id.startsWith("disp:") -> GuideChannelId(id)
     else -> GuideChannelId("m3u:" + sha1Hex(url.trim()))
 }
 
-private fun sha1Hex(s: String): String {
+private val HEX = "0123456789abcdef".toCharArray()
+
+/**
+ * Lower-case SHA-1 hex. This used to append `String.format("%02x", b)` per byte, i.e. 20 format
+ * calls per channel, and it runs for every non-Dispatcharr channel every time a guide key is
+ * derived (catch-up window, identity hash, match maps, snapshot restore). Same output, by lookup.
+ */
+internal fun sha1Hex(s: String): String {
     val d = MessageDigest.getInstance("SHA-1").digest(s.toByteArray(Charsets.UTF_8))
-    val sb = StringBuilder(40)
-    for (b in d) sb.append(String.format("%02x", b))
-    return sb.toString()
+    val out = CharArray(d.size * 2)
+    for (i in d.indices) {
+        val v = d[i].toInt() and 0xFF
+        out[i * 2] = HEX[v ushr 4]
+        out[i * 2 + 1] = HEX[v and 0x0F]
+    }
+    return String(out)
 }
 
 /**

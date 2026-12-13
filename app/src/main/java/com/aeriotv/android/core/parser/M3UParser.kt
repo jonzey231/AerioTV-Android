@@ -17,8 +17,6 @@ import com.aeriotv.android.core.data.M3UChannel
  */
 object M3UParser {
 
-    private val ATTRIBUTE_REGEX = Regex("""([\w-]+)="([^"]*)"""")
-
     /**
      * GH #31: the ONLY attribute keys anything reads back off
      * [M3UChannel.rawAttributes] after parsing, the EPG bridge
@@ -210,20 +208,45 @@ object M3UParser {
         )
     }
 
-    private fun parseExtInf(line: String): Map<String, String> {
-        val result = mutableMapOf<String, String>()
+    /**
+     * Hand-rolled equivalent of the old `([\\w-]+)="([^"]*)"` findAll. The regex built a
+     * MatchResult, a groupValues list and three substrings per attribute for every
+     * #EXTINF line, which on a 290k-row XC panel dump dominated both parse time and
+     * allocation (benchmarked in docs/perf). Behaviour is pinned to the regex by
+     * M3UParserEquivalenceTest (fuzzed against that regex), including its
+     * quirks: keys are `[A-Za-z0-9_-]+`, a value runs to the next quote, a later
+     * duplicate key wins, and an unterminated value ends the scan.
+     */
+    internal fun parseExtInf(line: String): Map<String, String> {
+        val result = HashMap<String, String>(8)
 
         val commaIndex = line.lastIndexOf(',')
         if (commaIndex >= 0 && commaIndex < line.length - 1) {
             result["name"] = line.substring(commaIndex + 1).trim()
         }
 
-        for (match in ATTRIBUTE_REGEX.findAll(line)) {
-            val key = match.groupValues[1].lowercase()
-            val value = match.groupValues[2]
-            result[key] = value
+        val n = line.length
+        var i = 0
+        while (i < n) {
+            var j = i
+            while (j < n && isKeyChar(line[j])) j++
+            if (j == i) {
+                i++
+                continue
+            }
+            if (j + 1 < n && line[j] == '=' && line[j + 1] == '"') {
+                val close = line.indexOf('"', j + 2)
+                if (close < 0) break // no closing quote anywhere after: the regex finds nothing more either
+                result[line.substring(i, j).lowercase()] = line.substring(j + 2, close)
+                i = close + 1
+            } else {
+                i = j
+            }
         }
 
         return result
     }
+
+    private fun isKeyChar(c: Char): Boolean =
+        c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-'
 }

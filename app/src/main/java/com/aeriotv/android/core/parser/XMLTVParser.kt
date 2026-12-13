@@ -5,9 +5,6 @@ import com.aeriotv.android.core.data.EPGProgramme
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.InputStream
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 import java.util.zip.GZIPInputStream
 
 /**
@@ -29,13 +26,6 @@ object XMLTVParser {
     // i.e. compiled fresh for every programme in every feed.
     private val SEASON_EPISODE_REGEX = Regex("[Ss]\\s*(\\d{1,4})\\s*[Ee]\\s*(\\d{1,4})")
     private val NXM_REGEX = Regex("(\\d{1,4})\\s*[xX]\\s*(\\d{1,4})")
-
-    private val xmltvFmtTz: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
-        SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
-    }
-    private val xmltvFmtUtc: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
-        SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-    }
 
     fun parseBytes(
         bytes: ByteArray,
@@ -329,11 +319,5 @@ object XMLTVParser {
         return null to null
     }
 
-    private fun parseXMLTVDate(raw: String): Long? {
-        val s = raw.trim()
-        if (s.isEmpty()) return null
-        runCatching { return xmltvFmtTz.get()!!.parse(s)?.time }
-        runCatching { return xmltvFmtUtc.get()!!.parse(s)?.time }
-        return null
-    }
+    private fun parseXMLTVDate(raw: String): Long? = XmltvDate.parse(raw)
 }
