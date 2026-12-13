@@ -6529,7 +6529,7 @@ class AerioExoPlayerHolder @Inject constructor(
         private const val SWITCH_WINDOW_MS = ResumeGatePolicy.SWITCH_WINDOW_CAP_MS
         /** Raw-TS live ingest silence required (with an empty buffer) before
          *  the watchdog reopens the same channel. */
-        private const val LIVE_INGEST_RELOAD_SILENCE_MS = 25_000L
+        const val LIVE_INGEST_RELOAD_SILENCE_MS = 25_000L
         /** A 503 this soon after a same-channel reopen gets one quick retry. */
         private const val SAME_CHANNEL_REOPEN_WINDOW_MS = 3_000L
         private const val SAME_CHANNEL_QUICK_RETRY_MS = 1_000L

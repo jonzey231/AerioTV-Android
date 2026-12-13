@@ -48,13 +48,27 @@ object StallOverlayPolicy {
         frozenThresholdMs: Long = AerioExoPlayerHolder.STALL_OVERLAY_FROZEN_MS,
         emptyBufferMs: Long = AerioExoPlayerHolder.STALL_OVERLAY_EMPTY_BUFFER_MS,
         ingestSilentMs: Long = AerioExoPlayerHolder.INGEST_STALL_STATUS_MS,
+        gateBufferedMs: Long = AerioExoPlayerHolder.STALL_BUFFER_AHEAD_MS,
+        gateSilenceMs: Long = AerioExoPlayerHolder.LIVE_INGEST_RELOAD_SILENCE_MS,
     ): Boolean {
         val ingestSilent = ingestQuietMs >= ingestSilentMs
         // The start gate is not a stall (Z Fold 5 2026-12-09): before the
-        // tune's first READY, a BUFFERING player with bytes still arriving is
-        // the gate filling; a silent ingest still shows the status.
+        // tune's first READY, a BUFFERING player is the gate filling while
+        // bytes arrive, or while media is already buffered. Streamer
+        // 2026-12-13: with the 10 s learned gate, 5 of 8 healthy tunes flashed
+        // "Reconnecting..." for 1 to 5 s (state=2, 4480 to 9664 ms buffered,
+        // ingest quiet about 2000 ms) because this proxy pauses about 2 s
+        // between bursts, and 8 to 15 s on some channels, while the gate holds
+        // playback. A gate with under [gateBufferedMs] buffered and a silent
+        // ingest is a stream that is not delivering and still shows the status
+        // at once. The gate itself has no timeout, so a source that dies
+        // mid-gate with media buffered would sit on "Buffering..." until the
+        // live read timeout (55 s, longer on walk-capable tunes) errors the
+        // load; [gateSilenceMs], the silence the watchdog already requires
+        // before it reopens a raw-TS channel, ends the exemption well before.
+        val gateHasMedia = bufferAheadMs >= gateBufferedMs && ingestQuietMs < gateSilenceMs
         val startGateFilling = !reachedPlaybackRestart &&
-            playbackState == Player.STATE_BUFFERING && !ingestSilent
+            playbackState == Player.STATE_BUFFERING && (!ingestSilent || gateHasMedia)
         if (startGateFilling) return false
         val underrunBuffering = playWhenReady && playbackState == Player.STATE_BUFFERING
         // An empty buffer with a silent ingest and a rebuffer while we intend

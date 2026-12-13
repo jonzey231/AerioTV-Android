@@ -75,6 +75,62 @@ class StallOverlayPolicyTest {
         assertTrue(stalled(10_100, lastAdvanceAt = 10_000, runningSince = 10_050, bufferAhead = 100, ingestQuiet = 3_000))
     }
 
+    /** Streamer 2026-12-13, 10 s start gate, bytes paused about 2 s between
+     *  bursts: buffered 7200 / 4480 / 7653 / 6368 / 9664 ms at state=2. */
+    @Test fun measuredGateBurstPausesDoNotStall() {
+        listOf(7_200L to 2_001L, 4_480L to 2_003L, 7_653L to 2_000L, 6_368L to 2_000L, 9_664L to 2_003L)
+            .forEach { (buffered, quiet) ->
+                assertFalse(
+                    "buffered $buffered quiet $quiet",
+                    stalled(
+                        20_000, state = Player.STATE_BUFFERING, lastAdvanceAt = 10_000, runningSince = 0,
+                        bufferAhead = buffered, ingestQuiet = quiet, reached = false,
+                    ),
+                )
+            }
+    }
+
+    @Test fun gateWithLittleOrNothingBufferedAndQuietIngestStalls() {
+        assertTrue(
+            stalled(
+                20_000, state = Player.STATE_BUFFERING, lastAdvanceAt = 10_000, runningSince = 0,
+                bufferAhead = 0, ingestQuiet = 2_000, reached = false,
+            ),
+        )
+        assertTrue(
+            stalled(
+                20_000, state = Player.STATE_BUFFERING, lastAdvanceAt = 10_000, runningSince = 0,
+                bufferAhead = 800, ingestQuiet = 2_000, reached = false,
+            ),
+        )
+    }
+
+    @Test fun gateWithMediaButLongSilenceStalls() {
+        // A source that died mid-gate: not left on a silent Buffering.
+        assertFalse(
+            stalled(
+                40_000, state = Player.STATE_BUFFERING, lastAdvanceAt = 10_000, runningSince = 0,
+                bufferAhead = 7_200, ingestQuiet = 15_000, reached = false,
+            ),
+        )
+        assertTrue(
+            stalled(
+                40_000, state = Player.STATE_BUFFERING, lastAdvanceAt = 10_000, runningSince = 0,
+                bufferAhead = 7_200, ingestQuiet = 25_000, reached = false,
+            ),
+        )
+    }
+
+    @Test fun rebufferAfterSteadyPlaybackWithMediaStillStalls() {
+        // The gate rule only covers the tune's first fill.
+        assertTrue(
+            stalled(
+                20_000, state = Player.STATE_BUFFERING, lastAdvanceAt = 19_000, runningSince = 0,
+                bufferAhead = 7_200, ingestQuiet = 2_000, reached = true,
+            ),
+        )
+    }
+
     @Test fun startGateFillingIsNotAStall() {
         assertFalse(
             stalled(
