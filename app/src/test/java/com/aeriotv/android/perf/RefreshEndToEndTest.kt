@@ -3,14 +3,36 @@ package com.aeriotv.android.perf
 import com.aeriotv.android.core.data.db.entity.PlaylistEntity
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import java.lang.management.ManagementFactory
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** The real PlaylistRepository.refresh() against a local fake provider, Room and all. */
+/**
+ * The real PlaylistRepository.refresh() against a local fake provider, Room and all.
+ * Reports the median of [RUNS] refreshes after a warm-up: wall time, whole-process CPU
+ * (the work runs on background threads) and bytes served. Same file runs unchanged
+ * against older production code to give a before/after on the full path.
+ */
 @RunWith(RobolectricTestRunner::class)
 class RefreshEndToEndTest {
+    private val os = ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean
+
+    private companion object { const val RUNS = 5 }
+
+    private suspend fun timed(label: String, refresh: suspend () -> Result<List<*>>, min: Int, traffic: () -> String) {
+        assertTrue("warm-up: ${refresh().exceptionOrNull()}", refresh().getOrThrow().size > min)
+        val wall = ArrayList<Long>(); val cpu = ArrayList<Long>()
+        repeat(RUNS) {
+            System.gc()
+            val c0 = os.processCpuTime; val w0 = System.nanoTime()
+            assertTrue(refresh().getOrThrow().size > min)
+            wall += (System.nanoTime() - w0) / 1_000_000
+            cpu += (os.processCpuTime - c0) / 1_000_000
+        }
+        println("E2E $label wall_ms=${wall.sorted()[RUNS / 2]} cpu_ms=${cpu.sorted()[RUNS / 2]} runs=$wall ${traffic()}")
+    }
 
     @Test
     fun plainM3uRefresh() = runBlocking {
@@ -19,12 +41,27 @@ class RefreshEndToEndTest {
             RefreshHarness().use { h ->
                 val playlist = PlaylistEntity(name = "t", urlString = server.url, sourceType = "M3uUrl")
                 h.db.playlistDao().upsert(playlist)
-                val lines = ArrayList<String>()
-                com.aeriotv.android.core.debug.RefreshPerf.sink = { lines += it }
-                val r = h.repository.refresh(playlist)
-                println(lines.joinToString("\n"))
-                assertTrue(r.exceptionOrNull()?.toString(), r.isSuccess)
-                assertTrue(r.getOrThrow().size > 4_000)
+                timed("m3u-5k", { h.repository.refresh(playlist) }, 4_000) { "requests=${server.requests} bytes=${server.bodyBytes}" }
+            }
+        }
+    }
+
+    /** A direct-connect refresh at the live server's size: 7,894 channels, 16,746 EPG rows. */
+    @Test
+    fun dispatcharrDirectConnectRefresh() = runBlocking {
+        val routes = mapOf(
+            "/api/channels/channels/" to DispatcharrFixtures.channelsJson(7_894),
+            "/api/channels/groups/" to "[]",
+            "/api/epg/epgdata/" to DispatcharrFixtures.epgDataJson(16_746),
+            "/api/epg/sources/" to "[]",
+        )
+        FakeDispatcharrServer(routes).use { server ->
+            RefreshHarness().use { h ->
+                val playlist = PlaylistEntity(
+                    name = "d", urlString = server.baseUrl, sourceType = "DispatcharrApiKey", apiKey = "test-key",
+                )
+                h.db.playlistDao().upsert(playlist)
+                timed("dispatcharr-7894ch", { h.repository.refresh(playlist) }, 7_000) { "requests=${server.requestsByPath.values.sum()} bytes=${server.bytes}" }
             }
         }
     }
