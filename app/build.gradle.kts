@@ -145,6 +145,8 @@ android {
             val scale = (project.findProperty("perf.scale") as String?)
                 ?: System.getProperty("perf.scale")
             if (scale != null) test.systemProperty("perf.scale", scale)
+            // Timing benchmarks are opt-in: -Pperf.run=true (see perf/PerfGate.kt).
+            if (project.hasProperty("perf.run") || System.getProperty("perf.run") != null) test.systemProperty("perf.run", "true")
             // Print each test's stdout (the benchmark tables) without needing -i.
             test.testLogging { showStandardStreams = true }
             // Whole-refresh benchmarks hold a 63k-row guide plus Room in memory.

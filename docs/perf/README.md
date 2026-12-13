@@ -233,6 +233,45 @@ What the numbers do point at is the READ (`loadCachedChannels`, the cold-launch 
 about 1.1 s for 53k rows and 2.5 s for 100k here. Robolectric's cursor path is not Android's,
 so treat that as a pointer to check on a device (`[PERF-REFRESH]` / launch logs), not a result.
 
+## Result: guide-key hash and the catch-up history window
+
+Found by measuring `saveEpgToCache` on a ten-programme save with a channel snapshot present,
+so the snapshot work is all there is to see (`SnapshotWriteBenchmarkTest`).
+
+1. `saveEpgToCache` builds the catch-up history window on EVERY call by reading every
+   profile's whole snapshot rows, turning each into an `M3UChannel` and deriving its guide key.
+   The background guide walk saves once per day-chunk, so it repeated. It now reads only the
+   three columns it uses (`channelId`, `url`, `catchupDays`) through the shared
+   `guideChannelIdOf`, so the key logic cannot drift.
+2. `sha1Hex` (the guide key of every non-Dispatcharr channel, derived in the catch-up window,
+   identity hash, match maps and snapshot restore) hex-encoded with `String.format("%02x")`
+   per byte, 20 calls per channel. It is now a lookup table, byte-for-byte identical output
+   (checked against the old implementation, including empty, padded and non-ASCII input).
+
+| | before | after |
+|---|---:|---:|
+| `sha1Hex` x 53,000 urls | 273 ms, 558 MB | 9 ms, 28 MB |
+| history window per EPG save, 53,000-channel snapshot | ~420 ms | ~85 ms |
+| history window per EPG save, 7,894-channel snapshot | ~70 ms | ~38 ms |
+
+## Running the harnesses, and what guards what
+
+Timing benchmarks are opt-in so a normal test run stays fast and machine-independent:
+
+    ./gradlew :app:testGithubDebugUnitTest -Pperf.run=true                     # all benchmarks
+    ./gradlew :app:testGithubDebugUnitTest -Pperf.run=true -Pperf.scale=1.0    # full-size fixtures
+
+Always on in every test run (no timing thresholds that depend on the machine):
+
+| guard | catches |
+|---|---|
+| `EpgMergeEquivalenceTest` | the guide merge deleting different rows than plain SQL |
+| `EpgSaveBenchmarkTest.spanDeleteUsesTheChannelIndex` | the delete's query plan going back to the end-time index scan |
+| `EpgSaveBenchmarkTest.mergeDoesNotDegradeWhenChannelsShareSpans` | the 19x slowdown when channels share spans (a RATIO, so it holds on any machine; verified to fail with the old query) |
+| `RefreshEndToEndTest.dispatcharrRefreshRequestBudget` | an accidental extra request per list endpoint per refresh |
+| `BackgroundRefreshSimulationTest` | the conditional-GET path re-downloading an unchanged feed |
+| `M3UParserEquivalenceTest`, `XmltvDateTest`, `GridInstantTest`, `DispatcharrListDecodeTest`, `DispatcharrChannelOrderTest`, `GuideKeyHashBenchmarkTest` (equivalence part) | each optimised function matching the code it replaced |
+
 ## Not measured yet (needs a device)
 
 - Room snapshot write (`snapshot.write`) and the download.

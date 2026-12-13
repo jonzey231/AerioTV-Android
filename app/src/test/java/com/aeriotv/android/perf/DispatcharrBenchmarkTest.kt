@@ -20,12 +20,15 @@ import org.junit.Test
  */
 class DispatcharrBenchmarkTest {
 
+    @org.junit.Before fun gate() = PerfGate.require()
+
     companion object {
         private val results = ArrayList<PerfResult>()
         private val json = DispatcharrListDecodeTest.json
 
         @AfterClass @JvmStatic
         fun publish() {
+            if (!PerfGate.enabled) return
             PerfRecorder.report("Dispatcharr direct connect refresh", results, "dispatcharr.md")
         }
     }

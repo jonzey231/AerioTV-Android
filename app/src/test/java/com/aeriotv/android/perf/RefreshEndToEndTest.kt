@@ -21,6 +21,8 @@ class RefreshEndToEndTest {
 
     private companion object { const val RUNS = 15 }
 
+    private fun gate() = PerfGate.require()
+
     private suspend fun timed(label: String, refresh: suspend () -> Result<List<*>>, min: Int, traffic: () -> String) {
         assertTrue("warm-up: ${refresh().exceptionOrNull()}", refresh().getOrThrow().size > min)
         val wall = ArrayList<Long>(); val cpu = ArrayList<Long>()
@@ -36,6 +38,7 @@ class RefreshEndToEndTest {
 
     @Test
     fun plainM3uRefresh() = runBlocking {
+        gate()
         val file = M3uFixtures.write(File.createTempFile("e2e", ".m3u"), M3uFixtures.plain(5_000))
         FakeFeedServer(file).use { server ->
             RefreshHarness().use { h ->
@@ -49,6 +52,7 @@ class RefreshEndToEndTest {
     /** A direct-connect refresh at the live server's size: 7,894 channels, 16,746 EPG rows. */
     @Test
     fun dispatcharrDirectConnectRefresh() = runBlocking {
+        gate()
         val routes = mapOf(
             "/api/channels/channels/" to DispatcharrFixtures.channelsJson(7_894),
             "/api/channels/groups/" to "[]",
@@ -72,6 +76,7 @@ class RefreshEndToEndTest {
      */
     @Test
     fun dispatcharrGuideLoadAndSave() = runBlocking {
+        gate()
         val body = DispatcharrFixtures.epgGridJson(7_894, 8)
         FakeDispatcharrServer(mapOf("/api/epg/grid/" to body)).use { server ->
             RefreshHarness().use { h ->
@@ -94,6 +99,33 @@ class RefreshEndToEndTest {
                     "E2E guide-63k load_ms=${runs.map { it.first }.sorted()[RUNS / 2]} " +
                         "save_ms=${runs.map { it.second }.sorted()[RUNS / 2]} json_mb=${body.length / 1_000_000}",
                 )
+            }
+        }
+    }
+
+    /**
+     * Always on, machine-independent: how many requests a direct-connect refresh makes. Pins the
+     * current shape (one list fetch per endpoint, whoami twice, the rest optional probes) so an
+     * accidental fan-out or a per-page re-fetch shows up as a failing count, not as a slow app.
+     */
+    @Test
+    fun dispatcharrRefreshRequestBudget() = runBlocking {
+        val routes = mapOf(
+            "/api/channels/channels/" to DispatcharrFixtures.channelsJson(300),
+            "/api/channels/groups/" to "[]",
+            "/api/epg/epgdata/" to DispatcharrFixtures.epgDataJson(100),
+            "/api/epg/sources/" to "[]",
+        )
+        FakeDispatcharrServer(routes).use { server ->
+            RefreshHarness().use { h ->
+                val playlist = PlaylistEntity(name = "d", urlString = server.baseUrl, sourceType = "DispatcharrApiKey", apiKey = "test-key")
+                h.db.playlistDao().upsert(playlist)
+                assertTrue(h.repository.refresh(playlist).isSuccess)
+                val r = server.requestsByPath
+                for (p in listOf("/api/channels/channels/", "/api/channels/groups/", "/api/epg/epgdata/", "/api/epg/sources/")) {
+                    org.junit.Assert.assertEquals("requests to $p", 1, r[p])
+                }
+                assertTrue("total requests ${r.values.sum()}: $r", r.values.sum() <= 10)
             }
         }
     }

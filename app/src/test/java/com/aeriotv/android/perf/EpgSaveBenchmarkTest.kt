@@ -40,6 +40,7 @@ class EpgSaveBenchmarkTest {
 
     @Test
     fun mergeTimeByTimestampShape() = runBlocking {
+        PerfGate.require()
         RefreshHarness().use { h ->
             val dao = h.db.epgProgrammeDao()
             val now = System.currentTimeMillis()
@@ -59,6 +60,30 @@ class EpgSaveBenchmarkTest {
             val sql = "EXPLAIN QUERY PLAN DELETE FROM epg_programme WHERE playlistId = 'p' AND +endMillis > 1 AND startMillis < 2 AND channelId IN ('a','b','c')"
             val plan = h.db.openHelper.readableDatabase.query(sql).use { c -> buildList { while (c.moveToNext()) add(c.getString(3)) } }
             assertTrue(plan.toString(), plan.all { "playlistId_channelId_startMillis" in it })
+        }
+    }
+
+    /**
+     * Always on, and machine-independent because it is a RATIO: the same lineup merged with
+     * whole-second timestamps (many channels share a span, so small delete groups) must not cost
+     * many times the ms-jitter version (one channel per group). Before the planner hint this
+     * was ~30x at 7,894 channels; the bound leaves room for noise on a loaded CI box.
+     */
+    @Test
+    fun mergeDoesNotDegradeWhenChannelsShareSpans() = runBlocking {
+        RefreshHarness().use { h ->
+            val dao = h.db.epgProgrammeDao()
+            val now = System.currentTimeMillis()
+            fun timeMerge(whole: Boolean): Long {
+                val pid = "r-$whole"
+                val data = rows(6_000, 8, now, whole).map { it.copy(playlistId = pid) }
+                runBlocking { dao.mergeForPlaylist(pid, data, now) } // fill, so the next merge has rows to delete
+                return List(3) { ms { runBlocking { dao.mergeForPlaylist(pid, data, now) } } }.sorted()[1]
+            }
+            timeMerge(false); timeMerge(true) // warm
+            val jitter = timeMerge(false)
+            val whole = timeMerge(true)
+            assertTrue("whole-second merge ${whole}ms vs ms-jitter ${jitter}ms", whole <= jitter * 3 + 150)
         }
     }
 }

@@ -14,6 +14,8 @@ import org.junit.Test
  */
 class XmltvDateBenchmarkTest {
 
+    @org.junit.Before fun gate() = PerfGate.require()
+
     companion object {
         private const val PROGRAMMES = 300_000
         private val results = ArrayList<PerfResult>()
@@ -35,6 +37,7 @@ class XmltvDateBenchmarkTest {
 
         @AfterClass @JvmStatic
         fun publish() {
+            if (!PerfGate.enabled) return
             PerfRecorder.report("XMLTV date parsing ($PROGRAMMES programmes = ${PROGRAMMES * 2} parses)", results, "xmltv-date.md")
         }
     }

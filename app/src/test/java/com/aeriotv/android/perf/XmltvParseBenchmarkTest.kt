@@ -22,6 +22,7 @@ class XmltvParseBenchmarkTest {
 
         @AfterClass @JvmStatic
         fun publish() {
+            if (!PerfGate.enabled) return
             PerfRecorder.report("XMLTV parse (scale $scale)", results, "xmltv-parse.md")
         }
     }
@@ -31,6 +32,7 @@ class XmltvParseBenchmarkTest {
 
     @Test
     fun parse() {
+        PerfGate.require()
         val plain = XmltvFixtures.write(File(dir, "guide-$scale.xml"), shape)
         val gz = XmltvFixtures.write(File(dir, "guide-$scale.xml.gz"), shape, gzip = true)
         val programmes = shape.channels * shape.perChannel

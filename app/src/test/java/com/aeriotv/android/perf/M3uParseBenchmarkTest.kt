@@ -33,6 +33,7 @@ class M3uParseBenchmarkTest {
 
         @BeforeClass @JvmStatic
         fun fixtures() {
+            PerfGate.require()
             dir = File(System.getProperty("java.io.tmpdir"), "aerio-perf-fixtures").apply { mkdirs() }
             panelShape = M3uFixtures.xcPanel(scale)
             panel = M3uFixtures.write(File(dir, "panel-$scale.m3u"), panelShape)
@@ -42,6 +43,7 @@ class M3uParseBenchmarkTest {
 
         @AfterClass @JvmStatic
         fun publish() {
+            if (!PerfGate.enabled) return
             PerfRecorder.report(
                 "M3U parse (scale $scale, panel ${panel.length() / 1_000_000}MB)",
                 results,

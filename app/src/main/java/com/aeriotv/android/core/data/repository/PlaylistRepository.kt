@@ -2572,7 +2572,7 @@ class PlaylistRepository @Inject constructor(
      * save use this one rule, so nothing is written that the prune deletes.
      */
     private suspend fun epgHistoryWindow(playlistId: String, now: Long): EpgHistoryWindow? {
-        val snapshot = runCatching { channelSnapshotDao.forPlaylistAllProfiles(playlistId) }
+        val snapshot = runCatching { channelSnapshotDao.historyKeyRowsAllProfiles(playlistId) }
             .getOrElse {
                 Log.w("PlaylistRepo", "[EPG] history window: channel snapshot unreadable", it)
                 return null
@@ -2582,7 +2582,7 @@ class PlaylistRepository @Inject constructor(
         val daysByKey = HashMap<String, Int>()
         for (row in snapshot) {
             val days = minOf(maxOf(row.catchupDays, 0), GUIDE_DAYS_ALL_MAX_BACK)
-            val key = row.toChannel().guideChannelId().value
+            val key = com.aeriotv.android.core.guide.guideChannelIdOf(row.channelId, row.url).value
             val prior = daysByKey[key]
             if (prior == null || days > prior) daysByKey[key] = days
         }
