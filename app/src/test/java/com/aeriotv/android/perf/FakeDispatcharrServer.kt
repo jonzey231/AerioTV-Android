@@ -11,14 +11,18 @@ import java.util.concurrent.atomic.AtomicLong
  * not registered answers 404, which the client treats as "not supported here".
  * Counts requests and bytes per path so a test can assert on traffic.
  */
-class FakeDispatcharrServer(routes: Map<String, String>) : AutoCloseable {
+class FakeDispatcharrServer(routes: Map<String, String>, private val latencyMs: Long = 0) : AutoCloseable {
     val requestsByPath = ConcurrentHashMap<String, Int>()
     val bytes = AtomicLong()
 
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        // Concurrent handlers, so overlapping client requests really overlap.
+        executor = java.util.concurrent.Executors.newFixedThreadPool(8)
         createContext("/") { ex ->
             val path = ex.requestURI.path
             requestsByPath.merge(path, 1, Int::plus)
+            // A remote server: every request pays the round trip before it answers.
+            if (latencyMs > 0) Thread.sleep(latencyMs)
             val body = routes[path]?.toByteArray()
             if (body == null) {
                 ex.sendResponseHeaders(404, -1)

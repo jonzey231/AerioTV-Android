@@ -272,6 +272,29 @@ Always on in every test run (no timing thresholds that depend on the machine):
 | `BackgroundRefreshSimulationTest` | the conditional-GET path re-downloading an unchanged feed |
 | `M3UParserEquivalenceTest`, `XmltvDateTest`, `GridInstantTest`, `DispatcharrListDecodeTest`, `DispatcharrChannelOrderTest`, `GuideKeyHashBenchmarkTest` (equivalence part) | each optimised function matching the code it replaced |
 
+## Result: a refresh on a server with a real round trip (VPN, remote host)
+
+A direct-connect refresh used to make its requests one after another: whoami, capability
+probe, server version, then groups, account-profile membership, EPG data, EPG sources and the
+channel list. On a LAN that is invisible; with a round trip it is the whole refresh.
+`RefreshEndToEndTest.dispatcharrRefreshOverARemoteLink` serves a 2,000-channel lineup with
+100 ms added to every request (median of 5):
+
+| step | refresh wall time |
+|---|---:|
+| before | 832 ms |
+| the six independent list lookups run together (`fetchChannelsFor`) | 500 ms |
+| + whoami overlaps the capability probe, server version overlaps the channel fetch | 361 ms |
+
+The two `users/me` reads stay separate requests (they differ on purpose: one is the channel-
+profile filter input, the other the capability snapshot with its own child-seal handling); they
+just no longer wait for each other. The client still caps connections per host, so work overlaps
+in pairs and never bursts against the server. Failure rules are unchanged per request: the
+account-profile membership fetch still fails the whole load (fail-closed, nothing widens), the
+user-chosen profile and the two guide-key lookups still fall back quietly.
+`RefreshEndToEndTest.accountProfileFilterStaysFailClosed` runs in every test run and pins both
+outcomes: members only when the membership answers, a failed refresh when it does not.
+
 ## Not measured yet (needs a device)
 
 - Room snapshot write (`snapshot.write`) and the download.

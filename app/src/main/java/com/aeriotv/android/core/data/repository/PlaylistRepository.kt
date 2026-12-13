@@ -2017,67 +2017,85 @@ class PlaylistRepository @Inject constructor(
         // (the server-side assignment can change). A failed whoami (null) falls
         // back to the persisted snapshot so a network blip never widens a kids
         // account to all channels. iOS 1cc51fc59.
-        val liveAccountIds: List<Int>? =
-            if (sourceType == SourceType.DispatcharrApiKey ||
-                sourceType == SourceType.DispatcharrUserPass
-            ) {
-                // Through the key broker: this is the first call of every
-                // refresh, so a rotated key re-signs in here (password
-                // playlists) or starts the hold, instead of spending a
-                // counted failed-key attempt that nothing acts on.
-                if (playlist.apiKey.isNullOrBlank()) null else try {
-                    dispatcharrAuth.withApiKeyRetry(playlist.id) { k ->
-                        dispatcharrClient.fetchCurrentUserProfileIds(base, k)
+        // The two account reads below (whoami for the channel-profile ids, the capability probe)
+        // do not depend on each other, so they overlap instead of costing a round trip each, and
+        // the server-version read overlaps the channel fetch further down. Every failure rule is
+        // the one that was here: a failed whoami is null (fall back to the persisted snapshot,
+        // never widen), a failed probe keeps the last good capabilities.
+        val isDispatcharrSource = sourceType == SourceType.DispatcharrApiKey ||
+            sourceType == SourceType.DispatcharrUserPass
+        val (liveAccountIds, probed) = coroutineScope {
+            val whoami = async {
+                if (isDispatcharrSource) {
+                    // Through the key broker: this is the first call of every
+                    // refresh, so a rotated key re-signs in here (password
+                    // playlists) or starts the hold, instead of spending a
+                    // counted failed-key attempt that nothing acts on.
+                    if (playlist.apiKey.isNullOrBlank()) null else try {
+                        dispatcharrAuth.withApiKeyRetry(playlist.id) { k ->
+                            dispatcharrClient.fetchCurrentUserProfileIds(base, k)
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        null
                     }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
+                } else {
                     null
                 }
-            } else {
-                null
             }
+            // Per-user capabilities: a manual refresh always re-probes, so a
+            // server-side grant or revoke applies without an Edit-Playlist Save.
+            // The probe is authoritative on success (it clears keys the admin
+            // removed) and a no-op on failure (last good snapshot kept, flagged
+            // stale). The row is re-read below so THIS pass uses the fresh values.
+            val probe = async {
+                if (playlist.isDispatcharrDirectConnect()) {
+                    runCatching { probeCapabilities(playlist.id, force = true, trigger = "playlist refresh") }
+                        .getOrDefault(false)
+                } else false
+            }
+            whoami.await() to probe.await()
+        }
         val effectiveAccountIds = liveAccountIds ?: playlist.dispatcharrAccountProfileIdList()
         // Audit gap: re-capture the account level on every refresh so a
         // server-side demote/promote is reflected without a full Edit-Playlist
         // Save. Best-effort: a null read keeps the persisted level (never
         // clobbers a good value with the recording-capable default). Mirrors
         // the loadAndPersist level capture and the liveAccountIds self-heal
-        // just above. iOS d8aa76b re-reads dispatcharrUserLevel on reconnect.
-        // Per-user capabilities: a manual refresh always re-probes, so a
-        // server-side grant or revoke applies without an Edit-Playlist Save.
-        // The probe is authoritative on success (it clears keys the admin
-        // removed) and a no-op on failure (last good snapshot kept, flagged
-        // stale). Re-read the row so THIS pass uses the fresh values.
-        val probed = if (playlist.isDispatcharrDirectConnect()) {
-            runCatching { probeCapabilities(playlist.id, force = true, trigger = "playlist refresh") }
-                .getOrDefault(false)
-        } else false
+        // above. iOS d8aa76b re-reads dispatcharrUserLevel on reconnect.
         val fresh = if (probed) dao.byId(playlist.id) ?: playlist else playlist
-        val liveVersion = if (probed) {
-            playlist.apiKey?.takeIf { it.isNotBlank() }
-                ?.let { dispatcharrClient.fetchServerVersion(base, it) }
-        } else null
         val m3uConditional = if (conditional && sourceType == SourceType.M3uUrl) {
             fetchM3uIfChanged(playlist.id, base)
         } else null
         // True only when the server said "unchanged" and the cached snapshot stands in.
         val unchanged = m3uConditional != null && m3uConditional.channels == null
-        val channels = when {
-            m3uConditional != null -> m3uConditional.channels ?: loadCachedChannelsRaw(playlist.id)
-            sourceType == SourceType.DispatcharrApiKey || sourceType == SourceType.DispatcharrUserPass ->
-                dispatcharrAuth.withApiKeyRetry(playlist.id) { key ->
-                    fetchChannelsFor(
-                        sourceType, base, playlist.epgUrl, key,
-                        playlist.dispatcharrProfileId, effectiveAccountIds,
-                        catchupEnabled = fresh.dispatcharrCanUseCatchup(),
-                    )
+        // The server-version read overlaps the channel fetch (it only stamps the row afterwards).
+        val (channels, liveVersion) = coroutineScope {
+            val versionJob = if (probed) {
+                async {
+                    playlist.apiKey?.takeIf { it.isNotBlank() }
+                        ?.let { dispatcharrClient.fetchServerVersion(base, it) }
                 }
-            else -> fetchChannelsFor(
-                sourceType, base, playlist.epgUrl, playlist.apiKey,
-                playlist.dispatcharrProfileId, emptyList(),
-                playlist.username, playlist.password,
-            )
+            } else null
+            val list = when {
+                m3uConditional != null -> m3uConditional.channels ?: loadCachedChannelsRaw(playlist.id)
+                sourceType == SourceType.DispatcharrApiKey || sourceType == SourceType.DispatcharrUserPass ->
+                    dispatcharrAuth.withApiKeyRetry(playlist.id) { key ->
+                        fetchChannelsFor(
+                            sourceType, base, playlist.epgUrl, key,
+                            playlist.dispatcharrProfileId, effectiveAccountIds,
+                            catchupEnabled = fresh.dispatcharrCanUseCatchup(),
+                        )
+                    }
+                else -> fetchChannelsFor(
+                    sourceType, base, playlist.epgUrl, playlist.apiKey,
+                    playlist.dispatcharrProfileId, emptyList(),
+                    playlist.username, playlist.password,
+                )
+            }
+
+            list to versionJob?.await()
         }
         val refreshed = fresh.copy(
             // Unchanged: the cached list is deduplicated by url, so its size is not the
@@ -5125,57 +5143,89 @@ class PlaylistRepository @Inject constructor(
         SourceType.DispatcharrApiKey, SourceType.DispatcharrUserPass -> {
             val key = apiKey?.takeIf { it.isNotBlank() }
                 ?: throw IllegalArgumentException("Dispatcharr API key is required")
-            val groups = dispatcharrClient.listGroups(base, key)
-                .associate { it.id to it.name }
-            // Layer A: child-safety account filter (FAIL-CLOSED). When the
-            // connected account is assigned Channel Profile(s), keep only
-            // channels in the UNION of their memberships. A membership fetch
-            // that throws propagates -> the whole load fails -> the caller keeps
-            // the prior channels instead of leaking the full list. An account
-            // profile that resolves to an empty set is respected literally
-            // (enables no channels). Mirrors iOS 3eb4ae3d8.
-            val accountAllowedIds: Set<Int>? =
-                if (accountProfileIds.isNotEmpty()) {
-                    val union = HashSet<Int>()
-                    for (pid in accountProfileIds) {
-                        union += dispatcharrClient.fetchChannelProfileChannelIds(base, key, pid)
+            // These six requests do not depend on each other, only on the key, so they go out
+            // together instead of one round trip after another. On a server with a real
+            // round trip (VPN, remote host) a refresh paid ~6 of them in a row. The HTTP client
+            // still caps connections per host, so this overlaps pairs at most; it never opens
+            // a burst against the server. Failure rules are unchanged, per request:
+            //  - groups, the account-profile membership and the channel list PROPAGATE (the
+            //    whole load fails and the caller keeps the prior channels), the account filter
+            //    stays FAIL-CLOSED;
+            //  - the user-chosen profile and the two guide-key lookups swallow a failure and
+            //    fall back, exactly as before. A propagating failure cancels its siblings.
+            val fanOut = coroutineScope {
+                val groupsJob = async { dispatcharrClient.listGroups(base, key).associate { it.id to it.name } }
+                // Layer A: child-safety account filter (FAIL-CLOSED). When the
+                // connected account is assigned Channel Profile(s), keep only
+                // channels in the UNION of their memberships. A membership fetch
+                // that throws propagates -> the whole load fails -> the caller keeps
+                // the prior channels instead of leaking the full list. An account
+                // profile that resolves to an empty set is respected literally
+                // (enables no channels). Mirrors iOS 3eb4ae3d8.
+                val accountJob = async {
+                    if (accountProfileIds.isNotEmpty()) {
+                        val union = HashSet<Int>()
+                        for (pid in accountProfileIds) {
+                            union += dispatcharrClient.fetchChannelProfileChannelIds(base, key, pid)
+                        }
+                        union as Set<Int>
+                    } else {
+                        null
                     }
-                    union
-                } else {
-                    null
                 }
-            // Layer B: user-chosen per-playlist profile (FAIL-OPEN, unchanged).
-            // A selected-but-now-deleted profile (firstOrNull == null) falls
-            // back to no manual filter rather than a blank list. Skipped (no
-            // extra request) when no profile is selected.
-            val manualAllowedIds: Set<Int>? = profileId?.let { pid ->
-                runCatching {
-                    dispatcharrClient.listProfiles(base, key).firstOrNull { it.id == pid }
-                }.getOrNull()?.channels?.toSet()
+                // Layer B: user-chosen per-playlist profile (FAIL-OPEN, unchanged).
+                // A selected-but-now-deleted profile (firstOrNull == null) falls
+                // back to no manual filter rather than a blank list. Skipped (no
+                // extra request) when no profile is selected.
+                val manualJob = async {
+                    profileId?.let { pid ->
+                        runCatching {
+                            dispatcharrClient.listProfiles(base, key).firstOrNull { it.id == pid }
+                        }.getOrNull()?.channels?.toSet()
+                    }
+                }
+                // Resolve each channel's EPG via its epg_data_id FK. The grid keys
+                // programmes by the EPGData's tvg_id, which routinely differs from a
+                // channel's own tvg_id, so map epg_data_id -> EPGData.tvg_id and use
+                // THAT as the channel's tvgID below. Without this, only channels
+                // whose raw tvg_id happens to equal the EPGData tvg_id get a guide.
+                // A failure here silently re-keys channels to the legacy guide key
+                // (see [dispatcharrGuideKey]), which changes the EPG identity hash
+                // and purges the cached guide on the next load, so log it.
+                val epgDataJob = async {
+                    runCatching {
+                        dispatcharrClient.listEpgData(base, key).associateBy { it.id }
+                    }.onFailure {
+                        if (it is CancellationException) throw it
+                        Log.w("PlaylistRepo", "Dispatcharr epgdata lookup failed; guide keys fall back to legacy: $it")
+                    }.getOrNull()
+                }
+                // GH #53: which SOURCE an EPGData row came from decides whether its
+                // tvg_id is a real broadcast identity at all. See [dispatcharrGuideKey].
+                val sourcesJob = async {
+                    runCatching {
+                        dispatcharrClient.listEpgSources(base, key).associate { it.id to it.sourceType }
+                    }.onFailure {
+                        if (it is CancellationException) throw it
+                        Log.w("PlaylistRepo", "Dispatcharr EPG sources lookup failed; guide keys fall back to legacy: $it")
+                    }.getOrNull()
+                }
+                val channelsJob = async { dispatcharrClient.listChannels(base, key) }
+                DispatcharrFanOut(
+                    groups = groupsJob.await(),
+                    accountAllowedIds = accountJob.await(),
+                    manualAllowedIds = manualJob.await(),
+                    epgDataById = epgDataJob.await(),
+                    epgSourceTypeById = sourcesJob.await(),
+                    serverChannels = channelsJob.await(),
+                )
             }
-            // Resolve each channel's EPG via its epg_data_id FK. The grid keys
-            // programmes by the EPGData's tvg_id, which routinely differs from a
-            // channel's own tvg_id, so map epg_data_id -> EPGData.tvg_id and use
-            // THAT as the channel's tvgID below. Without this, only channels
-            // whose raw tvg_id happens to equal the EPGData tvg_id get a guide.
-            // A failure here silently re-keys channels to the legacy guide key
-            // (see [dispatcharrGuideKey]), which changes the EPG identity hash
-            // and purges the cached guide on the next load, so log it.
-            val epgDataById: Map<Int, DispatcharrEpgData>? = runCatching {
-                dispatcharrClient.listEpgData(base, key).associateBy { it.id }
-            }.onFailure {
-                if (it is CancellationException) throw it
-                Log.w("PlaylistRepo", "Dispatcharr epgdata lookup failed; guide keys fall back to legacy: $it")
-            }.getOrNull()
-            // GH #53: which SOURCE an EPGData row came from decides whether its
-            // tvg_id is a real broadcast identity at all. See [dispatcharrGuideKey].
-            val epgSourceTypeById: Map<Int, String?>? = runCatching {
-                dispatcharrClient.listEpgSources(base, key).associate { it.id to it.sourceType }
-            }.onFailure {
-                if (it is CancellationException) throw it
-                Log.w("PlaylistRepo", "Dispatcharr EPG sources lookup failed; guide keys fall back to legacy: $it")
-            }.getOrNull()
-            val serverChannels = dispatcharrClient.listChannels(base, key)
+            val groups = fanOut.groups
+            val accountAllowedIds: Set<Int>? = fanOut.accountAllowedIds
+            val manualAllowedIds: Set<Int>? = fanOut.manualAllowedIds
+            val epgDataById: Map<Int, DispatcharrEpgData>? = fanOut.epgDataById
+            val epgSourceTypeById: Map<Int, String?>? = fanOut.epgSourceTypeById
+            val serverChannels = fanOut.serverChannels
             val afterAccount =
                 if (accountAllowedIds != null) serverChannels.filter { it.id in accountAllowedIds } else serverChannels
             val channels =
@@ -5628,3 +5678,13 @@ private fun PlaylistEntity.permsLevelLabel(): String {
 
 /** Per-stage timing for playlist saves (Edit Playlist / Add Playlist). */
 private const val TAG_SAVE = "AerioSave"
+
+/** The independent Dispatcharr list lookups one channel load needs, fetched together. */
+private class DispatcharrFanOut(
+    val groups: Map<Int, String>,
+    val accountAllowedIds: Set<Int>?,
+    val manualAllowedIds: Set<Int>?,
+    val epgDataById: Map<Int, DispatcharrEpgData>?,
+    val epgSourceTypeById: Map<Int, String?>?,
+    val serverChannels: List<DispatcharrChannel>,
+)

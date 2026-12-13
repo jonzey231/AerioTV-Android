@@ -129,4 +129,67 @@ class RefreshEndToEndTest {
             }
         }
     }
+
+    /**
+     * A refresh against a server with a real round trip (100 ms, a VPN or a remote host) at a
+     * modest lineup, so the number is about request SEQUENCING, not decode. Reports the median of 5.
+     */
+    @Test
+    fun dispatcharrRefreshOverARemoteLink() = runBlocking {
+        gate()
+        val routes = mapOf(
+            "/api/channels/channels/" to DispatcharrFixtures.channelsJson(2_000),
+            "/api/channels/groups/" to "[]",
+            "/api/epg/epgdata/" to DispatcharrFixtures.epgDataJson(2_000),
+            "/api/epg/sources/" to "[]",
+        )
+        FakeDispatcharrServer(routes, latencyMs = 100).use { server ->
+            RefreshHarness().use { h ->
+                val playlist = PlaylistEntity(name = "d", urlString = server.baseUrl, sourceType = "DispatcharrApiKey", apiKey = "test-key")
+                h.db.playlistDao().upsert(playlist)
+                assertTrue(h.repository.refresh(playlist).isSuccess)
+                val wall = List(5) { val t = System.nanoTime(); assertTrue(h.repository.refresh(playlist).isSuccess); (System.nanoTime() - t) / 1_000_000 }
+                println("E2E remote-100ms wall_ms=${wall.sorted()[2]} runs=$wall requests_per_refresh=${server.requestsByPath.values.sum() / 6}")
+            }
+        }
+    }
+
+    private fun meJson(profiles: List<Int>) =
+        """{"id":1,"username":"kid","api_key":"k","channel_profiles":[${profiles.joinToString(",")}]}"""
+
+    /**
+     * Child-safety filter, always on. The account's channel-profile membership is fetched
+     * alongside the other lookups now, so pin both outcomes: members only when it answers,
+     * NOTHING (a failed refresh, the prior list kept) when it does not. Fail-closed.
+     */
+    @Test
+    fun accountProfileFilterStaysFailClosed() = runBlocking {
+        val channels = DispatcharrFixtures.channelsJson(50)
+        val base = mapOf(
+            "/api/channels/channels/" to channels,
+            "/api/channels/groups/" to "[]",
+            "/api/epg/epgdata/" to "[]",
+            "/api/epg/sources/" to "[]",
+            "/api/accounts/users/me/" to meJson(listOf(7)),
+        )
+        // Membership answers: only channels 64000..64004 survive.
+        FakeDispatcharrServer(base + ("/api/channels/profiles/7/" to """{"id":7,"name":"kids","channels":[64000,64001,64002,64003,64004]}""")).use { server ->
+            RefreshHarness().use { h ->
+                val pl = PlaylistEntity(name = "d", urlString = server.baseUrl, sourceType = "DispatcharrApiKey", apiKey = "test-key")
+                h.db.playlistDao().upsert(pl)
+                val r = h.repository.refresh(pl)
+                org.junit.Assert.assertTrue(r.exceptionOrNull()?.toString(), r.isSuccess)
+                org.junit.Assert.assertEquals(5, r.getOrThrow().size)
+            }
+        }
+        // Membership is unavailable: the refresh FAILS, it never widens to all 50 channels.
+        FakeDispatcharrServer(base).use { server ->
+            RefreshHarness().use { h ->
+                val pl = PlaylistEntity(name = "d", urlString = server.baseUrl, sourceType = "DispatcharrApiKey", apiKey = "test-key")
+                h.db.playlistDao().upsert(pl)
+                val r = h.repository.refresh(pl)
+                org.junit.Assert.assertTrue("must fail closed, got ${r.getOrNull()?.size} channels", r.isFailure)
+            }
+        }
+    }
 }
