@@ -275,6 +275,17 @@ internal object DriveMerge {
     fun remotePrefTime(times: Map<String, Long>, lane: String, key: String): Long = times["$lane:$key"] ?: 0L
 
     /** Per key newest wins; a tie keeps the remote. Keys only one side carries are kept. */
+    /**
+     * Drops the pulled keys this build cannot read (for example a theme a newer
+     * app added) from [accepted], whose ids are "lane:key". Such a key is not
+     * applied, so the sync baseline must not move to its remote value: that
+     * would make this device's own value read as "changed here just now" on the
+     * next push and overwrite the newer device's choice. Left out, the key is
+     * simply not synced until this build can read it.
+     */
+    fun <T> dropUnreadable(accepted: Map<String, Pair<String, T>>, readable: (key: String, value: String) -> Boolean): Map<String, Pair<String, T>> =
+        accepted.filter { (id, vt) -> readable(id.substringAfter(':'), vt.first) }
+
     fun mergePrefs(remote: PrefState?, local: PrefState): PrefState {
         val lanes = listOf("v", "tv", "mobile")
         val out = lanes.associateWith { LinkedHashMap<String, String>() }

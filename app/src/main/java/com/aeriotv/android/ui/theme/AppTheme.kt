@@ -123,6 +123,27 @@ enum class AppTheme(
     ),
 
     /**
+     * Primetime: the default look of the Broadcast guide style. A neutral
+     * charcoal ground with a calm azure accent instead of AerioTV's navy and
+     * saturated cyan, so layered cells and the "on now" highlight read as
+     * structure rather than a colour wash. Usable with any guide style; picking
+     * the Broadcast guide style switches to it when the theme is still the
+     * AerioTV default. Sync name "Primetime".
+     */
+    Primetime(
+        displayName = "Primetime",
+        accentPrimary = Color(0xFF5BA8F0),
+        accentSecondary = Color(0xFF3B86D6),
+        appBackground = Color(0xFF0E1116),
+        cardBackground = Color(0xFF171C24),
+        lightAppBackground = Color(0xFFF4F6F8),
+        lightCardBackground = Color(0xFFFFFFFF),
+        // Darkened so the azure keeps 4.5:1 on the light ground.
+        lightAccentPrimary = Color(0xFF1D68C4),
+        lightAccentSecondary = Color(0xFF17509A),
+    ),
+
+    /**
      * Custom: the whole palette and its matching accent derive from one base
      * color (Appearance > Theme Color). See CustomThemePalette.kt for the
      * shared formula. The constructor values are placeholders; every color

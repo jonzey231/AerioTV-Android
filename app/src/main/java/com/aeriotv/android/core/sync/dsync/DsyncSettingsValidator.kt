@@ -13,7 +13,7 @@ import kotlinx.serialization.json.doubleOrNull
 object DsyncSettingsValidator {
 
     private val ENUMS: Map<String, Set<String>> = mapOf(
-        "selectedTheme" to setOf("Aerio", "Midnight", "Sunset", "Forest", "Lavender", "Monochrome", "Light", "Custom"),
+        "selectedTheme" to setOf("Aerio", "Midnight", "Sunset", "Forest", "Lavender", "Monochrome", "Light", "Primetime", "Custom"),
         "appearanceMode" to setOf("dark", "light", "system"),
         "defaultTab" to setOf("", "LiveTV", "DVR", "Movies", "TVShows", "Settings"),
         "timeFormat" to setOf("system", "12", "24"),
@@ -107,6 +107,18 @@ object DsyncSettingsValidator {
         if (name in BOOLEANS) return !value.isString && value.booleanOrNull != null
         return false
     }
+
+    /**
+     * Enum settings in [lane] whose stored value is a string this build does not
+     * know, such as a theme added by a newer app. A build must not push its own
+     * value over one of these: it cannot read the value, so overwriting it would
+     * silently undo a newer device's choice. Wrong-typed values are not listed;
+     * those are corrupt, and the next push is allowed to repair them.
+     */
+    fun unknownEnumNames(lane: Map<String, JsonPrimitive>): Set<String> =
+        lane.filter { (name, value) ->
+            ENUMS[name]?.let { allowed -> value.isString && value.content !in allowed } == true
+        }.keys
 
     data class Result(val accepted: Map<String, JsonPrimitive>, val ignored: List<String>)
 

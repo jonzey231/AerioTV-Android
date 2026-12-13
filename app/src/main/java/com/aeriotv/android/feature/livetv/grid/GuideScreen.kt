@@ -272,7 +272,10 @@ fun GuideScreen(
     // with the app Text Size (not the system font size, unchanged from before).
     val appTextScale = com.aeriotv.android.ui.scale.LocalAppTextScale.current
     val hourWidth = if (isTv) 300.dp * guideScale * tvComfortScale else 320.dp * guideScale
-    val railWidth = if (isTv) 120.dp * tvComfortScale else 78.dp
+    // Broadcast widens the TV rail (150 dp vs 120 dp, about 300 px vs 240 px) for a
+    // bigger logo and full channel names; the time grid gives up the difference.
+    val broadcastRail = com.aeriotv.android.core.ui.LocalGuideStyle.current == com.aeriotv.android.core.preferences.GuideStyle.BROADCAST
+    val railWidth = if (isTv) (if (broadcastRail) 150.dp else 120.dp) * tvComfortScale else 78.dp
     // Phone cells carry the subtitle and two description lines (Logan
     // 2026-09-05, EPGGuideView.swift:3415: 98pt on the phone idiom, 72 on
     // the iPad), so they are taller. Phone = smallest width under 600dp,
@@ -307,7 +310,11 @@ fun GuideScreen(
     // more of it), so the row count, not the row height, is what has to match.
     // The phone / tablet column still takes its small net growth: there the
     // band replaces a number line that used to sit under the logo.
-    val rowHeight = (if (isTv) (if (previewMode) 48.dp else 66.dp) * tvComfortScale * fontScale else if (isPhoneIdiom) 98.dp * appTextScale else 72.dp * appTextScale) * subtextGrowth +
+    // Broadcast shows one line per cell, so its rows are shorter (more channels fit).
+    val broadcastRows = com.aeriotv.android.core.ui.LocalGuideStyle.current == com.aeriotv.android.core.preferences.GuideStyle.BROADCAST
+    val rowHeight = (if (isTv) (if (previewMode) 48.dp else if (broadcastRows) 56.dp else 66.dp) * tvComfortScale * fontScale
+        else if (isPhoneIdiom) (if (broadcastRows) 64.dp else 98.dp) * appTextScale
+        else (if (broadcastRows) 56.dp else 72.dp) * appTextScale) * subtextGrowth +
         (if (isTv) 0.dp else com.aeriotv.android.feature.livetv.grid.GUIDE_PHONE_ROW_BAND_GROWTH)
     val headerHeight = if (isTv) 25.dp * tvComfortScale * fontScale else 32.dp * appTextScale
 
