@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 class RefreshEndToEndTest {
     private val os = ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean
 
-    private companion object { const val RUNS = 5 }
+    private companion object { const val RUNS = 15 }
 
     private suspend fun timed(label: String, refresh: suspend () -> Result<List<*>>, min: Int, traffic: () -> String) {
         assertTrue("warm-up: ${refresh().exceptionOrNull()}", refresh().getOrThrow().size > min)

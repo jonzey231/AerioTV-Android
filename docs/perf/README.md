@@ -141,6 +141,27 @@ pinned by `DispatcharrListDecodeTest.vodPages` (flat array, missing `results`, q
 Decode only; the 1,348 requests dominate the real walk, and run on a one-thread
 dispatcher, so the saving there is CPU and garbage on slow boxes.
 
+## Results: whole refresh, end to end (Robolectric)
+
+`RefreshEndToEndTest` runs the real `PlaylistRepository.refresh()` on the JVM under
+Robolectric: real in-memory Room (SQLite), real fetcher and Dispatcharr client, a local
+fake provider/Dispatcharr server (`FakeFeedServer`, `FakeDispatcharrServer`), and relaxed
+stand-ins for collaborators a refresh never touches (`RefreshHarness`). No device or
+emulator needed. The first run downloads Robolectric's Android jar from Maven Central.
+
+Median of 15 refreshes after a warm-up, same test file run against the code from before
+this PR and after it (4-core container; whole-process CPU because the work runs on
+background threads):
+
+| case | before wall ms | after wall ms | before cpu ms | after cpu ms |
+|---|---:|---:|---:|---:|
+| Dispatcharr direct connect, 7,894 channels + 16,746 EPG rows | 342 | 299 | 630 | 500 |
+| plain M3U, 5,000 channels | 72 | 80 | 200 | 170 |
+
+Reading: the Dispatcharr path improves about 13% wall and 21% CPU. The small M3U is
+within noise (its parse was already ~20 ms). Still not covered: the XMLTV guide download
+and parse, and real network latency.
+
 ## Not measured yet (needs a device)
 
 - XMLTV parse and guide write: `XMLTVParser` uses `android.util.Xml`, which a JVM test cannot run.
