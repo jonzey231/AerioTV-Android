@@ -1337,6 +1337,19 @@ class AerioExoPlayerHolder @Inject constructor(
      *  overlay never depends on their early-outs. */
     private var stallProbePositionMs = -1L
     private var stallProbeAdvanceAtMs = 0L
+    /** When playback last became commanded to run (playWhenReady and READY),
+     *  0 while it is not; the frozen clock never starts before it. */
+    private var stallRunningSinceMs = 0L
+
+    /** Stamps a "playback should now be running" transition for the stall
+     *  overlay, so a playhead that has not had time to move yet is not called
+     *  frozen (Streamer 2026-12-13: Reconnecting flashed 200 to 470 ms after
+     *  READY with 4.5 to 14 s buffered and bytes arriving). */
+    private fun noteStallRunningBaseline() {
+        val p = player ?: return
+        stallRunningSinceMs =
+            if (p.playWhenReady && p.playbackState == Player.STATE_READY) SystemClock.elapsedRealtime() else 0L
+    }
 
     /** Milliseconds since the live buffer last grew (ingest freshness).
      *  GH #82: the Dispatcharr status follower must not declare a session
@@ -1878,9 +1891,12 @@ class AerioExoPlayerHolder @Inject constructor(
     /** Job holding the pending Retry-After wait, so a channel flip or teardown
      *  can cancel a retry that is no longer wanted. */
     private var stoppingRetryJob: Job? = null
-    /** The server's verbatim 503 reason for the current tune, published into the
-     *  unavailable overlay instead of a guessed cause. */
+    /** The server's verbatim 503 reason for the current tune. The unavailable
+     *  overlay quotes it only when it came from the JSON `error` field and is
+     *  safe to show ([PlaybackFailureCopy.serverCardText]); the log keeps it raw. */
     @Volatile private var serverReason: String? = null
+    /** Whether [serverReason] came from the 503 body's JSON `error` field. */
+    @Volatile private var serverReasonFromField = false
     /** Channel whose stream went Channel Unavailable, kept through the
      *  retries (which clear [streamUnavailable] while they reconnect) until
      *  it reaches READY. Keep Recent Channels Live never keeps it. */
@@ -1964,11 +1980,43 @@ class AerioExoPlayerHolder @Inject constructor(
         maybeLogPressToAudio()
     }
     private val _lastErrorText = MutableStateFlow<String?>(null)
-    /** Task #150: the most recent playback failure in user-showable form
-     *  (error code name + cause message, or the no-data description). The
-     *  unavailable overlay shows it so "Channel unavailable" stops hiding
-     *  what actually went wrong. Cleared on the next [playUrl]. */
+    /** Task #150: the most recent playback failure in user-showable form: the
+     *  [PlaybackFailureCopy] sentence for its category plus its action (or a
+     *  safe "Server: <reason>"). Never raw player, exception, or server text,
+     *  so a screenshot of the card cannot expose the user's server; the raw
+     *  detail goes to the log only ([lastErrorDetail]). Cleared on the next
+     *  [playUrl]. */
     val lastErrorText: StateFlow<String?> = _lastErrorText.asStateFlow()
+    private val _failureCategory = MutableStateFlow<FailureCategory?>(null)
+    /** Category of [lastErrorText], for surfaces that pick their own copy
+     *  (the catch-up card). Null while nothing failed. */
+    val failureCategory: StateFlow<FailureCategory?> = _failureCategory.asStateFlow()
+    /** Raw technical detail of the last failure (error code name + cause
+     *  message, or the server's raw reason), for log lines only. */
+    private var lastErrorDetail: String? = null
+    /** HTTP status behind [failureCategory], when there was one ("(Error N)"). */
+    @Volatile var failureHttpStatus: Int? = null
+        private set
+
+    /** Publishes a failure for display: the category's sentence and action
+     *  (live, Radio Mode, and catch-up all say "channel"). */
+    private fun publishFailure(category: FailureCategory, httpStatus: Int?, detail: String?) {
+        lastErrorDetail = detail
+        failureHttpStatus = httpStatus
+        _failureCategory.value = category
+        _lastErrorText.value = PlaybackFailureCopy.text(category, FailureNoun.CHANNEL, httpStatus)
+    }
+
+    private fun clearFailureText() {
+        lastErrorDetail = null
+        failureHttpStatus = null
+        _failureCategory.value = null
+        _lastErrorText.value = null
+    }
+
+    /** True when the device has an active network with validated internet,
+     *  false when it has none, null when it cannot be read. */
+    private fun isDeviceOnline(): Boolean? = deviceOnline(appContext)
     private val _connectionLimit = MutableStateFlow<DispatcharrConnectionLimit.Notice?>(null)
     /** Set when Dispatcharr refused the live / catch-up request with an exact
      *  connection-limit signal (see [DispatcharrConnectionLimit]). The player
@@ -2057,7 +2105,8 @@ class AerioExoPlayerHolder @Inject constructor(
         publishForegroundHold("auto-retry armed")
         Log.i(
             TAG,
-            "[UNAVAILABLE] auto-retry armed in ${UNAVAILABLE_RETRY_SECONDS}s reason=$reason " +
+            "[UNAVAILABLE] auto-retry armed in ${UNAVAILABLE_RETRY_SECONDS}s " +
+                "reason=${com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(reason)} " +
                 "ch=${reconnectChannelId ?: currentChannelId} appStarted=${isAppStarted()}",
         )
         unavailableRetryJob = watchdogScope.launch {
@@ -2210,8 +2259,11 @@ class AerioExoPlayerHolder @Inject constructor(
         val channelId = currentChannelIdForRebuild ?: currentChannelId ?: reconnectChannelId
         channelId?.let { currentChannelIdForRebuild = it }
         val failureText = _lastErrorText.value
+        val failureCategory = _failureCategory.value
+        val failureDetail = lastErrorDetail
+        val failureStatus = failureHttpStatus
         _streamUnavailable.value = false
-        _lastErrorText.value = null
+        clearFailureText()
         noDataHealAttempts = 0
         val generation = unavailableRetryGeneration
         if (onTerminalErrorRebuildUrl != null) {
@@ -2227,6 +2279,9 @@ class AerioExoPlayerHolder @Inject constructor(
                         // instead of leaving a black player with no card.
                         if (pausedBySession && lastPlayUrl == null) {
                             _lastErrorText.value = failureText
+                            _failureCategory.value = failureCategory
+                            lastErrorDetail = failureDetail
+                            failureHttpStatus = failureStatus
                             _streamUnavailable.value = true
                         }
                         return@withContext
@@ -2642,6 +2697,9 @@ class AerioExoPlayerHolder @Inject constructor(
     /** Arms the watchdog on first steady playback + recovers on a hard error. */
     private val watchdogListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            // READY after a start gate, seek, go-live, or in-place reload is a
+            // fresh "should now be running" baseline for the stall overlay.
+            noteStallRunningBaseline()
             // Reaching READY means the failure (if any) is behind us, so a later
             // playWhenReady=false is a real user pause again.
             if (playbackState == Player.STATE_READY) {
@@ -2670,6 +2728,9 @@ class AerioExoPlayerHolder @Inject constructor(
         override fun onTracksChanged(tracks: Tracks) = onTracksForAudioOnly(tracks)
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // A resume (or start gate release) on a READY player restarts the
+            // stall overlay's frozen clock; runs before the early returns below.
+            noteStallRunningBaseline()
             // Live Rewind filler lifecycle (GH #51): the chrome transport was
             // the ONLY caller of onLivePaused/onLiveResumedAtEdge, so a pause
             // or resume that arrived through the MediaSession instead (remote
@@ -2739,25 +2800,30 @@ class AerioExoPlayerHolder @Inject constructor(
             // Task #150: remember the failure in user-showable form for the
             // unavailable overlay (self-heals below may still recover; the
             // text only surfaces if the stream ends up flagged unavailable).
-            // OTA/ATSC channels are MPEG-2 video, which many phones/tablets
-            // have no decoder for (TV boxes generally do). Name the real
-            // constraint and point at the documented server-side fix instead
-            // of a raw decoder-init code (2026-09-01, mirrors the iOS card).
+            // The card shows the category's plain sentence, never the raw
+            // error (a screenshot must not expose the server); the raw detail
+            // stays in the log. OTA/ATSC channels are MPEG-2 video, which many
+            // phones/tablets have no decoder for (TV boxes generally do): that
+            // category keeps the README pointer (2026-09-01, iOS card parity).
             val causeChain = generateSequence(error as Throwable?) { it.cause }
                 .mapNotNull { it.message }
                 .joinToString(" ")
-            _lastErrorText.value = if (
-                error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED &&
-                causeChain.contains("mpeg2", ignoreCase = true)
-            ) {
-                "This channel broadcasts MPEG-2 video (over-the-air TV), which " +
-                    "this device can't decode. See the OTA / HDHomeRun section of " +
-                    "the AerioTV GitHub README for a Dispatcharr Stream Profile " +
-                    "that fixes this."
-            } else {
-                error.cause?.message
-                    ?.let { "${error.errorCodeName}: $it" } ?: error.errorCodeName
-            }
+            val httpStatus = Dispatcharr503.findInvalidResponseCode(error)?.responseCode
+            val category = PlaybackFailureCopy.classify(
+                errorCode = error.errorCode,
+                cause = error,
+                httpStatus = httpStatus,
+                serverReason = serverReason,
+                noData = false,
+                online = isDeviceOnline(),
+                catchupArchive = isCatchup,
+            )
+            publishFailure(
+                category,
+                httpStatus,
+                error.cause?.message?.let { "${error.errorCodeName}: $it" } ?: error.errorCodeName,
+            )
+            Log.w(TAG, "[FAILURE] ${error.errorCodeName} category=$category http=${httpStatus ?: "-"} catchup=$isCatchup")
             // Force HLS entry that is not HLS (body without #EXTM3U): play
             // this tune on the plain TS path at once, and remember the
             // channel for the session (ForceHls.isNotHls).
@@ -2767,7 +2833,7 @@ class AerioExoPlayerHolder @Inject constructor(
             ) {
                 ForceHls.markNotHls(failedUrl, "manifest malformed: ${error.cause?.message ?: error.errorCodeName}")
                 errorPending = false
-                _lastErrorText.value = null
+                clearFailureText()
                 playUrl(ForceHls.stripHls(failedUrl), lastPlayTitle, lastPlaySubtitle, lastPlayArtworkUri, channelId = currentChannelIdForRebuild)
                 return
             }
@@ -2941,7 +3007,10 @@ class AerioExoPlayerHolder @Inject constructor(
             // once after a settle in the mode that was active, no surface
             // rebuild, so a Radio Mode start or a video tune is not flipped.
             if (!isTimeshifting && isCodecHalDeath(error)) {
-                if (!rebuildAfterHalDeath() && !_streamUnavailable.value) markStreamUnavailable()
+                if (!rebuildAfterHalDeath() && !_streamUnavailable.value) {
+                    publishFailure(FailureCategory.DECODER_BUSY, null, lastErrorDetail)
+                    markStreamUnavailable()
+                }
                 return
             }
             if (isDecoderDeath(error, causeChain) ||
@@ -2959,7 +3028,10 @@ class AerioExoPlayerHolder @Inject constructor(
                 // Per-tune [CODEC] budget spent: hand over to the existing
                 // unavailable path (its card owns the retry). When the rebuild
                 // window budget was spent instead, it already ran inside.
-                if (!_streamUnavailable.value) markStreamUnavailable()
+                if (!_streamUnavailable.value) {
+                    publishFailure(FailureCategory.DECODER_BUSY, null, lastErrorDetail)
+                    markStreamUnavailable()
+                }
                 return
             }
             val liveUrl = lastPlayUrl
@@ -3152,6 +3224,7 @@ class AerioExoPlayerHolder @Inject constructor(
         context: Context,
     ): ExoPlayer {
         appContext = context.applicationContext
+        LoggingPlayerListener.onlineProbe = { isDeviceOnline() }
         AudioOnlyChannelMemory.init(context)
         val audioPassthrough = cachedAudioPassthrough || audioSinkFallback
         // Buffer floor comes from the pref-cache updated by the collector in init{}.
@@ -5059,13 +5132,41 @@ class AerioExoPlayerHolder @Inject constructor(
                     stallProbePositionMs = probePos
                     stallProbeAdvanceAtMs = now
                 }
-                val playheadFrozen = !playheadAdvanced &&
-                    now - stallProbeAdvanceAtMs >= STALL_OVERLAY_FROZEN_MS
-                val bufferEmpty = bufferAheadNowMs < STALL_OVERLAY_EMPTY_BUFFER_MS && ingestSilent
+                // Running baseline for the frozen clock (StallOverlayPolicy):
+                // the listener stamps each "should now be running" transition;
+                // this catches any transition it did not see, one tick late at
+                // worst, and forgets the stamp while playback is not running.
+                if (p.playWhenReady && p.playbackState == Player.STATE_READY) {
+                    if (stallRunningSinceMs == 0L) stallRunningSinceMs = now
+                } else {
+                    stallRunningSinceMs = 0L
+                }
+                val playheadFrozen = StallOverlayPolicy.isPlayheadFrozen(
+                    now, playheadAdvanced, stallProbeAdvanceAtMs, stallRunningSinceMs,
+                )
                 // An audio-only pause-to-fill hold freezes the playhead on
                 // purpose; Radio Mode shows Buffering for it, not Reconnecting.
+                // The start gate is not a stall. Z Fold 5 2026-12-09 (and the
+                // same code in v0.5.15): on healthy tunes the first frame
+                // renders while the load control still holds playback for its
+                // ~8 s start gate, which arms stallWatchLive through
+                // videoFrameRendered; the BUFFERING hold then read as an
+                // underrun ("playback stalled: state=2 frozen=true buffered
+                // ahead 7236ms, ingest quiet 0ms") and "Reconnecting..." showed
+                // over live video for ~2 s until READY. That rule and the
+                // post-READY running baseline live in StallOverlayPolicy.
                 val reallyStalled = stallWatchLive && !audioOnlyHoldActive &&
-                    (underrunBuffering || playheadFrozen || bufferEmpty)
+                    StallOverlayPolicy.isStalled(
+                        nowMs = now,
+                        playbackState = p.playbackState,
+                        playWhenReady = p.playWhenReady,
+                        playheadAdvanced = playheadAdvanced,
+                        lastAdvanceAtMs = stallProbeAdvanceAtMs,
+                        runningSinceMs = stallRunningSinceMs,
+                        bufferAheadMs = bufferAheadNowMs,
+                        ingestQuietMs = ingestStaleNowMs,
+                        reachedPlaybackRestart = hasReachedPlaybackRestart,
+                    )
                 if (reallyStalled) {
                     if (!ingestStallStatusShown) {
                         ingestStallStatusShown = true
@@ -5452,6 +5553,7 @@ class AerioExoPlayerHolder @Inject constructor(
         live503HandledAtMs = now
         live503OwnedRecovery = false
         serverReason = info.reason
+        serverReasonFromField = info.fromErrorField
         if (!sameChannelQuickRetryUsed && sameChannelReopenAtMs != 0L &&
             now - sameChannelReopenAtMs <= SAME_CHANNEL_REOPEN_WINDOW_MS &&
             stoppingRetryJob?.isActive != true
@@ -5531,7 +5633,7 @@ class AerioExoPlayerHolder @Inject constructor(
         // upstream error_reason: start the walk now, and leave the generic
         // ladder running behind it -- the walk can legitimately find nothing to
         // switch to, and that case must still reach the unavailable card.
-        liveFailover.onServer503(info.reason)
+        liveFailover.onServer503(info.reason, info.fromErrorField)
         return false
     }
 
@@ -5938,11 +6040,32 @@ class AerioExoPlayerHolder @Inject constructor(
         // yield next; the raw lastPlayUrl is the reliable fallback.
         reconnectUrl = lastPlayUrl ?: reconnectUrl
         reconnectChannelId = currentChannelIdForRebuild ?: currentChannelId ?: reconnectChannelId
-        if (_lastErrorText.value == null) {
-            // Quote the server when it told us why; only fall back to the
-            // generic no-data line when nothing was said.
-            _lastErrorText.value = serverReason?.let { "Server: $it" }
-                ?: "No data received from the stream"
+        val reasonNow = serverReason
+        when {
+            // The player error already published its category sentence.
+            _lastErrorText.value != null -> Unit
+            reasonNow != null -> {
+                // Quote the server when it told us why and its words are safe to
+                // show; otherwise the category sentence for its answer. The raw
+                // reason goes to the log only.
+                val category = PlaybackFailureCopy.serverCategory(reasonNow, 503)
+                lastErrorDetail = "Server: $reasonNow" + if (serverReasonFromField) "" else " (raw body)"
+                failureHttpStatus = 503
+                _failureCategory.value = category
+                _lastErrorText.value = PlaybackFailureCopy.serverCardText(reasonNow, serverReasonFromField, 503)
+            }
+            else -> {
+                // Nothing was said: the stream opened but sent no bytes (or the
+                // device lost its network meanwhile).
+                publishFailure(
+                    PlaybackFailureCopy.classify(
+                        errorCode = null, cause = null, httpStatus = null, serverReason = null,
+                        noData = true, online = isDeviceOnline(),
+                    ),
+                    null,
+                    "No data received from the stream",
+                )
+            }
         }
         _streamUnavailable.value = true
         failedChannelId = reconnectChannelId
@@ -5950,7 +6073,7 @@ class AerioExoPlayerHolder @Inject constructor(
         liveFailover.halt("channel unavailable")
         // A catch-up replay shows its own card with no auto-retry; keep it so.
         val wasCatchup = isCatchup
-        val reason = _lastErrorText.value ?: "unknown"
+        val reason = "${lastErrorDetail ?: "unknown"} category=${_failureCategory.value ?: "unknown"}"
         // Read before stop(), which clears it.
         val sessionPaused = pausedBySession
         // stop() cancels any pending retry (it is also the user's close), so
@@ -6044,13 +6167,14 @@ class AerioExoPlayerHolder @Inject constructor(
         stoppingRetryJob?.cancel()
         stoppingRetryJob = null
         serverReason = null
+        serverReasonFromField = false
         // Any tune (channel change, catch-up, adopted live, the retry's own
         // playUrl) supersedes a pending Channel Unavailable countdown.
         cancelUnavailableRetry("new tune")
         // A tune is a request to play.
         pausedBySession = false
         _streamUnavailable.value = false
-        _lastErrorText.value = null
+        clearFailureText()
         _connectionLimit.value = null
         // A fresh stream is starting; if it fails, markStreamUnavailable will
         // re-preserve the current URL. (retryUnavailable already captured its
@@ -6068,8 +6192,24 @@ class AerioExoPlayerHolder @Inject constructor(
          *  track group" warning waits for the second. */
         @Volatile
         var sawTracksChangedSincePrime = false
+
+        /** Reads the device's network state for the category on the error
+         *  line; wired by the holder once it has a context. */
+        @Volatile
+        var onlineProbe: (() -> Boolean?)? = null
+
         override fun onPlayerError(error: PlaybackException) {
-            Log.e(TAG, "ExoPlayer error: ${error.errorCodeName} (${error.errorCode})", error)
+            val category = runCatching {
+                PlaybackFailureCopy.classify(
+                    errorCode = error.errorCode,
+                    cause = error,
+                    httpStatus = Dispatcharr503.findInvalidResponseCode(error)?.responseCode,
+                    serverReason = null,
+                    noData = false,
+                    online = onlineProbe?.invoke(),
+                )
+            }.getOrNull()
+            Log.e(TAG, "ExoPlayer error: ${error.errorCodeName} (${error.errorCode}) category=$category", error)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -6200,7 +6340,9 @@ class AerioExoPlayerHolder @Inject constructor(
             Log.w(
                 TAG,
                 "load error uri=${com.aeriotv.android.core.debug.LogSanitizer.maskStreamUrl(loadEventInfo.uri.toString())} " +
-                    "${error.javaClass.simpleName}: ${error.message}${causeChain(error)}",
+                    com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(
+                        "${error.javaClass.simpleName}: ${error.message}${causeChain(error)}",
+                    ),
             )
             // The stream's key was refused and held (StreamAuth): stop.
             if (keyRejected) {
@@ -6316,6 +6458,21 @@ class AerioExoPlayerHolder @Inject constructor(
 
     companion object {
         private const val TAG = "AerioExoPlayer"
+
+        /** True when [ctx] has an active network, false when it has none, null
+         *  when it cannot be read. Deliberately not "validated internet": a
+         *  home network with no internet still reaches a server on the LAN, and
+         *  calling that device offline would be wrong. Uses only
+         *  ACCESS_NETWORK_STATE, which the merged manifest already holds. */
+        internal fun deviceOnline(ctx: android.content.Context?): Boolean? {
+            if (ctx == null) return null
+            return runCatching {
+                val cm = ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                    as? android.net.ConnectivityManager ?: return null
+                val net = cm.activeNetwork ?: return@runCatching false
+                cm.getNetworkCapabilities(net) != null
+            }.getOrNull()
+        }
         /** Flat wait before each Channel Unavailable auto-retry (the card's
          *  cadence since 2026-07-12; GH #178 moved it into the holder). */
         const val UNAVAILABLE_RETRY_SECONDS = 5
@@ -6372,7 +6529,7 @@ class AerioExoPlayerHolder @Inject constructor(
         private const val SWITCH_WINDOW_MS = ResumeGatePolicy.SWITCH_WINDOW_CAP_MS
         /** Raw-TS live ingest silence required (with an empty buffer) before
          *  the watchdog reopens the same channel. */
-        private const val LIVE_INGEST_RELOAD_SILENCE_MS = 25_000L
+        const val LIVE_INGEST_RELOAD_SILENCE_MS = 25_000L
         /** A 503 this soon after a same-channel reopen gets one quick retry. */
         private const val SAME_CHANNEL_REOPEN_WINDOW_MS = 3_000L
         private const val SAME_CHANNEL_QUICK_RETRY_MS = 1_000L

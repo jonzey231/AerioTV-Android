@@ -3836,7 +3836,9 @@ class OnDemandViewModel @Inject constructor(
         // Class and message inline: Android prints no stack for some network
         // exceptions, which hid the cause of a whole class of category
         // failures (2026-09-08).
-        Log.w(TAG, "$message: ${t::class.java.simpleName}: ${t.message}", t)
+        // The message is masked: it can name the server ("Unable to resolve
+        // host ..."), and tester adb logs are shared like the debug file.
+        Log.w(TAG, "$message: ${t::class.java.simpleName}: ${com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(t.message)}", t)
     }
 
 }

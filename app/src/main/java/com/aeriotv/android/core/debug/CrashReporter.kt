@@ -115,18 +115,18 @@ object CrashReporter {
             appendLine()
             appendLine("---- stack trace ----")
             throwable.stackTraceToString().lines().forEach {
-                appendLine(LogSanitizer.redact(it))
+                appendLine(LogSanitizer.forLogFile(it))
             }
             val recent = ringSnapshot()
             if (recent.isNotEmpty()) {
                 appendLine()
                 appendLine("---- last ${recent.size} app log lines ----")
-                recent.forEach { appendLine(LogSanitizer.redact(it)) }
+                recent.forEach { appendLine(LogSanitizer.forLogFile(it)) }
             }
             logcatTail()?.let {
                 appendLine()
                 appendLine("---- logcat tail (this process) ----")
-                appendLine(LogSanitizer.redact(it))
+                appendLine(LogSanitizer.forLogFile(it))
             }
         }
         runCatching {

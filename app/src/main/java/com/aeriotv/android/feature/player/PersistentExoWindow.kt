@@ -668,6 +668,14 @@ fun BoxScope.PersistentExoWindow(
                     .background(Color.Black),
             )
         }
+        if (mode == ExoWindowState.Mode.Mini && !inPip) {
+            // Failing or retrying: a compact status instead of plain black.
+            // TV too (Streamer 2026-12-13: the guide's mini played out its
+            // buffer, then sat plain black while the holder logged
+            // Reconnecting and later stream unavailable). It draws only, with
+            // no focus or key handling, so the guide's D-pad is untouched.
+            PhoneMiniFailureStatus(holder = holder, vodPlayer = vodMiniPlayer)
+        }
         if (isPhone && mode == ExoWindowState.Mode.Mini && !inPip) {
             PhoneMiniControls(holder = holder, state = state, session = miniSession)
         }

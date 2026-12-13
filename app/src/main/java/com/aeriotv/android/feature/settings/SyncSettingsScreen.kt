@@ -332,7 +332,7 @@ fun SyncSettingsScreen(
                     footer = if (tvRows) {
                         if (!signedIn && !configured) DEVELOPER_CONFIG_HINT else null
                     } else {
-                        "Playlists, preferences, and VOD watch progress sync across all devices signed into the same Google account. Credentials are stored in your Drive app data, which only AerioTV can read."
+                        "Playlists, preferences, and watch progress for movies, TV episodes, and recordings sync across all devices signed into the same Google account. Credentials are stored in your Drive app data, which only AerioTV can read."
                     },
                 ) {
                     AccountRow(
@@ -1170,14 +1170,14 @@ private fun lastSyncedAgo(millis: Long): String {
 
 /** Row title on the Sync Categories page; also names a category in results. */
 internal fun settingsCategoryTitle(category: SyncCategory): String = when (category) {
-    SyncCategory.WatchProgress -> "VOD Watch Progress"
+    SyncCategory.WatchProgress -> "Watch Progress"
     else -> category.displayName
 }
 
 private fun settingsCategorySubtitle(category: SyncCategory): String = when (category) {
     // Apple adds "and reorder positions": Android's snapshot carries no order.
     SyncCategory.Playlists -> "Server configurations, playlist URLs, and per-server toggles."
-    SyncCategory.WatchProgress -> "Resume points and last-watched timestamps for movies and TV episodes."
+    SyncCategory.WatchProgress -> "Resume points and last-watched timestamps for movies, TV episodes, and recordings."
     SyncCategory.Reminders -> "Upcoming-program reminders you scheduled from the EPG."
     SyncCategory.Favorites -> "Favorite channels and your manual order."
     SyncCategory.Watchlist -> "Movies and TV shows you saved for later, and titles you hid."

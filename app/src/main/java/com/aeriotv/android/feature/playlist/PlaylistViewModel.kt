@@ -1854,7 +1854,7 @@ class PlaylistViewModel @Inject constructor(
                 TAG,
                 "loadEpgIfConfigured: identity ${judgement.verdict} (playlist=${playlist.id.take(8)} " +
                     "profile=${com.aeriotv.android.core.profiles.ProfileScope.current().ifEmpty { "default" }.take(8)} " +
-                    "server=${LogSanitizer.redact(identityServer)} storedServerMatch=${judgement.storedServer == identityServer} " +
+                    "server=${LogSanitizer.forLogFile(identityServer)} storedServerMatch=${judgement.storedServer == identityServer} " +
                     "loaded=${identityEntries.size} stored=${judgement.storedEntries} rekeyed=${judgement.rekeyed} " +
                     "new=${judgement.newChannels} hasCache=$hasCache)",
             )

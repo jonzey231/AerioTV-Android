@@ -99,6 +99,7 @@ import com.aeriotv.android.feature.player.PLAYER_CHROME_HIDE_MS
 import com.aeriotv.android.feature.settings.SettingsViewModel
 import com.aeriotv.android.feature.settings.bufferMillisFor
 import com.aeriotv.android.feature.watchprogress.WatchProgressViewModel
+import com.aeriotv.android.ui.settings.dpadFocusRing
 import com.aeriotv.android.ui.tv.tvFocusScale
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -1339,8 +1340,13 @@ fun VODPlayerScreen(
                                                 // Silent recovery failed: the
                                                 // card (with its remint-aware
                                                 // Retry) takes over.
+                                                Log.w(TAG, "Catch-up session expired (HTTP $status); re-mint failed")
                                                 playbackErrorMessage =
-                                                    "Catch-up session expired (HTTP $status)"
+                                                    com.aeriotv.android.core.playback.PlaybackFailureCopy.text(
+                                                        com.aeriotv.android.core.playback.FailureCategory.CATCHUP_EXPIRED,
+                                                        com.aeriotv.android.core.playback.FailureNoun.CHANNEL,
+                                                        hasRetryControl = true,
+                                                    )
                                                 errorReconnecting = false
                                             }
                                         }
@@ -1389,11 +1395,12 @@ fun VODPlayerScreen(
                                     return
                                 }
                                 // Task #150 (iOS parity): every other failure
-                                // surfaces the error card with the REAL error;
-                                // the card auto-retries and offers manual Retry.
-                                playbackErrorMessage = error.cause?.message
-                                    ?.let { "${error.errorCodeName}: $it" }
-                                    ?: error.errorCodeName
+                                // surfaces the error card; the card auto-retries
+                                // and offers manual Retry. It shows the plain
+                                // category sentence, never the raw error (a
+                                // screenshot must not expose the server); the
+                                // raw error is in the log line above.
+                                playbackErrorMessage = VodStreamRefusal.failureText(error, isCatchup, ctx)
                                 errorReconnecting = false
                             }
 
@@ -2379,6 +2386,15 @@ fun VODPlayerScreen(
                         }
                     }
                 }
+                // TV focus ring, as on the pre-play card (VodPrePlayFailure):
+                // a white ring on the focused filled button. One call per
+                // button: the ring remembers its own focus state.
+                @Composable
+                fun errorTvRing(): Modifier = if (isTvForm) {
+                    Modifier.dpadFocusRing(androidx.compose.foundation.shape.RoundedCornerShape(50), onFilled = true)
+                } else {
+                    Modifier
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = {
@@ -2387,11 +2403,11 @@ fun VODPlayerScreen(
                             errorRetrySerial += 1
                             doErrorRetry()
                         },
-                        modifier = Modifier.focusRequester(errorRetryFocus),
+                        modifier = Modifier.focusRequester(errorRetryFocus).then(errorTvRing()),
                     ) {
                         Text("Retry Now")
                     }
-                    Button(onClick = onClose) {
+                    Button(onClick = onClose, modifier = errorTvRing()) {
                         Text("Close")
                     }
                 }

@@ -93,7 +93,7 @@ class DsyncV2Test {
     @Test fun trimSequenceOn413IsOneStepAtATimeInOrder() {
         assertEquals(
             listOf(
-                "progress: oldest down to 200", "progress: oldest down to 100", "recents: down to 25",
+                "progress: oldest down to 200", "progress: oldest down to 100", "recProgress: oldest down to 100", "recents: down to 25",
                 "watchlist: oldest down to 300", "hiddenTitles: oldest down to 300",
                 "watchlist: oldest down to 150", "hiddenTitles: oldest down to 150", "favorites: down to 500",
             ),
@@ -118,7 +118,8 @@ class DsyncV2Test {
         assertEquals(200, p.size)
         assertEquals(1, p.first().vodId)
         assertEquals(50, DsyncPayloads.decodeRecents(cat(ok(value), DsyncKey.Recents).data)!!.size)
-        for (i in 1 until DsyncV2.TRIMS.size) value = DsyncV2.applyTrim(value, i)!!
+        // recProgress is absent here: its step has nothing to apply and is skipped (nextTrim).
+        for (i in 1 until DsyncV2.TRIMS.size) value = DsyncV2.applyTrim(value, i) ?: value
         val b = ok(value)
         assertEquals(100, DsyncPayloads.decodeProgress(cat(b, DsyncKey.Progress).data)!!.size)
         assertEquals(25, DsyncPayloads.decodeRecents(cat(b, DsyncKey.Recents).data)!!.size)

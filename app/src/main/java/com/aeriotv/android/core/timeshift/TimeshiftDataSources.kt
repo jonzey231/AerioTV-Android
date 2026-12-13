@@ -40,7 +40,6 @@ class TeeDataSource(
     private var openAtMs = 0L
     private var totalRead = 0L
     private var firstByteLogged = false
-    private var openHost: String? = null
 
     class Factory(
         private val upstreamFactory: DataSource.Factory,
@@ -90,7 +89,6 @@ class TeeDataSource(
         openAtMs = SystemClock.elapsedRealtime()
         totalRead = 0L
         firstByteLogged = false
-        openHost = dataSpec.uri.host
         headLen = 0
         val hdrNames = dataSpec.httpRequestHeaders.keys.sorted().joinToString(",")
         val authMode = when {
@@ -100,19 +98,21 @@ class TeeDataSource(
             } -> "Bearer"
             else -> "none-in-dataspec"
         }
-        Log.i(TAG, "live source open host=$openHost url=${redact(dataSpec.uri.toString())} " +
+        // No server address in these lines: tester adb logs are shared like
+        // the debug file (host and URL authority masked, path kept).
+        Log.i(TAG, "live source open host=<host> url=${logUrl(dataSpec.uri.toString())} " +
             "dsHeaders=[$hdrNames] auth=$authMode")
         val len = try {
             upstream.open(dataSpec)
         } catch (e: IOException) {
-            Log.w(TAG, "live source open failed: ${e.javaClass.simpleName}: ${e.message}")
+            Log.w(TAG, "live source open failed: ${e.javaClass.simpleName}: ${com.aeriotv.android.core.debug.LogSanitizer.maskNetworkText(e.message)}")
             throw e
         }
         val rh: Map<String, List<String>> = try { upstream.responseHeaders } catch (_: Throwable) { emptyMap() }
         fun h(name: String) = rh.entries.firstOrNull { it.key?.equals(name, true) == true }
             ?.value?.joinToString(";")
         openContentType = h("Content-Type")
-        Log.i(TAG, "live source response finalUrl=${redact(upstream.uri?.toString() ?: "")} type=$openContentType len=$len")
+        Log.i(TAG, "live source response finalUrl=${logUrl(upstream.uri?.toString() ?: "")} type=$openContentType len=$len")
         isOpen = true
         owner?.active = this
         return len
@@ -124,6 +124,9 @@ class TeeDataSource(
 
     private fun redact(u: String): String =
         u.replace(Regex("(?i)((?:api_?key|token|password|key)=)[^&]*"), "$1REDACTED")
+
+    private fun logUrl(u: String): String =
+        com.aeriotv.android.core.debug.LogSanitizer.maskUrlAuthorities(redact(u))
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         // A pending handoff: the player's Loader interrupts this thread when
@@ -191,7 +194,7 @@ class TeeDataSource(
             Log.w(
                 TAG,
                 "live source closed after ${SystemClock.elapsedRealtime() - openAtMs}ms " +
-                    "with 0 bytes received (host=$openHost) - connection opened but never " +
+                    "with 0 bytes received (host=<host>) - connection opened but never " +
                     "delivered data (see GH #32)",
             )
         }

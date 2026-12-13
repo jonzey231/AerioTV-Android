@@ -192,7 +192,7 @@ class DebugLogger @Inject constructor(
         // report is worthless without the lines that led up to it, and the
         // user who crashes on launch never gets to turn logging on.
         CrashReporter.record(
-            "${TIMESTAMP_FMT.format(Date())} ${level.tag}/$tag: ${LogSanitizer.redact(message)}",
+            "${TIMESTAMP_FMT.format(Date())} ${level.tag}/$tag: ${LogSanitizer.forLogFile(message)}",
         )
         if (!enabled.get()) return
         // When the logcat stream is draining this process into the file, the
@@ -204,14 +204,14 @@ class DebugLogger @Inject constructor(
         // persistent file. The logcat echo above intentionally keeps the
         // raw text so live `adb logcat` debugging is unchanged; only the
         // bug-report file -- the surface a user might share -- is sanitized.
-        val safeMessage = LogSanitizer.redact(message)
+        val safeMessage = LogSanitizer.forLogFile(message)
         val ts = TIMESTAMP_FMT.format(Date())
         val combined = buildString {
             append(ts).append(' ').append(level.tag).append('/').append(tag).append(": ").append(safeMessage)
             if (throwable != null) {
                 appendLine()
                 throwable.stackTraceToString().lines().forEach {
-                    appendLine("    " + LogSanitizer.redact(it))
+                    appendLine("    " + LogSanitizer.forLogFile(it))
                 }
             }
         }
@@ -276,7 +276,7 @@ class DebugLogger @Inject constructor(
                         // reader must never resurrect when the flag flips
                         // back on (it would duplicate every line).
                         if (!enabled.get() || !isActive) break
-                        writeLine(LogSanitizer.redact(line))
+                        writeLine(LogSanitizer.forLogFile(line))
                     }
                 }
                 runCatching { proc.destroy() }
@@ -318,7 +318,7 @@ class DebugLogger @Inject constructor(
                         append(": FATAL uncaught exception on thread '")
                         append(thread.name).append("'").append(System.lineSeparator())
                         throwable.stackTraceToString().lines().forEach {
-                            append("    ").append(LogSanitizer.redact(it))
+                            append("    ").append(LogSanitizer.forLogFile(it))
                                 .append(System.lineSeparator())
                         }
                     }
@@ -337,7 +337,7 @@ class DebugLogger @Inject constructor(
                             "---- logcat snapshot at crash (pid $pid) ----" +
                                 System.lineSeparator(),
                         )
-                        f.appendText(LogSanitizer.redact(dump))
+                        f.appendText(LogSanitizer.forLogFile(dump))
                     }
                 }
             }
