@@ -65,4 +65,36 @@ class RefreshEndToEndTest {
             }
         }
     }
+
+    /**
+     * The guide half of a direct-connect refresh: loadEpg (grid download, decode, mapping)
+     * and saveEpgToCache (the Room merge), 7,894 channels x 8 programmes = 63k rows.
+     */
+    @Test
+    fun dispatcharrGuideLoadAndSave() = runBlocking {
+        val body = DispatcharrFixtures.epgGridJson(7_894, 8)
+        FakeDispatcharrServer(mapOf("/api/epg/grid/" to body)).use { server ->
+            RefreshHarness().use { h ->
+                val playlist = PlaylistEntity(
+                    name = "d", urlString = server.baseUrl, sourceType = "DispatcharrApiKey", apiKey = "test-key",
+                )
+                h.db.playlistDao().upsert(playlist)
+                suspend fun once(): Pair<Long, Long> {
+                    val t0 = System.nanoTime()
+                    val programmes = h.repository.loadEpg(playlist).getOrThrow()
+                    val t1 = System.nanoTime()
+                    h.repository.saveEpgToCache(playlist.id, programmes)
+                    val t2 = System.nanoTime()
+                    assertTrue(programmes.size > 60_000)
+                    return (t1 - t0) / 1_000_000 to (t2 - t1) / 1_000_000
+                }
+                once()
+                val runs = List(RUNS) { System.gc(); once() }
+                println(
+                    "E2E guide-63k load_ms=${runs.map { it.first }.sorted()[RUNS / 2]} " +
+                        "save_ms=${runs.map { it.second }.sorted()[RUNS / 2]} json_mb=${body.length / 1_000_000}",
+                )
+            }
+        }
+    }
 }

@@ -77,4 +77,25 @@ object DispatcharrFixtures {
         sb.append("]}")
         return sb.toString()
     }
+
+    /** `/api/epg/grid/` body: [channels] guide keys x [perChannel] back-to-back programmes from one hour ago. */
+    fun epgGridJson(channels: Int, perChannel: Int, seed: Long = 9, now: Long = System.currentTimeMillis()): String {
+        val rnd = Random(seed)
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(java.time.ZoneOffset.UTC)
+        val sb = StringBuilder("""{"data":[""")
+        var id = 100_000
+        var first = true
+        for (c in 0 until channels) {
+            var t = now - 3_600_000L - rnd.nextInt(1_800_000)
+            for (k in 0 until perChannel) {
+                val len = (1_800_000L + 900_000L * rnd.nextInt(4))
+                if (!first) sb.append(',')
+                first = false
+                sb.append("""{"id":${id++},"start_time":"${fmt.format(java.time.Instant.ofEpochMilli(t))}","end_time":"${fmt.format(java.time.Instant.ofEpochMilli(t + len))}","title":"Show ${rnd.nextInt(5000)} on ch$c","sub_title":${if (k % 3 == 0) "\"Episode ${k}\"" else "null"},"description":"${if (k % 2 == 0) "A short synopsis of the programme that is long enough to look like guide data from a provider feed." else ""}","tvg_id":"ch$c.us","season":${if (k % 4 == 0) "2" else "null"},"episode":${if (k % 4 == 0) "5" else "null"},"is_new":${k % 5 == 0},"is_live":false,"is_premiere":false,"is_finale":false}""")
+                t += len
+            }
+        }
+        sb.append("]}")
+        return sb.toString()
+    }
 }

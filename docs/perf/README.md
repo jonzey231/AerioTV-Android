@@ -162,9 +162,36 @@ Reading: the Dispatcharr path improves about 13% wall and 21% CPU. The small M3U
 within noise (its parse was already ~20 ms). Still not covered: the XMLTV guide download
 and parse, and real network latency.
 
+## Result: guide cache write (found by the end-to-end harness)
+
+`RefreshEndToEndTest.dispatcharrGuideLoadAndSave`: `loadEpg` (grid download, decode,
+mapping) then `saveEpgToCache`, 7,894 channels x 8 programmes = 63,152 rows, 20 MB of grid
+JSON. Median of 15, same machine.
+
+| stage | before | after |
+|---|---:|---:|
+| `loadEpg` (fetch + decode + map) | ~290 ms | ~360 ms (noise) |
+| `saveEpgToCache` (Room merge) | **15,232 ms** | **1,134 ms** |
+
+Cause: `EpgProgrammeDao.mergeForPlaylist` deletes the present and future per channel, but
+groups channels that share an identical time span into one `channelId IN (...)` delete.
+Real guides carry whole-second, half-hour-aligned timestamps, so channels split into
+thousands of small groups. With one channel in the list SQLite seeks the
+`(playlistId, channelId, startMillis)` index; with two or more it picks
+`(playlistId, endMillis, startMillis)` and scans every row the playlist owns that ends
+after `from`. 5,607 deletes x 63k rows = 32 s of delete time on this machine. The fix is a
+unary plus on `endMillis` in that one query (a planner hint, same meaning), which pins it to
+the channel index: the same 5,607 deletes take 79 ms.
+
+`EpgMergeEquivalenceTest` checks the merged rows against the plain-SQL delete over 24
+randomised feeds (aligned and jittered); `EpgSaveBenchmarkTest.spanDeleteUsesTheChannelIndex`
+fails if the plan ever goes back to the end-time index. In-memory SQLite here; an on-disk
+database on a TV box will be slower in absolute terms, and this scan is CPU, so the gap should
+hold or widen.
+
 ## Not measured yet (needs a device)
 
-- XMLTV parse and guide write: `XMLTVParser` uses `android.util.Xml`, which a JVM test cannot run.
+- XMLTV parse: `XMLTVParser` uses `android.util.Xml`; the Robolectric harness can run it, no benchmark yet.
 - Room snapshot write (`snapshot.write`) and the download.
 - The manual Refresh button also force-reloads the whole guide
   (`PlaylistViewModel.refreshPlaylist` -> `loadEpgIfConfigured(forceRefresh = true)`).

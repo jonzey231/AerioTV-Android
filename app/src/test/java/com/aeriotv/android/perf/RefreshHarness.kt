@@ -17,11 +17,14 @@ import io.mockk.every
  * Built by hand so the benchmark needs no Hilt graph.
  */
 class RefreshHarness(
+    queryCallback: androidx.room.RoomDatabase.QueryCallback? = null,
     val prefs: com.aeriotv.android.core.preferences.AppPreferences = mockk(relaxed = true),
 ) : AutoCloseable {
     val context: Context = ApplicationProvider.getApplicationContext()
     val db: AerioDatabase = Room.inMemoryDatabaseBuilder(context, AerioDatabase::class.java)
-        .allowMainThreadQueries().build()
+        .allowMainThreadQueries()
+        .apply { if (queryCallback != null) setQueryCallback(kotlinx.coroutines.Dispatchers.Unconfined, queryCallback) }
+        .build()
     val auth: com.aeriotv.android.core.network.DispatcharrAuthBroker = mockk(relaxed = true)
 
     init {

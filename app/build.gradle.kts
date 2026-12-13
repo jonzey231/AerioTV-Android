@@ -147,6 +147,8 @@ android {
             if (scale != null) test.systemProperty("perf.scale", scale)
             // Print each test's stdout (the benchmark tables) without needing -i.
             test.testLogging { showStandardStreams = true }
+            // Whole-refresh benchmarks hold a 63k-row guide plus Room in memory.
+            test.maxHeapSize = "3g"
         }
     }
 

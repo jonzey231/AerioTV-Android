@@ -187,9 +187,16 @@ interface EpgProgrammeDao {
      *  [deleteCoveredWindowForChannels], which deletes everything from
      *  `fromMillis` onward and is therefore only correct for a feed that
      *  covers a channel's whole present and future. */
+    // The unary plus on endMillis is a planner hint, not a change of meaning: it stops
+    // SQLite choosing (playlistId, endMillis, startMillis) for this delete. With one
+    // channel in the IN list it already seeks the channel index, but with two or more
+    // it switches to a scan of every row the playlist owns that ends after `from`,
+    // once per delete. A grid whose channels split into thousands of small span
+    // groups then costs groups x table rows: 5,607 deletes over 63k rows took 32 s
+    // (perf/EpgSaveBenchmarkTest). Pinned to the channel index it is a seek per channel.
     @Query(
         "DELETE FROM epg_programme WHERE playlistId = :playlistId " +
-            "AND endMillis > :fromMillis AND startMillis < :toMillis " +
+            "AND +endMillis > :fromMillis AND startMillis < :toMillis " +
             "AND channelId IN (:channelIds)"
     )
     suspend fun deleteCoveredSpanForChannels(
