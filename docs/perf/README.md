@@ -189,9 +189,29 @@ fails if the plan ever goes back to the end-time index. In-memory SQLite here; a
 database on a TV box will be slower in absolute terms, and this scan is CPU, so the gap should
 hold or widen.
 
+## Result: XMLTV parse (baseline, no change made)
+
+`XmltvParseBenchmarkTest`, under Robolectric (`XMLTVParser` uses `android.util.Xml`).
+Fixture: provider-shaped guide, 3,000 channels x 100 programmes = 300,000 programmes, 134 MB
+(`-Pperf.scale=1.0`; default scale 0.25 is a quarter of that). Two full-scale runs:
+
+| case | wall ms | cpu ms | alloc MB |
+|---|---:|---:|---:|
+| keep every programme | 1215 - 1382 | 1113 - 1252 | 849 |
+| keep 10% (playlist matches 1 in 10 channels) | 833 - 1124 | 803 - 1106 | 546 |
+| gzip on disk (6 MB), keep every programme | 1179 - 1323 | 1081 - 1233 | 849 |
+| floor: bare pull-parser loop reading names and text, no mapping | 675 - 715 | 652 - 694 | 513 |
+
+Reading: about 250k programmes/s and 130 MB/s on this machine. The XML pull parser alone is
+roughly half the keep-all time and 60% of its allocation, so the parser's own code adds at most
+~45% on top of a floor it cannot go below. Skipped programmes (the 10% case) are cheap, as the
+code comments claim, but still pay for tokenising. Run-to-run noise here is large (the 10% case
+moved 833 -> 1124 ms between runs); take comparisons from one session. XMLTV is only read for
+M3U and Xtream playlists with an EPG URL and for Dispatcharr's optional upstream layering, not
+for a Dispatcharr direct-connect grid.
+
 ## Not measured yet (needs a device)
 
-- XMLTV parse: `XMLTVParser` uses `android.util.Xml`; the Robolectric harness can run it, no benchmark yet.
 - Room snapshot write (`snapshot.write`) and the download.
 - The manual Refresh button also force-reloads the whole guide
   (`PlaylistViewModel.refreshPlaylist` -> `loadEpgIfConfigured(forceRefresh = true)`).
