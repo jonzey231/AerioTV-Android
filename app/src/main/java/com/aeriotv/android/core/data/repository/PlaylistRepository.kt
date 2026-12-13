@@ -53,6 +53,7 @@ import com.aeriotv.android.core.preferences.AppPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Instant
 import java.time.OffsetDateTime
+import com.aeriotv.android.core.network.sortedForGuide
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -5190,10 +5191,7 @@ class PlaylistRepository @Inject constructor(
             )
             channels
                 .filter { !it.uuid.isNullOrBlank() }
-                .sortedWith(compareBy(
-                    { it.displayChannelNumber ?: Double.MAX_VALUE },
-                    { it.displayName.lowercase() },
-                ))
+                .sortedForGuide()
                 .map { ch ->
                     // Stable ID derived from Dispatcharr's server UUID so the
                     // favorites store key survives playlist refreshes. The
@@ -5368,11 +5366,8 @@ data class ChannelProfileOption(
  * Instant first (the common case, no exception on the hot path), then
  * OffsetDateTime. Strictly additive: anything that parsed before still parses.
  */
-private fun parseGridInstantMillis(raw: String?): Long? {
-    val text = raw?.takeIf { it.isNotBlank() } ?: return null
-    runCatching { return Instant.parse(text).toEpochMilli() }
-    return runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }.getOrNull()
-}
+private fun parseGridInstantMillis(raw: String?): Long? =
+    com.aeriotv.android.core.network.GridInstant.parse(raw)
 
 /**
  * The key a Dispatcharr channel's guide programmes will arrive under (GH #53).

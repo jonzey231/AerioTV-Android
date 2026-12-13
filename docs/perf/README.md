@@ -77,6 +77,37 @@ get.php links), and only to the unattended worker; a tap on Refresh is unchanged
 The simulation exercises the fetch layer; the repository wiring itself is verified
 on a device by the `refresh.unchanged` / `conditional=true unchanged=true` log lines.
 
+## Results: Dispatcharr direct connect refresh
+
+`DispatcharrBenchmarkTest`, old vs new on identical inputs in one run. Fixture rows
+copy the field list of a live Dispatcharr 0.34.1 server (35 fields per channel);
+sizes are that server's (7,894 channels, ~16,700 EPGData rows) plus a larger
+provider-scale case. CPU/allocation only; no network is involved.
+
+| step | rows | old wall ms / alloc MB | new wall ms / alloc MB |
+|---|---:|---:|---:|
+| channel list decode | 7,894 | 66 / 56 | 23 / 27 |
+| channel list decode | 30,000 | 230 / 213 | 83 / 104 |
+| EPGData decode | 16,746 | 26 / 30 | 8 / 12 |
+| EPGData decode | 60,000 | 100 / 108 | 35 / 45 |
+| guide timestamps, `Z` | 600k parses | 287 / 896 | 20 / 13 |
+| guide timestamps, `+00:00` | 600k parses | 286 / 915 | 26 / 13 |
+| channel sort | 7,894 | 2 / 0 | 2 / 0 |
+| channel sort | 50,000 | 41 / 14 | 17 / 4 |
+
+What changed: list endpoints decode straight into the DTO instead of building a
+full JsonElement tree first (`decodeListPage`); channels are ordered with a key
+computed once (`sortedForGuide`); grid timestamps use a fixed-width fast path
+(`GridInstant`) with the old code as fallback. Equivalence tests:
+`DispatcharrListDecodeTest`, `DispatcharrChannelOrderTest`, `GridInstantTest`.
+
+Caveats: on a 7.9k-channel server this saves roughly 100 ms per refresh on the
+test machine (more on a slower TV box); the allocation drop (about half) matters
+more on memory-limited devices. The sort only matters at larger sizes. This JVM
+accepts the `+00:00` form without throwing, so the timestamp gain here understates
+older Android runtimes, where the old code threw per timestamp (see the comment on
+`GridInstant`); that cannot be measured on a JVM.
+
 ## Independent confirmation (second machine, 20-core Windows laptop, full scale)
 
 | case | wall ms | cpu ms | alloc MB |

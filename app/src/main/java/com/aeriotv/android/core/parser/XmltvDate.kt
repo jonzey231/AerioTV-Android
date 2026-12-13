@@ -86,14 +86,14 @@ object XmltvDate {
 
     private fun isLeap(y: Int) = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 
-    private fun daysInMonth(y: Int, m: Int): Int = when (m) {
+    internal fun daysInMonth(y: Int, m: Int): Int = when (m) {
         2 -> if (isLeap(y)) 29 else 28
         4, 6, 9, 11 -> 30
         else -> 31
     }
 
     /** Days since 1970-01-01 for a proleptic-Gregorian date (Howard Hinnant's algorithm). */
-    private fun daysFromCivil(y0: Int, m: Int, d: Int): Long {
+    internal fun daysFromCivil(y0: Int, m: Int, d: Int): Long {
         val y = if (m <= 2) y0 - 1 else y0
         val era = (if (y >= 0) y else y - 399) / 400
         val yoe = y - era * 400

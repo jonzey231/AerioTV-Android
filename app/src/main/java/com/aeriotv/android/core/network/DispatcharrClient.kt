@@ -1441,25 +1441,16 @@ class DispatcharrClient @Inject constructor() {
             if (!response.status.isSuccess()) {
                 throw DispatcharrError.Transport("HTTP ${response.status.value} ${response.status.description} from $pageUrl")
             }
-            val raw: JsonElement = response.body()
-            nextUrl = when {
-                raw is JsonArray -> {
-                    raw.forEach { out.add(json.decodeFromJsonElement(serializer<T>(), it)) }
-                    null
-                }
-                raw is JsonObject && raw["results"] is JsonArray -> {
-                    raw["results"]!!.jsonArray.forEach {
-                        out.add(json.decodeFromJsonElement(serializer<T>(), it))
-                    }
-                    reportedCount = (raw["count"] as? JsonPrimitive)?.intOrNull ?: reportedCount
-                    (raw["next"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
-                        ?.takeIf { cursor ->
-                            val cursorHost = runCatching { java.net.URI(cursor).host }.getOrNull()
-                            cursorHost != null && trustedHost != null &&
-                                cursorHost.equals(trustedHost, ignoreCase = true)
-                        }
-                }
-                else -> throw DispatcharrError.UnexpectedResponse("Unexpected response shape from $pageUrl: ${raw::class.simpleName}")
+            // Straight to T (decodeListPage): no intermediate JsonElement tree of the
+            // whole body. Same shapes accepted as before: flat array or DRF envelope.
+            val page = decodeListPage(json, response.bodyAsText(), serializer<T>())
+                ?: throw DispatcharrError.UnexpectedResponse("Unexpected response shape from $pageUrl")
+            out.addAll(page.items)
+            page.count?.let { reportedCount = it }
+            nextUrl = page.next?.takeIf { cursor ->
+                val cursorHost = runCatching { java.net.URI(cursor).host }.getOrNull()
+                cursorHost != null && trustedHost != null &&
+                    cursorHost.equals(trustedHost, ignoreCase = true)
             }
         }
         if (nextUrl != null) {
