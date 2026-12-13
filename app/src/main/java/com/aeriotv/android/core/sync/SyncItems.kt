@@ -74,6 +74,8 @@ data class SyncItem(
     val driveOnly: Boolean = false,
     /** Shown only for Dispatcharr Sync (Profiles). */
     val dsyncOnly: Boolean = false,
+    /** More Dispatcharr keys this item's toggle gates (Watch Progress also gates `recProgress`). */
+    val dsyncAlso: List<String> = emptyList(),
 ) {
     val scopeKey: String get() = "syncScope.$id"
     val toggleKey: String get() = "syncItem.$id"
@@ -170,7 +172,11 @@ object SyncItemCatalog {
             SyncItem("favorites", "Favorites", isData = true, category = SyncCategory.Favorites, dsyncSuffix = "favorites"),
             SyncItem("recents", "Recently Watched", isData = true, dsyncSuffix = "recents"),
             SyncItem("collections", "Collections", isData = true, dsyncSuffix = "collections"),
-            SyncItem("watchProgress", "Watch Progress", isData = true, category = SyncCategory.WatchProgress, dsyncSuffix = "progress"),
+            // Movie and episode resume points ride `progress`; recordings ride `recProgress`.
+            SyncItem(
+                "watchProgress", "Watch Progress", isData = true, category = SyncCategory.WatchProgress, dsyncSuffix = "progress",
+                dsyncAlso = listOf("recProgress"),
+            ),
             SyncItem("reminders", "Reminders", isData = true, category = SyncCategory.Reminders, dsyncSuffix = "reminders"),
             SyncItem("watchlist", "Watchlist", isData = true, category = SyncCategory.Watchlist, dsyncSuffix = "watchlist"),
             SyncItem("hiddenTitles", "Hidden Titles", isData = true, dsyncSuffix = "hiddenTitles"),
@@ -190,7 +196,7 @@ object SyncItemCatalog {
     fun itemForName(name: String): SyncItem? = allItems.firstOrNull { it.covers(name) }
 
     /** The data item for a Dispatcharr key suffix. */
-    fun itemForDsync(suffix: String): SyncItem? = allItems.firstOrNull { it.dsyncSuffix == suffix }
+    fun itemForDsync(suffix: String): SyncItem? = allItems.firstOrNull { it.dsyncSuffix == suffix || suffix in it.dsyncAlso }
 }
 
 /** The six Player Info Card rows, as `playerInfoCard.<row>`. */

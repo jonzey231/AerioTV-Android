@@ -157,6 +157,10 @@ class DispatcharrSyncManager @Inject constructor(
         val partial = java.util.concurrent.ConcurrentHashMap.newKeySet<DsyncKey>()
         /** Untranslated progress counts already broken down this session (one diagnostic line per count). */
         val progressDiag = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+        /** Local-ahead sets marked dirty and not yet sent ([markLocalAhead]), by key: their signature. */
+        val aheadPending = java.util.concurrent.ConcurrentHashMap<DsyncKey, String>()
+        /** Local-ahead sets sent this session: the same set ahead again is not pushed again. */
+        val aheadSent = java.util.concurrent.ConcurrentHashMap<DsyncKey, String>()
         /** Whether the cache was built when a deferred key's push finally went out. */
         val readyAtPush = java.util.concurrent.ConcurrentHashMap<DsyncKey, Boolean>()
         /** No key is written before this session's first complete pull. */
@@ -1585,7 +1589,77 @@ class DispatcharrSyncManager @Inject constructor(
                 .onFailure { Log.w(TAG, "[DSYNC] progress held retry failed: ${it.javaClass.simpleName}") }
             if (healIfLocalDiffers(s, key, env) == ApplyResult.NotReady) return
         }
+        if (key == DsyncKey.RecProgress || key == DsyncKey.Progress) {
+            runCatching { markLocalAhead(s, key, env) }
+                .onFailure { Log.w(TAG, "[DSYNC] ${key.suffix} local ahead check failed: ${it.javaClass.simpleName}") }
+        }
         s.read += key
+    }
+
+    /**
+     * progress and recProgress rows this device holds that the pulled server
+     * copy lacks or holds older (DsyncMerge.localAhead) mark the key dirty,
+     * so the post-pull flush sends them. The dirty flag alone only follows
+     * local edits, so a resume point written before this device first read a
+     * non-empty server copy (installed over a build without the category
+     * after another device created it) stayed local until the next playback
+     * (Z Fold 5 field run 2026-12-13: "not newer", no recProgress out).
+     * progress rows count only when they translate from the saved id maps
+     * (no network); untranslated rows stay local as in the build, so they
+     * never count. dirtyAt is left alone: nothing changed locally, so pulls
+     * are not outvoted by this flag (as in markSent). A set sent once this
+     * session that comes back still ahead is not pushed again (no loop).
+     */
+    private suspend fun markLocalAhead(s: Session, key: DsyncKey, env: DsyncEnvelope) {
+        if (isDirty(s, key)) return
+        val now = System.currentTimeMillis() / 1000
+        val ids: List<String>
+        val stamps: List<Long>
+        val server: Int
+        when (key) {
+            DsyncKey.RecProgress -> {
+                val remote = DsyncPayloads.decodeRecProgress(env.data) ?: return
+                val ahead = DsyncMerge.recProgressLocalAhead(recProgressLocal(s), remote, now)
+                ids = ahead.map(DsyncMerge::recProgressAheadId)
+                stamps = ahead.map { it.updatedAt }
+                server = remote.size
+            }
+            DsyncKey.Progress -> {
+                val remote = DsyncPayloads.decodeProgress(env.data) ?: return
+                val local = progressAheadLocal(s) ?: return
+                val ahead = DsyncMerge.progressLocalAhead(local, remote, now)
+                ids = ahead.map(DsyncMerge::progressAheadId)
+                stamps = ahead.map { it.updatedAt }
+                server = remote.size
+            }
+            else -> return
+        }
+        if (ids.isEmpty()) return
+        val sig = DsyncMerge.aheadSignature(ids, stamps)
+        if (s.aheadSent[key] == sig) {
+            Log.i(TAG, "[DSYNC] ${key.suffix} local ahead rows=${ids.size} server=$server: sent once this session, not pushing again")
+            return
+        }
+        s.aheadPending[key] = sig
+        state.edit().putBoolean(k("dirty", s, key), true).commit()
+        Log.i(TAG, "[DSYNC] ${key.suffix} local ahead rows=${ids.size} server=$server: pushing")
+    }
+
+    /**
+     * The rows the progress build would send, from the saved id maps only (no
+     * network, no catalog wait): translated local rows plus held rows (base
+     * user), the build's scope and filter. Null without a connection.
+     */
+    private suspend fun progressAheadLocal(s: Session): List<ProgressRow>? {
+        val c = conn(s) ?: return null
+        val local = progressCandidates(s).mapNotNull { p ->
+            val ep = p.vodType == "episode"
+            val id = if (ep) vodIds.episodeIdCached(p.videoId) else vodIds.movieId(c.row, p.videoId)
+            id?.let { progressRowOf(p, it) }
+        }
+        val have = local.map { it.type to it.vodId }.toSet()
+        val heldRows = if (isBase(s)) held.progress(s.playlistId).filter { (it.type to it.vodId) !in have } else emptyList()
+        return local + heldRows
     }
 
     /**
@@ -2029,6 +2103,9 @@ class DispatcharrSyncManager @Inject constructor(
         DsyncKey.Collections -> prefs.channelCollections
         DsyncKey.Profiles -> combine(profileStore.profiles, pinStore.changes) { p, v -> p.map { listOf(it.username, it.displayName) } to v }
         DsyncKey.TmdbKey -> tmdbEdits()
+        DsyncKey.RecProgress -> watchProgressDao.observeRecent(1000).map { rows ->
+            rows.filter { it.vodType == "recording" }.map { listOf(it.videoId, it.positionMs, it.updatedAt, it.isFinished) }
+        }
     }
 
     /**
@@ -2152,6 +2229,8 @@ class DispatcharrSyncManager @Inject constructor(
 
     /** After a successful send: clean, unless untranslated rows stayed local (PushPartial keeps it dirty). */
     private fun markSent(s: Session, key: DsyncKey) {
+        // A local-ahead set went up with this send: remembered so it is not pushed again this session.
+        s.aheadPending.remove(key)?.let { s.aheadSent[key] = it }
         if (key in s.partial) {
             // Keep dirtyAt: the rows did not change locally, so pulls are not outvoted by this flag.
             state.edit().putBoolean(k("dirty", s, key), true).commit()
@@ -2217,24 +2296,14 @@ class DispatcharrSyncManager @Inject constructor(
         }
         DsyncKey.Progress -> {
             val c = conn(s) ?: return null
-            val candidates = watchProgressDao.allOnce()
-                .filter { (it.playlistId == null || it.playlistId == s.playlistId) && !it.videoId.contains("://") }
-                .filter { it.vodType == "movie" || it.vodType == "episode" }
+            val candidates = progressCandidates(s)
             val local = candidates
                 .mapNotNull { p ->
                     val ep = p.vodType == "episode"
-                    val sid = p.seriesId?.toIntOrNull()
                     // Rows carry the server's integer ids; a row that cannot be resolved stays local.
-                    val id = if (ep) vodIds.episodeId(c.base, c.apiKey, p.videoId, sid) else vodIds.movieId(c.row, p.videoId)
+                    val id = if (ep) vodIds.episodeId(c.base, c.apiKey, p.videoId, p.seriesId?.toIntOrNull()) else vodIds.movieId(c.row, p.videoId)
                     if (id == null) { unresolvedOnce(s, "progress", p.videoId); return@mapNotNull null }
-                    ProgressRow(
-                        vodId = id, type = if (ep) "e" else "m",
-                        position = p.positionMs / 1000, duration = p.durationMs / 1000,
-                        updatedAt = p.updatedAt / 1000, finished = p.isFinished,
-                        seriesId = if (ep) sid else null,
-                        season = if (ep) p.seasonNumber else 0, episode = if (ep) p.episodeNumber else 0,
-                        title = p.title,
-                    )
+                    progressRowOf(p, id)
                 }
             if (candidates.size > local.size && s.progressDiag.add(candidates.size - local.size)) {
                 // Counts only: which kind of row did not translate (step 1 diagnostic, 2026-11-01).
@@ -2354,6 +2423,76 @@ class DispatcharrSyncManager @Inject constructor(
             }
         }
         DsyncKey.Profiles -> buildProfiles(s, base)
+        DsyncKey.RecProgress -> {
+            // Rows are keyed by the Dispatcharr recording id itself: no id cache, nothing held.
+            val local = recProgressLocal(s)
+            val remote = base?.let(DsyncPayloads::decodeRecProgress).orEmpty()
+            val out = DsyncPayloads.encodeRecProgress(base, DsyncMerge.recProgress(local, remote), now)
+            Log.i(TAG, "[DSYNC] recProgress out local=${local.size} server=${remote.size} out=${DsyncCoexistence.rowCount(key, out)}")
+            out
+        }
+    }
+
+    /** Local rows the progress category carries: this playlist's (or unscoped) movies and episodes, no URL keys. */
+    private suspend fun progressCandidates(s: Session): List<WatchProgressEntity> = watchProgressDao.allOnce()
+        .filter { (it.playlistId == null || it.playlistId == s.playlistId) && !it.videoId.contains("://") }
+        .filter { it.vodType == "movie" || it.vodType == "episode" }
+
+    /** One local progress row as a schema row with its Dispatcharr [id]. */
+    private fun progressRowOf(p: WatchProgressEntity, id: Int): ProgressRow {
+        val ep = p.vodType == "episode"
+        return ProgressRow(
+            vodId = id, type = if (ep) "e" else "m",
+            position = p.positionMs / 1000, duration = p.durationMs / 1000,
+            updatedAt = p.updatedAt / 1000, finished = p.isFinished,
+            seriesId = if (ep) p.seriesId?.toIntOrNull() else null,
+            season = if (ep) p.seasonNumber else 0, episode = if (ep) p.episodeNumber else 0,
+            title = p.title,
+        )
+    }
+
+    /**
+     * This device's recording resume points as `recProgress` rows: the rows
+     * `progress` would take for this playlist (its id, or none), keyed
+     * "dvr-<Dispatcharr recording id>". On-device captures key on their file
+     * and never leave the device.
+     */
+    private suspend fun recProgressLocal(s: Session): List<RecProgressRow> = watchProgressDao.allOnce()
+        .filter { (it.playlistId == null || it.playlistId == s.playlistId) && it.vodType == "recording" }
+        .mapNotNull { p ->
+            DsyncPayloads.recordingIdOf(p.videoId)?.let { id ->
+                RecProgressRow(id, p.positionMs / 1000, p.durationMs / 1000, p.updatedAt / 1000, p.isFinished)
+            }
+        }
+
+    /**
+     * Server `recProgress` rows into the local store, the progress rule: a row
+     * is written only when it is newer than this device's row for the same
+     * recording. The DVR tab reads the table live.
+     */
+    private suspend fun applyRecProgressRows(s: Session, rows: List<RecProgressRow>) {
+        var written = 0
+        rows.forEach { r ->
+            val vid = DsyncPayloads.recProgressVideoId(r.recordingId)
+            val local = watchProgressDao.getOnce(vid)
+            if (local != null && r.updatedAt * 1000 <= local.updatedAt) return@forEach
+            val baseRow = local ?: WatchProgressEntity(
+                videoId = vid, title = "", posterUrl = null,
+                positionMs = 0, durationMs = 0, updatedAt = 0, playlistId = s.playlistId, vodType = "recording",
+            )
+            watchProgressDao.upsert(
+                baseRow.copy(
+                    positionMs = r.position * 1000,
+                    durationMs = if (r.duration > 0) r.duration * 1000 else baseRow.durationMs,
+                    updatedAt = r.updatedAt * 1000,
+                    vodType = "recording",
+                    isFinished = r.finished,
+                    playlistId = baseRow.playlistId ?: s.playlistId,
+                ),
+            )
+            written++
+        }
+        Log.i(TAG, "[DSYNC] recProgress in rows=${rows.size} written=$written")
     }
 
     /**
@@ -2824,6 +2963,10 @@ class DispatcharrSyncManager @Inject constructor(
                 val m = channelMap(s)
                 if (m.toInt.isEmpty()) return ApplyResult.NotReady
                 applyReminders(s, rows, m)
+            }
+            DsyncKey.RecProgress -> {
+                val rows = DsyncPayloads.decodeRecProgress(d) ?: return ApplyResult.Malformed
+                applyRecProgressRows(s, rows)
             }
             DsyncKey.Watchlist -> {
                 val rows = DsyncPayloads.decodeVodMarks(d) ?: return ApplyResult.Malformed
