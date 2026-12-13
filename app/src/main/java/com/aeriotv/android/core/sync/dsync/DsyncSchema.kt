@@ -822,17 +822,47 @@ object DsyncMerge {
     }
 
     /**
-     * recProgress rows this device holds that the server copy lacks or holds
-     * older (after the progress cap, so a row the cap drops never counts).
-     * Non-empty = the key must go up even with no local change since the
-     * last push: a row written before this device first read the category
-     * (a recording watched before the update) is otherwise never sent. A tie
-     * or a newer server row is not ahead, so a pushed copy settles.
+     * Local ahead (progress and recProgress): the rows of the copy a push
+     * would send ([out], the progress cap of the merge with [remote]) that
+     * [remote] lacks or holds older, by row identity [id]. Non-empty = the
+     * key must go up even with no local change since the last push: a row
+     * written before this device first read a non-empty server copy (watched
+     * before the update) is otherwise never sent. A tie or a newer server row
+     * is not ahead, and a row the cap drops from that copy (finished over 30
+     * days ago, or below the 300 newest of local and server together) never
+     * counts, so once the push lands the same check finds nothing.
      */
-    fun recProgressLocalAhead(local: List<RecProgressRow>, remote: List<RecProgressRow>, now: Long): List<RecProgressRow> {
-        val server = remote.groupBy { it.recordingId }.mapValues { (_, v) -> v.maxOf { it.updatedAt } }
-        return DsyncPayloads.capRecProgress(local, now).filter { l -> server[l.recordingId]?.let { it < l.updatedAt } ?: true }
+    private fun <R, K> localAhead(out: List<R>, remote: List<R>, id: (R) -> K, at: (R) -> Long): List<R> {
+        val server = HashMap<K, Long>()
+        remote.forEach { r -> val k = id(r); server[k] = maxOf(server[k] ?: Long.MIN_VALUE, at(r)) }
+        return out.filter { r -> server[id(r)]?.let { it < at(r) } ?: true }
     }
+
+    /** progress rows identity: type and Dispatcharr id ("m:12", "e:5"). */
+    fun progressAheadId(r: ProgressRow): String = "${r.type}:${r.vodId}"
+
+    /** recProgress rows identity: the Dispatcharr recording id. */
+    fun recProgressAheadId(r: RecProgressRow): String = r.recordingId.toString()
+
+    /** [localAhead] for recProgress (rows keyed by recording id). */
+    fun recProgressLocalAhead(local: List<RecProgressRow>, remote: List<RecProgressRow>, now: Long): List<RecProgressRow> =
+        localAhead(DsyncPayloads.capRecProgress(recProgress(local, remote), now), remote, { it.recordingId }, { it.updatedAt })
+
+    /**
+     * [localAhead] for progress (rows keyed by type and Dispatcharr id). [local]
+     * is what the progress build would send: translated rows plus held rows.
+     */
+    fun progressLocalAhead(local: List<ProgressRow>, remote: List<ProgressRow>, now: Long): List<ProgressRow> =
+        localAhead(DsyncPayloads.capProgress(progress(local, remote), now), remote, { it.type to it.vodId }, { it.updatedAt })
+
+    /**
+     * One local-ahead set as identity and updatedAt, order free. A set that
+     * was sent and comes back still ahead (a 413 trim, or a boundary tie in
+     * the cap, kept it off the server) has the same signature, so the
+     * manager does not push it again in that session.
+     */
+    fun aheadSignature(ids: List<String>, stamps: List<Long>): String =
+        ids.zip(stamps) { i, t -> "$i@$t" }.sorted().joinToString(",")
 
     fun recents(local: List<RecentRow>, remote: List<RecentRow>): List<RecentRow> {
         val out = LinkedHashMap<Int, RecentRow>()
