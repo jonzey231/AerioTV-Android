@@ -16,7 +16,11 @@ class FakeDispatcharrServer(
     private val latencyMs: Long = 0,
     /** Compress responses for clients that send Accept-Encoding: gzip, like a server with compression on. */
     private val gzip: Boolean = false,
+    /** Routes whose body depends on the query string (the grid's start/end window). Wins over [routes]. */
+    private val dynamicRoutes: Map<String, (Map<String, String>) -> String> = emptyMap(),
 ) : AutoCloseable {
+    /** Every request's path plus raw query, in arrival order. */
+    val requestLog = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** The Accept-Encoding header of the last request that carried one. */
     @Volatile var lastAcceptEncoding: String? = null
     val requestsByPath = ConcurrentHashMap<String, Int>()
@@ -31,7 +35,10 @@ class FakeDispatcharrServer(
             // A remote server: every request pays the round trip before it answers.
             if (latencyMs > 0) Thread.sleep(latencyMs)
             ex.requestHeaders.getFirst("Accept-Encoding")?.let { lastAcceptEncoding = it }
-            var body = routes[path]?.toByteArray()
+            requestLog += path + (ex.requestURI.rawQuery?.let { "?$it" } ?: "")
+            val query = ex.requestURI.rawQuery.orEmpty().split('&').filter { '=' in it }
+                .associate { it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+            var body = (dynamicRoutes[path]?.invoke(query) ?: routes[path])?.toByteArray()
             val wantsGzip = gzip && body != null && (ex.requestHeaders.getFirst("Accept-Encoding") ?: "").contains("gzip")
             if (wantsGzip) {
                 val bos = java.io.ByteArrayOutputStream()

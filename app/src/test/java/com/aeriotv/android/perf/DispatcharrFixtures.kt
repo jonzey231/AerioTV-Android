@@ -98,4 +98,44 @@ object DispatcharrFixtures {
         sb.append("]}")
         return sb.toString()
     }
+
+    /**
+     * A grid server that honours `start` / `end` (Dispatcharr >= 0.30): one-hour programmes per
+     * channel (offset by channel), present only between [horizonFrom] and [horizonTo], so a
+     * day-chunk walk sees real days then empty ones. No window means the live -1h..+24h.
+     * Bodies are cached per window so the server's generation cost is paid once.
+     */
+    fun epgGridWindowHandler(
+        channels: Int,
+        horizonFrom: Long,
+        horizonTo: Long,
+        now: Long = System.currentTimeMillis(),
+    ): (Map<String, String>) -> String {
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(java.time.ZoneOffset.UTC)
+        val hour = 3_600_000L
+        val cache = java.util.concurrent.ConcurrentHashMap<Pair<Long, Long>, String>()
+        return { q ->
+            val from = q["start"]?.let { java.time.Instant.parse(it).toEpochMilli() } ?: (now - hour)
+            val to = q["end"]?.let { java.time.Instant.parse(it).toEpochMilli() } ?: (now + 24 * hour)
+            cache.getOrPut(from to to) {
+                val sb = StringBuilder("""{"data":[""")
+                var first = true
+                var id = 1
+                for (c in 0 until channels) {
+                    val offset = (c % 4) * 900_000L
+                    var t = Math.floorDiv(maxOf(from, horizonFrom) - offset, hour) * hour + offset
+                    while (t < minOf(to, horizonTo)) {
+                        if (t + hour > from && t >= horizonFrom) {
+                            if (!first) sb.append(',')
+                            first = false
+                            sb.append("""{"id":${id++},"start_time":"${fmt.format(java.time.Instant.ofEpochMilli(t))}","end_time":"${fmt.format(java.time.Instant.ofEpochMilli(t + hour))}","title":"Show ${(t / hour + c) % 977} on ch$c","sub_title":null,"description":"A short synopsis of the programme that is long enough to look like guide data from a provider feed.","tvg_id":"ch$c.us","season":null,"episode":null,"is_new":false,"is_live":false,"is_premiere":false,"is_finale":false}""")
+                        }
+                        t += hour
+                    }
+                }
+                sb.append("]}")
+                sb.toString()
+            }
+        }
+    }
 }

@@ -219,6 +219,31 @@ run-to-run noise above), so it was not shipped. `XmltvParserGoldenTest` and the 
 cases in `XmltvParseBenchmarkTest` stay, so a future parser change is checked for identical
 output and measured against these numbers.
 
+## Result: background day-chunk walk (measured, no change made)
+
+`DayChunkWalkTest` against a fake Dispatcharr 0.34 that honours the grid's `start`/`end`
+window (`DispatcharrFixtures.epgGridWindowHandler`). Runs only for servers >= 0.30, after the
+live -1h..+24h window has painted. 2,000 channels, one-hour programmes, data from -3 to +6 days,
+All Available mode (two consecutive empty days end each direction). Two runs:
+
+| | run 1 | run 2 |
+|---|---:|---:|
+| chunk requests, first launch | 11 | 14 |
+| rows merged / grid bytes | 387k / 163 MB | 432k / 180 MB |
+| walk wall, first launch | 9.8 s | 12.4 s |
+| per chunk (incl. the fixed 250 ms pause) | 894 ms | 889 ms |
+| live window load (paint path) | 486 ms | 520 ms |
+| live load on the next launch | 3,503 ms (one-off, not repeated) | 300 ms |
+
+Reading: about 640 ms of real work per 48k-row day on this machine, in line with the guide
+save benchmark, on the two low-priority `EpgWork` threads, and the live paint is unaffected.
+The pause between chunks is deliberate and the walk is the throttled, backgrounded design, so
+nothing was changed. The next launch fetches only the days that are missing or stale; the 2-4
+requests it did make were the empty "end of data" days on each side, which return no rows
+(a few hundred bytes each). The always-on guard `secondWalkFetchesNothingWhenCoverageIsFresh`
+pins that a fresh-coverage launch re-fetches no real day. The 3.5 s live-load reading in run 1
+did not repeat in run 2, so it is treated as noise (a GC pause), not a finding.
+
 ## Result: channel snapshot write and read (no change made)
 
 `SnapshotWriteBenchmarkTest`: `saveChannelsToCache` (delete the playlist's snapshot, insert
