@@ -74,6 +74,39 @@ class RecProgressTest {
         assertEquals(DsyncGate.DirtyPull.Merge, DsyncGate.onNewerPull(DsyncKey.RecProgress, true, 10, 5))
     }
 
+    /**
+     * Rows written before this device first read the category (no sent state,
+     * nothing changed since) go up when the server copy is absent or lacks
+     * them, and the push carries them.
+     */
+    @Test fun preexistingLocalRowsArePushed() {
+        val local = listOf(RecProgressRow(4, 167, 3600, now - 600, false), RecProgressRow(2, 900, 3600, now - 900, false))
+        // Server category absent (or empty): every local row is ahead.
+        assertEquals(listOf(4, 2), DsyncMerge.recProgressLocalAhead(local, emptyList(), now).map { it.recordingId })
+        // Server copy from another device without these recordings.
+        val remote = listOf(RecProgressRow(9, 50, 3600, now - 100, false))
+        assertEquals(listOf(4, 2), DsyncMerge.recProgressLocalAhead(local, remote, now).map { it.recordingId })
+        val out = DsyncPayloads.decodeRecProgress(DsyncPayloads.encodeRecProgress(null, DsyncMerge.recProgress(local, remote), now))!!
+        assertEquals(setOf(9, 4, 2), out.map { it.recordingId }.toSet())
+        // Once pushed, the server copy holds them: nothing is ahead, so it settles.
+        assertTrue(DsyncMerge.recProgressLocalAhead(local, out, now).isEmpty())
+        // A server row older than the local one is ahead too.
+        assertEquals(listOf(4), DsyncMerge.recProgressLocalAhead(local, out.map { if (it.recordingId == 4) it.copy(updatedAt = now - 5000) else it }, now).map { it.recordingId })
+        // A row the progress cap drops (finished over 30 days ago) never counts.
+        assertTrue(DsyncMerge.recProgressLocalAhead(listOf(RecProgressRow(5, 3600, 3600, 1_760_000_000, true)), emptyList(), now).isEmpty())
+    }
+
+    /** A newer server row for the same recording is not ahead, and the push keeps it (newest updatedAt wins). */
+    @Test fun newerServerRowIsNotOverwritten() {
+        val local = listOf(RecProgressRow(4, 167, 3600, now - 600, false))
+        val remote = listOf(RecProgressRow(4, 2400, 3600, now - 60, false))
+        assertTrue(DsyncMerge.recProgressLocalAhead(local, remote, now).isEmpty())
+        // A tie is not ahead either (no push loop on equal stamps).
+        assertTrue(DsyncMerge.recProgressLocalAhead(local, listOf(local[0].copy(position = 1)), now).isEmpty())
+        val out = DsyncMerge.recProgress(local, remote)
+        assertEquals(listOf(RecProgressRow(4, 2400, 3600, now - 60, false)), out)
+    }
+
     @Test fun capKeepsThe300Newest() {
         val rows = (1..320).map { RecProgressRow(it, 1, 2, it.toLong() + now - 1000, false) }
         val out = DsyncPayloads.capRecProgress(rows, now)

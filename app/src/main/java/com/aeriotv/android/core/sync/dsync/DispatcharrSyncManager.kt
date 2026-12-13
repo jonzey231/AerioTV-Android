@@ -1585,7 +1585,28 @@ class DispatcharrSyncManager @Inject constructor(
                 .onFailure { Log.w(TAG, "[DSYNC] progress held retry failed: ${it.javaClass.simpleName}") }
             if (healIfLocalDiffers(s, key, env) == ApplyResult.NotReady) return
         }
+        if (key == DsyncKey.RecProgress) markRecProgressAhead(s, env)
         s.read += key
+    }
+
+    /**
+     * recProgress rows this device holds that the pulled server copy lacks or
+     * holds older mark the key dirty, so the post-pull flush sends them. The
+     * dirty flag alone only follows local edits, so a resume point written
+     * before this device first read a non-empty server copy (installed over
+     * a build without the category after another device created it) stayed
+     * local until the next playback (Z Fold 5 field run 2026-12-13: "not
+     * newer", no recProgress out). dirtyAt is left alone: nothing changed
+     * locally, so pulls are not outvoted by this flag (as in markSent).
+     */
+    private suspend fun markRecProgressAhead(s: Session, env: DsyncEnvelope) {
+        val key = DsyncKey.RecProgress
+        if (isDirty(s, key)) return
+        val remote = DsyncPayloads.decodeRecProgress(env.data) ?: return
+        val ahead = DsyncMerge.recProgressLocalAhead(recProgressLocal(s), remote, System.currentTimeMillis() / 1000)
+        if (ahead.isEmpty()) return
+        state.edit().putBoolean(k("dirty", s, key), true).commit()
+        Log.i(TAG, "[DSYNC] recProgress local ahead rows=${ahead.size} server=${remote.size}: pushing")
     }
 
     /**

@@ -821,6 +821,19 @@ object DsyncMerge {
         return out.values.sortedByDescending { it.updatedAt }
     }
 
+    /**
+     * recProgress rows this device holds that the server copy lacks or holds
+     * older (after the progress cap, so a row the cap drops never counts).
+     * Non-empty = the key must go up even with no local change since the
+     * last push: a row written before this device first read the category
+     * (a recording watched before the update) is otherwise never sent. A tie
+     * or a newer server row is not ahead, so a pushed copy settles.
+     */
+    fun recProgressLocalAhead(local: List<RecProgressRow>, remote: List<RecProgressRow>, now: Long): List<RecProgressRow> {
+        val server = remote.groupBy { it.recordingId }.mapValues { (_, v) -> v.maxOf { it.updatedAt } }
+        return DsyncPayloads.capRecProgress(local, now).filter { l -> server[l.recordingId]?.let { it < l.updatedAt } ?: true }
+    }
+
     fun recents(local: List<RecentRow>, remote: List<RecentRow>): List<RecentRow> {
         val out = LinkedHashMap<Int, RecentRow>()
         (remote + local).forEach { r ->
