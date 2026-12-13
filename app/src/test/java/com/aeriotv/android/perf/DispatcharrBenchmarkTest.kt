@@ -2,7 +2,9 @@ package com.aeriotv.android.perf
 
 import com.aeriotv.android.core.network.DispatcharrChannel
 import com.aeriotv.android.core.network.DispatcharrEpgData
+import com.aeriotv.android.core.network.DispatcharrVODMovie
 import com.aeriotv.android.core.network.GridInstant
+import com.aeriotv.android.core.network.decodeVodPage
 import com.aeriotv.android.core.network.decodeListPage
 import com.aeriotv.android.core.network.DispatcharrListDecodeTest
 import com.aeriotv.android.core.network.sortedForGuide
@@ -102,5 +104,28 @@ class DispatcharrBenchmarkTest {
             results += PerfRecorder.measure("grid time $label x600k: new", input.size) { b = 0; for (s in input) b += GridInstant.parse(s) ?: 0 }
             assertEquals(a, b)
         }
+    }
+
+    /** A full library walk: 134,733 movies at 100 per page = 1,348 page decodes. */
+    @Test
+    fun vodMoviesWalk() {
+        val pages = 1_348
+        val body = DispatcharrFixtures.vodMoviesPage(100)
+        val url = "http://192.168.100.190:9191/api/vod/movies/?page_size=100"
+        var a = 0; var b = 0
+        results += PerfRecorder.measure("vod movies walk x$pages pages of 100 (${body.length / 1000}KB each): old JsonElement tree", pages * 100) {
+            a = 0
+            repeat(pages) { a += legacyVodPage(body).size }
+        }
+        results += PerfRecorder.measure("vod movies walk x$pages pages: new direct decode", pages * 100) {
+            b = 0
+            repeat(pages) { b += decodeVodPage(json, body, DispatcharrVODMovie.serializer(), url, "/api/vod/movies/").third.size }
+        }
+        assertEquals(a, b)
+    }
+
+    private fun legacyVodPage(body: String): List<DispatcharrVODMovie> {
+        val raw = json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject
+        return (raw["results"] as kotlinx.serialization.json.JsonArray).map { json.decodeFromJsonElement(DispatcharrVODMovie.serializer(), it) }
     }
 }

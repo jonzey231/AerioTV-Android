@@ -124,6 +124,23 @@ older Android runtimes, where the old code threw per timestamp (see the comment 
 Allocation matches the first machine exactly (429 / 379 MB); wall time varies by
 machine, as expected. The old/new gap holds on both.
 
+## Results: Dispatcharr VOD library walk
+
+`DispatcharrBenchmarkTest.vodMoviesWalk`: 1,348 pages of 100 rows (the 134,733-movie
+library of a live 0.34.1 server). Rows copy the live field list, including the nested
+`logo` object the app never reads. Old = `JsonElement` tree then per-row decode;
+new = direct decode (`decodeVodPage`, shared by movies and series). Equivalence is
+pinned by `DispatcharrListDecodeTest.vodPages` (flat array, missing `results`, quoted
+`count`, cross-host `next`, bad shapes).
+
+| case | wall ms | cpu ms | alloc MB |
+|---|---:|---:|---:|
+| old JsonElement tree | 505 | 491 | 767 |
+| new direct decode | 342 | 330 | 420 |
+
+Decode only; the 1,348 requests dominate the real walk, and run on a one-thread
+dispatcher, so the saving there is CPU and garbage on slow boxes.
+
 ## Not measured yet (needs a device)
 
 - XMLTV parse and guide write: `XMLTVParser` uses `android.util.Xml`, which a JVM test cannot run.

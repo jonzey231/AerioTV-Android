@@ -76,4 +76,44 @@ class DispatcharrListDecodeTest {
             decodeListPage(json, body, DispatcharrEpgData.serializer())?.items,
         )
     }
+
+    /** The old VOD movie page reader, verbatim in behaviour. */
+    private fun legacyVod(body: String, url: String): Triple<Int, String?, List<DispatcharrVODMovie>> {
+        val raw = json.parseToJsonElement(body)
+        val trusted = runCatching { java.net.URI(url).host }.getOrNull()
+        return when {
+            raw is JsonArray -> Triple(raw.size, null, raw.map { json.decodeFromJsonElement(DispatcharrVODMovie.serializer(), it) })
+            raw is JsonObject -> {
+                val results = (raw["results"] as? JsonArray)?.map { json.decodeFromJsonElement(DispatcharrVODMovie.serializer(), it) } ?: emptyList()
+                val count = raw["count"]?.toString()?.toIntOrNull() ?: results.size
+                val rawNext = raw["next"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() && it != "null" }
+                val next = rawNext?.takeIf { c ->
+                    val h = runCatching { java.net.URI(c).host }.getOrNull()
+                    h != null && trusted != null && h.equals(trusted, ignoreCase = true)
+                }
+                Triple(count, next, results)
+            }
+            else -> throw IllegalStateException("shape")
+        }
+    }
+
+    private fun sameVod(body: String, url: String = "http://192.168.100.190:9191/api/vod/movies/?page_size=100") {
+        assertEquals(legacyVod(body, url), decodeVodPage(json, body, DispatcharrVODMovie.serializer(), url, "/api/vod/movies/"))
+    }
+
+    @Test
+    fun vodPages() {
+        sameVod(DispatcharrFixtures.vodMoviesPage(100))
+        sameVod(DispatcharrFixtures.vodMoviesPage(0))
+        sameVod("""[{"id":1,"uuid":"a","name":"x"},{"id":2,"uuid":"b","name":"y"}]""")
+        sameVod("""{"count":5}""")
+        sameVod("""{"count":"7","results":[]}""")
+        sameVod("""{"count":9,"next":"http://evil.example/api/vod/movies/?page=2","results":[]}""")
+        sameVod("""{"count":9,"next":"http://192.168.100.190:9191/x","results":[]}""", "http://192.168.100.190:9191/api/vod/movies/")
+        sameVod("""{"count":9,"next":null,"results":[]}""")
+        for (bad in listOf("42", "\"s\"", "null")) {
+            assertNull(runCatching { legacyVod(bad, "http://h/") }.getOrNull())
+            assertNull(runCatching { decodeVodPage(json, bad, DispatcharrVODMovie.serializer(), "http://h/", "/x") }.getOrNull())
+        }
+    }
 }

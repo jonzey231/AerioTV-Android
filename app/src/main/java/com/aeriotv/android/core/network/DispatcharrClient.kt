@@ -1931,31 +1931,8 @@ class DispatcharrClient @Inject constructor() {
         if (!response.status.isSuccess()) {
             throw DispatcharrError.Transport("VOD movies fetch failed: HTTP ${response.status.value}")
         }
-        val raw: JsonElement = response.body()
-        val trustedHost = runCatching { java.net.URI(url).host }.getOrNull()
-        return when {
-            raw is JsonArray -> VODMoviesPage(
-                count = raw.size,
-                next = null,
-                results = raw.map { json.decodeFromJsonElement(serializer<DispatcharrVODMovie>(), it) },
-            )
-            raw is JsonObject -> {
-                val results = (raw["results"] as? JsonArray)?.map {
-                    json.decodeFromJsonElement(serializer<DispatcharrVODMovie>(), it)
-                } ?: emptyList()
-                val count = (raw["count"]?.toString()?.toIntOrNull()) ?: results.size
-                val rawNext = raw["next"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() && it != "null" }
-                // Pin the next-page cursor to the same origin to prevent a
-                // compromised server from redirecting to an attacker host and
-                // harvesting the API key on the follow-up fetch.
-                val next = rawNext?.takeIf { cursor ->
-                    val cursorHost = runCatching { java.net.URI(cursor).host }.getOrNull()
-                    cursorHost != null && trustedHost != null && cursorHost.equals(trustedHost, ignoreCase = true)
-                }
-                VODMoviesPage(count = count, next = next, results = results)
-            }
-            else -> throw IllegalStateException("Unexpected /api/vod/movies/ shape: ${raw::class.simpleName}")
-        }
+        val (count, next, results) = decodeVodPage(json, response.bodyAsText(), serializer<DispatcharrVODMovie>(), url, "/api/vod/movies/")
+        return VODMoviesPage(count = count, next = next, results = results)
     }
 
     /**
@@ -1995,28 +1972,8 @@ class DispatcharrClient @Inject constructor() {
         if (!response.status.isSuccess()) {
             throw DispatcharrError.Transport("VOD series fetch failed: HTTP ${response.status.value}")
         }
-        val raw: JsonElement = response.body()
-        val trustedHost = runCatching { java.net.URI(url).host }.getOrNull()
-        return when {
-            raw is JsonArray -> VODSeriesPage(
-                count = raw.size,
-                next = null,
-                results = raw.map { json.decodeFromJsonElement(serializer<DispatcharrVODSeries>(), it) },
-            )
-            raw is JsonObject -> {
-                val results = (raw["results"] as? JsonArray)?.map {
-                    json.decodeFromJsonElement(serializer<DispatcharrVODSeries>(), it)
-                } ?: emptyList()
-                val count = (raw["count"]?.toString()?.toIntOrNull()) ?: results.size
-                val rawNext = raw["next"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() && it != "null" }
-                val next = rawNext?.takeIf { cursor ->
-                    val cursorHost = runCatching { java.net.URI(cursor).host }.getOrNull()
-                    cursorHost != null && trustedHost != null && cursorHost.equals(trustedHost, ignoreCase = true)
-                }
-                VODSeriesPage(count = count, next = next, results = results)
-            }
-            else -> throw IllegalStateException("Unexpected /api/vod/series/ shape: ${raw::class.simpleName}")
-        }
+        val (count, next, results) = decodeVodPage(json, response.bodyAsText(), serializer<DispatcharrVODSeries>(), url, "/api/vod/series/")
+        return VODSeriesPage(count = count, next = next, results = results)
     }
 
     /**

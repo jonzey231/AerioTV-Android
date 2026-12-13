@@ -63,4 +63,18 @@ object DispatcharrFixtures {
         val words = listOf("ESPN", "espn", "Fox", "FOX", "CNN", "bbc", "BBC", "Sky", "ABC", "NBC", "HBO", "Cinéma", "Sport")
         return "${words[rnd.nextInt(words.size)]} ${rnd.nextInt(300)} ${if (i % 7 == 0) "HD" else "sd"}"
     }
+
+    /** One page of /api/vod/movies/ shaped like the live server (nested logo object, ~16 fields). */
+    fun vodMoviesPage(rows: Int, count: Int = 134_733, seed: Long = 7): String {
+        val rnd = Random(seed)
+        val sb = StringBuilder("""{"count":$count,"next":"http://192.168.100.190:9191/api/vod/movies/?page=2&page_size=$rows","previous":null,"results":[""")
+        for (i in 0 until rows) {
+            if (i > 0) sb.append(',')
+            val id = 1000 + i
+            val title = "${name(rnd, i)} (${1950 + rnd.nextInt(75)})"
+            sb.append("""{"id":$id,"logo":{"id":${id + 5000},"name":"$title","url":"https://image.tmdb.org/t/p/w600_and_h900_bestv2/${"x".repeat(27)}$i.jpg","cache_url":"http://192.168.100.190:9191/api/vod/vodlogos/${id + 5000}/cache/?v=e00d804b","movie_count":1,"series_count":0,"is_used":true,"item_names":["Movie: $title"]},"custom_properties":null,"uuid":"ba2339f8-10a4-4905-b821-${"%012d".format(id)}","name":"$title","description":"${if (i % 3 == 0) "" else "A long enough synopsis of the film to look like real provider metadata text. ".repeat(3)}","year":${1950 + rnd.nextInt(75)},"rating":"${rnd.nextInt(10)}.0","genre":"Drama, Comedy","duration_secs":${if (i % 4 == 0) "null" else (3000 + rnd.nextInt(6000)).toString()},"tmdb_id":"${rnd.nextInt(900000)}","imdb_id":null,"language":"","is_adult":false,"created_at":"2026-10-31T21:32:41.326186Z","updated_at":"2026-10-31T21:32:41.328273Z"}""")
+        }
+        sb.append("]}")
+        return sb.toString()
+    }
 }
