@@ -614,7 +614,8 @@ fun BoxScope.PhoneMiniControls(
  * spinner with "Reconnecting…" while an attempt runs; on-demand shows
  * "Playback Problem" once the retained player has failed, and a spinner
  * while it buffers. No pointer handling, so tap-to-expand and the X still
- * take the tap; drawn under [PhoneMiniControls].
+ * take the tap; drawn under [PhoneMiniControls]. The TV guide's mini draws it
+ * as well (no focusable content, so the guide's focus never enters it).
  */
 @Composable
 internal fun BoxScope.PhoneMiniFailureStatus(

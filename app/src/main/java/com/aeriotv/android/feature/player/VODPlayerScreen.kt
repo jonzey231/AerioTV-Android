@@ -99,6 +99,7 @@ import com.aeriotv.android.feature.player.PLAYER_CHROME_HIDE_MS
 import com.aeriotv.android.feature.settings.SettingsViewModel
 import com.aeriotv.android.feature.settings.bufferMillisFor
 import com.aeriotv.android.feature.watchprogress.WatchProgressViewModel
+import com.aeriotv.android.ui.settings.dpadFocusRing
 import com.aeriotv.android.ui.tv.tvFocusScale
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -2385,6 +2386,15 @@ fun VODPlayerScreen(
                         }
                     }
                 }
+                // TV focus ring, as on the pre-play card (VodPrePlayFailure):
+                // a white ring on the focused filled button. One call per
+                // button: the ring remembers its own focus state.
+                @Composable
+                fun errorTvRing(): Modifier = if (isTvForm) {
+                    Modifier.dpadFocusRing(androidx.compose.foundation.shape.RoundedCornerShape(50), onFilled = true)
+                } else {
+                    Modifier
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = {
@@ -2393,11 +2403,11 @@ fun VODPlayerScreen(
                             errorRetrySerial += 1
                             doErrorRetry()
                         },
-                        modifier = Modifier.focusRequester(errorRetryFocus),
+                        modifier = Modifier.focusRequester(errorRetryFocus).then(errorTvRing()),
                     ) {
                         Text("Retry Now")
                     }
-                    Button(onClick = onClose) {
+                    Button(onClick = onClose, modifier = errorTvRing()) {
                         Text("Close")
                     }
                 }
