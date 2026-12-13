@@ -2029,6 +2029,9 @@ class DispatcharrSyncManager @Inject constructor(
         DsyncKey.Collections -> prefs.channelCollections
         DsyncKey.Profiles -> combine(profileStore.profiles, pinStore.changes) { p, v -> p.map { listOf(it.username, it.displayName) } to v }
         DsyncKey.TmdbKey -> tmdbEdits()
+        DsyncKey.RecProgress -> watchProgressDao.observeRecent(1000).map { rows ->
+            rows.filter { it.vodType == "recording" }.map { listOf(it.videoId, it.positionMs, it.updatedAt, it.isFinished) }
+        }
     }
 
     /**
@@ -2354,6 +2357,58 @@ class DispatcharrSyncManager @Inject constructor(
             }
         }
         DsyncKey.Profiles -> buildProfiles(s, base)
+        DsyncKey.RecProgress -> {
+            // Rows are keyed by the Dispatcharr recording id itself: no id cache, nothing held.
+            val local = recProgressLocal(s)
+            val remote = base?.let(DsyncPayloads::decodeRecProgress).orEmpty()
+            val out = DsyncPayloads.encodeRecProgress(base, DsyncMerge.recProgress(local, remote), now)
+            Log.i(TAG, "[DSYNC] recProgress out local=${local.size} server=${remote.size} out=${DsyncCoexistence.rowCount(key, out)}")
+            out
+        }
+    }
+
+    /**
+     * This device's recording resume points as `recProgress` rows: the rows
+     * `progress` would take for this playlist (its id, or none), keyed
+     * "dvr-<Dispatcharr recording id>". On-device captures key on their file
+     * and never leave the device.
+     */
+    private suspend fun recProgressLocal(s: Session): List<RecProgressRow> = watchProgressDao.allOnce()
+        .filter { (it.playlistId == null || it.playlistId == s.playlistId) && it.vodType == "recording" }
+        .mapNotNull { p ->
+            DsyncPayloads.recordingIdOf(p.videoId)?.let { id ->
+                RecProgressRow(id, p.positionMs / 1000, p.durationMs / 1000, p.updatedAt / 1000, p.isFinished)
+            }
+        }
+
+    /**
+     * Server `recProgress` rows into the local store, the progress rule: a row
+     * is written only when it is newer than this device's row for the same
+     * recording. The DVR tab reads the table live.
+     */
+    private suspend fun applyRecProgressRows(s: Session, rows: List<RecProgressRow>) {
+        var written = 0
+        rows.forEach { r ->
+            val vid = DsyncPayloads.recProgressVideoId(r.recordingId)
+            val local = watchProgressDao.getOnce(vid)
+            if (local != null && r.updatedAt * 1000 <= local.updatedAt) return@forEach
+            val baseRow = local ?: WatchProgressEntity(
+                videoId = vid, title = "", posterUrl = null,
+                positionMs = 0, durationMs = 0, updatedAt = 0, playlistId = s.playlistId, vodType = "recording",
+            )
+            watchProgressDao.upsert(
+                baseRow.copy(
+                    positionMs = r.position * 1000,
+                    durationMs = if (r.duration > 0) r.duration * 1000 else baseRow.durationMs,
+                    updatedAt = r.updatedAt * 1000,
+                    vodType = "recording",
+                    isFinished = r.finished,
+                    playlistId = baseRow.playlistId ?: s.playlistId,
+                ),
+            )
+            written++
+        }
+        Log.i(TAG, "[DSYNC] recProgress in rows=${rows.size} written=$written")
     }
 
     /**
@@ -2824,6 +2879,10 @@ class DispatcharrSyncManager @Inject constructor(
                 val m = channelMap(s)
                 if (m.toInt.isEmpty()) return ApplyResult.NotReady
                 applyReminders(s, rows, m)
+            }
+            DsyncKey.RecProgress -> {
+                val rows = DsyncPayloads.decodeRecProgress(d) ?: return ApplyResult.Malformed
+                applyRecProgressRows(s, rows)
             }
             DsyncKey.Watchlist -> {
                 val rows = DsyncPayloads.decodeVodMarks(d) ?: return ApplyResult.Malformed

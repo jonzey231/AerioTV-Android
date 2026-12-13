@@ -47,6 +47,8 @@ enum class DsyncKey(
     Collections("collections", SyncCategory.Favorites),
     Profiles("profiles", null),
     TmdbKey("tmdbKey", null),
+    /** DVR recording resume points: see [RecProgressRow]. Gated by the Watch Progress toggle. */
+    RecProgress("recProgress", SyncCategory.WatchProgress),
     ;
 
     val wire: String get() = PREFIX + suffix
@@ -214,6 +216,30 @@ data class ProgressRow(
     val season: Int,
     val episode: Int,
     val title: String,
+    val tail: Tail = Tail(),
+)
+
+/**
+ * Dispatcharr Sync category `recProgress` (2026-12-13): DVR recording resume
+ * points. A category of its own, never a row type inside `progress`: builds
+ * that predate it read an unknown `progress` type as a movie with that id,
+ * while an unknown category is ignored on pull and sent back untouched on
+ * push. One row per Dispatcharr recording, in this order:
+ * `[recordingId, position, duration, updatedAt, finished]`.
+ * recordingId is the Dispatcharr recording id (the local progress key
+ * "dvr-<id>" without its prefix); position and duration are seconds;
+ * updatedAt is Unix seconds; finished is 1 or 0. Positions past the fifth
+ * are a newer writer's and round-trip. Scope, merge (the newest updatedAt
+ * wins, a tie keeps this device's row), and cap (finished rows older than
+ * 30 days go, then the 300 newest stay) are those of `progress`.
+ * Example data: {"rows":[[42,1830,3600,1765584000,0]]}
+ */
+data class RecProgressRow(
+    val recordingId: Int,
+    val position: Long,
+    val duration: Long,
+    val updatedAt: Long,
+    val finished: Boolean,
     val tail: Tail = Tail(),
 )
 
@@ -387,6 +413,41 @@ object DsyncPayloads {
     /** Finished rows older than 30 days go first, then the 300 newest by updatedAt stay. */
     fun capProgress(rows: List<ProgressRow>, now: Long, cap: Int = DsyncLimits.PROGRESS): List<ProgressRow> =
         rows.groupBy { it.type to it.vodId }.map { (_, v) -> v.maxBy { it.updatedAt } }
+            .filterNot { it.finished && now - it.updatedAt > DsyncLimits.FINISHED_MAX_AGE_S }
+            .sortedByDescending { it.updatedAt }.take(cap)
+
+    // recProgress (see RecProgressRow)
+    const val REC_PROGRESS_PREFIX = "dvr-"
+
+    /** The Dispatcharr recording id of a local progress key "dvr-<id>", or null for any other key. */
+    fun recordingIdOf(videoId: String): Int? =
+        if (videoId.startsWith(REC_PROGRESS_PREFIX)) videoId.substring(REC_PROGRESS_PREFIX.length).toIntOrNull()?.takeIf { it > 0 } else null
+
+    /** The local progress key of a Dispatcharr recording id. */
+    fun recProgressVideoId(recordingId: Int): String = REC_PROGRESS_PREFIX + recordingId
+
+    fun decodeRecProgress(data: JsonObject): List<RecProgressRow>? = rows(data)?.map { el ->
+        val r = el as? JsonArray ?: return null
+        RecProgressRow(
+            recordingId = r.getOrNull(0).asInt() ?: return null,
+            position = r.getOrNull(1).asLong() ?: return null,
+            duration = r.getOrNull(2).asLong() ?: 0L,
+            updatedAt = r.getOrNull(3).asLong() ?: return null,
+            finished = (r.getOrNull(4).asInt() ?: 0) == 1,
+            tail = tailOf(r, 5),
+        )
+    }
+    fun recProgressRowJson(p: RecProgressRow): JsonArray = JsonArray(
+        listOf(
+            JsonPrimitive(p.recordingId), JsonPrimitive(p.position), JsonPrimitive(p.duration),
+            JsonPrimitive(p.updatedAt), JsonPrimitive(if (p.finished) 1 else 0),
+        ),
+    ).plusTail(p.tail)
+    fun encodeRecProgress(base: JsonObject?, rows: List<RecProgressRow>, now: Long): JsonObject =
+        base.with("rows" to JsonArray(capRecProgress(rows, now).map { recProgressRowJson(it) }))
+    /** The progress cap: finished rows older than 30 days go first, then the 300 newest by updatedAt stay. */
+    fun capRecProgress(rows: List<RecProgressRow>, now: Long, cap: Int = DsyncLimits.PROGRESS): List<RecProgressRow> =
+        rows.groupBy { it.recordingId }.map { (_, v) -> v.maxBy { it.updatedAt } }
             .filterNot { it.finished && now - it.updatedAt > DsyncLimits.FINISHED_MAX_AGE_S }
             .sortedByDescending { it.updatedAt }.take(cap)
 
@@ -748,6 +809,18 @@ object DsyncMerge {
         return out.values.sortedByDescending { it.updatedAt }
     }
 
+    /** recProgress: the progress rule, per recording id (newest updatedAt wins; a tie keeps the local row). */
+    fun recProgress(local: List<RecProgressRow>, remote: List<RecProgressRow>): List<RecProgressRow> {
+        val out = LinkedHashMap<Int, RecProgressRow>()
+        (remote + local).forEach { r ->
+            val cur = out[r.recordingId]
+            if (cur == null || r.updatedAt >= cur.updatedAt) {
+                out[r.recordingId] = if (cur != null && r.tail.extra.isEmpty()) r.copy(tail = cur.tail) else r
+            }
+        }
+        return out.values.sortedByDescending { it.updatedAt }
+    }
+
     fun recents(local: List<RecentRow>, remote: List<RecentRow>): List<RecentRow> {
         val out = LinkedHashMap<Int, RecentRow>()
         (remote + local).forEach { r ->
@@ -761,7 +834,9 @@ object DsyncMerge {
 /** Pending-write and dirty-key rules (section 7), pure so the ordering is unit tested. */
 object DsyncGate {
     /** Keys merged row by row with the server copy when this device has an unsent change. */
-    val ROW_MERGE_KEYS = setOf(DsyncKey.Favorites, DsyncKey.Recents, DsyncKey.Progress, DsyncKey.Collections, DsyncKey.Reminders)
+    val ROW_MERGE_KEYS = setOf(
+        DsyncKey.Favorites, DsyncKey.Recents, DsyncKey.Progress, DsyncKey.Collections, DsyncKey.Reminders, DsyncKey.RecProgress,
+    )
 
     /** Reminders union by identity (channelId, start); local row first. */
     fun remindersUnion(local: List<ReminderRow>, remote: List<ReminderRow>): List<ReminderRow> =
@@ -1006,6 +1081,8 @@ object DsyncCoexistence {
     fun driveFileFor(key: DsyncKey): SyncCategory? = when (key) {
         DsyncKey.Profiles, DsyncKey.TmdbKey -> null
         DsyncKey.RemoteMap, DsyncKey.RadioDefault -> SyncCategory.Preferences
+        // Recording rows already ride the Drive Watch Progress file.
+        DsyncKey.RecProgress -> SyncCategory.WatchProgress
         else -> com.aeriotv.android.core.sync.SetupSourceChoice.driveFile(key.suffix)
             ?: error("no Drive file for ${key.suffix}")
     }
@@ -1023,6 +1100,7 @@ object DsyncCoexistence {
         DsyncKey.Recents -> DsyncPayloads.decodeRecents(data)?.distinctBy { it.channelId }?.size ?: 0
         // Distinct canonical ids, the same count the Drive side reports (DriveCanon.progress).
         DsyncKey.Progress -> DsyncPayloads.decodeProgress(data)?.distinctBy { it.type to it.vodId }?.size ?: 0
+        DsyncKey.RecProgress -> DsyncPayloads.decodeRecProgress(data)?.distinctBy { it.recordingId }?.size ?: 0
         DsyncKey.Reminders -> DsyncPayloads.decodeReminders(data)?.size ?: 0
         DsyncKey.Watchlist, DsyncKey.HiddenTitles -> DsyncPayloads.decodeVodMarks(data)?.distinctBy { it.type to it.vodId }?.size ?: 0
         DsyncKey.Collections -> DsyncPayloads.decodeCollections(data)?.size ?: 0

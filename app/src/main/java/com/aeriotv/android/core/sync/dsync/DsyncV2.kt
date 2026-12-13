@@ -228,12 +228,13 @@ object DsyncV2 {
 
     /**
      * The 413 trim sequence (schema v3, section 8): one step per retry, in
-     * this order: progress oldest first, then recents, then watchlist and
+     * this order: progress oldest first, then recording progress, then recents, then watchlist and
      * hiddenTitles oldest first, then favorites from the end of the list.
      */
     val TRIMS: List<Trim> = listOf(
         Trim(DsyncKey.Progress, "progress: oldest down to 200") { keepNewest(it, 4, 200) },
         Trim(DsyncKey.Progress, "progress: oldest down to 100") { keepNewest(it, 4, 100) },
+        Trim(DsyncKey.RecProgress, "recProgress: oldest down to 100") { keepNewest(it, 3, 100) },
         Trim(DsyncKey.Recents, "recents: down to 25") { keepNewest(it, 1, 25) },
         Trim(DsyncKey.Watchlist, "watchlist: oldest down to 300") { keepNewest(it, 2, 300) },
         Trim(DsyncKey.HiddenTitles, "hiddenTitles: oldest down to 300") { keepNewest(it, 2, 300) },

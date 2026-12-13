@@ -1177,7 +1177,7 @@ internal fun settingsCategoryTitle(category: SyncCategory): String = when (categ
 private fun settingsCategorySubtitle(category: SyncCategory): String = when (category) {
     // Apple adds "and reorder positions": Android's snapshot carries no order.
     SyncCategory.Playlists -> "Server configurations, playlist URLs, and per-server toggles."
-    SyncCategory.WatchProgress -> "Resume points and last-watched timestamps for movies and TV episodes."
+    SyncCategory.WatchProgress -> "Resume points and last-watched timestamps for movies, TV episodes, and recordings."
     SyncCategory.Reminders -> "Upcoming-program reminders you scheduled from the EPG."
     SyncCategory.Favorites -> "Favorite channels and your manual order."
     SyncCategory.Watchlist -> "Movies and TV shows you saved for later, and titles you hid."
