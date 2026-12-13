@@ -210,6 +210,29 @@ moved 833 -> 1124 ms between runs); take comparisons from one session. XMLTV is 
 M3U and Xtream playlists with an EPG URL and for Dispatcharr's optional upstream layering, not
 for a Dispatcharr direct-connect grid.
 
+## Result: channel snapshot write and read (no change made)
+
+`SnapshotWriteBenchmarkTest`: `saveChannelsToCache` (delete the playlist's snapshot, insert
+the list in 2,000-row chunks, one transaction) on an existing snapshot, Dispatcharr-shaped
+rows, median-ish of 3 after a warm-up, in-memory SQLite:
+
+| channels | write ms | read all back ms | touch `fetchedAt` only ms |
+|---:|---:|---:|---:|
+| 7,894 (your server) | 115 - 150 | 75 - 140 | 5 |
+| 53,000 | 420 - 450 | 1,040 - 1,110 | 22 |
+| 100,000 | 660 - 960 | 2,250 - 2,890 | 45 - 58 |
+
+Reading: the write is linear (about 4 - 7 microseconds a row) and small; 120 ms at your size.
+The idea of skipping the rewrite when the list is unchanged does not pay: the only way to know
+is to read the snapshot back and compare, and the read costs 1 - 4x the write, so an
+unchanged list would get slower and a changed one never faster. Skipping on a stored content
+hash would be cheap but can leave the table stale or empty if anything else touched it
+(`setRadio`, a profile delete), for a saving of ~120 ms. Left alone.
+
+What the numbers do point at is the READ (`loadCachedChannels`, the cold-launch rail paint):
+about 1.1 s for 53k rows and 2.5 s for 100k here. Robolectric's cursor path is not Android's,
+so treat that as a pointer to check on a device (`[PERF-REFRESH]` / launch logs), not a result.
+
 ## Not measured yet (needs a device)
 
 - Room snapshot write (`snapshot.write`) and the download.
