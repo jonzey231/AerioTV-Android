@@ -58,6 +58,41 @@ Zone-less feeds were the worst case: the old code threw and caught a
 ParseException on every call. About 50x faster there, 8x on the others. This is
 only the date step; the XML pull-parse around it is unchanged and not yet measured.
 
+## Results: conditional GET for the background refresh (plain M3U URLs)
+
+`BackgroundRefreshSimulationTest`: one simulated day = 4 wakeups (6-hourly worker)
+against `FakeFeedServer` (local HTTP, ETag / If-None-Match, counts bytes sent),
+using the real `PlaylistFetcher` and parser. 17 MB feed. Bytes, requests and
+parse counts are exact; the network-seconds column is MODELLED at 50 Mbit/s.
+
+| scenario | strategy | requests | MB downloaded | parses | parse ms | modelled network s |
+|---|---|---:|---:|---:|---:|---:|
+| feed unchanged all day | always full (before) | 4 | 71 | 4 | 647 | 11.4 |
+| feed unchanged all day | conditional GET (after) | 4 | 17 | 1 | 116 | 2.7 |
+| feed changes before wakeup 3 | always full (before) | 4 | 71 | 4 | 418 | 11.4 |
+| feed changes before wakeup 3 | conditional GET (after) | 4 | 35 | 2 | 223 | 5.6 |
+
+Applies to plain M3U URL sources only (not Xtream, Dispatcharr, imported files or
+get.php links), and only to the unattended worker; a tap on Refresh is unchanged.
+The simulation exercises the fetch layer; the repository wiring itself is verified
+on a device by the `refresh.unchanged` / `conditional=true unchanged=true` log lines.
+
+## Independent confirmation (second machine, 20-core Windows laptop, full scale)
+
+| case | wall ms | cpu ms | alloc MB |
+|---|---:|---:|---:|
+| panel parseFile + drop VOD/series (292k rows) | 613 | 531 | 429 |
+| panel parseFile, keep every row | 561 | 515 | 379 |
+
+| XMLTV dates (600k parses) | old wall ms | new wall ms |
+|---|---:|---:|
+| no zone | 2123 | 33 |
+| with zone | 625 | 53 |
+| mixed offsets | 485 | 43 |
+
+Allocation matches the first machine exactly (429 / 379 MB); wall time varies by
+machine, as expected. The old/new gap holds on both.
+
 ## Not measured yet (needs a device)
 
 - XMLTV parse and guide write: `XMLTVParser` uses `android.util.Xml`, which a JVM test cannot run.

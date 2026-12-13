@@ -2000,6 +2000,10 @@ class PlaylistRepository @Inject constructor(
          *  drops the result with [com.aeriotv.android.core.profiles.ScopeMovedException]. */
         binding: com.aeriotv.android.core.profiles.ScopeBinding =
             com.aeriotv.android.core.profiles.ScopeBinding.capture(playlist.id),
+        /** Background refresh only: let a plain M3U URL answer "unchanged" (HTTP 304)
+         *  so the download, parse and snapshot rewrite are skipped. A user tapping
+         *  Refresh leaves this false and always gets the full reload. */
+        conditional: Boolean = false,
     ): Result<List<M3UChannel>> = runCatching {
         val refreshStartedAt = System.nanoTime()
         binding.ensureCurrent("channel refresh")
@@ -2053,8 +2057,14 @@ class PlaylistRepository @Inject constructor(
             playlist.apiKey?.takeIf { it.isNotBlank() }
                 ?.let { dispatcharrClient.fetchServerVersion(base, it) }
         } else null
-        val channels = when (sourceType) {
-            SourceType.DispatcharrApiKey, SourceType.DispatcharrUserPass ->
+        val m3uConditional = if (conditional && sourceType == SourceType.M3uUrl) {
+            fetchM3uIfChanged(playlist.id, base)
+        } else null
+        // True only when the server said "unchanged" and the cached snapshot stands in.
+        val unchanged = m3uConditional != null && m3uConditional.channels == null
+        val channels = when {
+            m3uConditional != null -> m3uConditional.channels ?: loadCachedChannelsRaw(playlist.id)
+            sourceType == SourceType.DispatcharrApiKey || sourceType == SourceType.DispatcharrUserPass ->
                 dispatcharrAuth.withApiKeyRetry(playlist.id) { key ->
                     fetchChannelsFor(
                         sourceType, base, playlist.epgUrl, key,
@@ -2069,7 +2079,9 @@ class PlaylistRepository @Inject constructor(
             )
         }
         val refreshed = fresh.copy(
-            channelCount = channels.size,
+            // Unchanged: the cached list is deduplicated by url, so its size is not the
+            // stored count; keep the stored one rather than let the two drift.
+            channelCount = if (unchanged) fresh.channelCount else channels.size,
             lastRefreshedAt = System.currentTimeMillis(),
             // Persist the self-healed snapshot ONLY when the live whoami
             // succeeded (liveAccountIds != null); a transient failure must not
@@ -2090,8 +2102,18 @@ class PlaylistRepository @Inject constructor(
         // Persist the freshly-fetched channels so the next cold launch repaints
         // the rail INSTANTLY from disk (Phase 130 channel snapshot cache).
         // Best-effort: a cache-write failure must NOT fail the refresh.
-        try {
+        if (unchanged) {
+            // Nothing to write: the snapshot on disk already IS this list.
+            com.aeriotv.android.core.debug.RefreshPerf.emit("refresh.unchanged 304, download/parse/snapshot write skipped")
+        } else try {
             saveChannelsToCache(playlist.id, channels, binding)
+            // Remember the validators only once the list they describe is safely
+            // saved, so a failed write retries next time instead of trusting a 304.
+            m3uConditional?.validators?.let { v ->
+                if (v.etag != null || v.lastModified != null) {
+                    runCatching { appPreferences.setFeedValidators(base, v.etag, v.lastModified) }
+                }
+            }
         } catch (t: com.aeriotv.android.core.profiles.ScopeMovedException) {
             throw t
         } catch (t: Throwable) {
@@ -2100,7 +2122,7 @@ class PlaylistRepository @Inject constructor(
         publishActiveCredentials(refreshed)
         com.aeriotv.android.core.debug.RefreshPerf.emit(
             "refresh.total ${(System.nanoTime() - refreshStartedAt) / 1_000_000}ms " +
-                "${channels.size} channels source=$sourceType",
+                "${channels.size} channels source=$sourceType conditional=$conditional unchanged=$unchanged",
         )
         channels
     }
@@ -4962,6 +4984,39 @@ class PlaylistRepository @Inject constructor(
 
     private fun deriveName(url: String): String =
         url.substringAfterLast('/').substringBeforeLast('.').ifBlank { "Source" }
+
+    /** Result of a conditional M3U fetch: [channels] null = server says unchanged. */
+    private class ConditionalM3u(
+        val channels: List<M3UChannel>?,
+        val validators: com.aeriotv.android.core.network.FeedValidators?,
+    )
+
+    /**
+     * Conditional GET for a plain M3U URL (background refresh). Returns null when this
+     * source is not eligible, and the caller runs the ordinary full fetch:
+     *  - imported files and Xtream get.php links (those reroute to player_api / use the
+     *    VOD-dropping path, neither of which a bare 304 can stand in for)
+     *  - no cached snapshot yet (a 304 would have nothing to return)
+     * A server that sends no ETag or Last-Modified just answers 200 each time, i.e.
+     * today's behaviour.
+     */
+    private suspend fun fetchM3uIfChanged(playlistId: String, url: String): ConditionalM3u? {
+        if (url.startsWith("file:", ignoreCase = true) || url.contains("get.php", ignoreCase = true)) return null
+        if (newestChannelFetch(playlistId) == null) return null
+        val stored = runCatching { appPreferences.feedValidators(url).first() }.getOrNull()
+        val sent = stored?.let { (etag, lastModified) ->
+            if (etag == null && lastModified == null) null
+            else com.aeriotv.android.core.network.FeedValidators(etag, lastModified)
+        }
+        val result = fetchViaTempFileIfChanged(url, ".m3u", sent) { file ->
+            com.aeriotv.android.core.debug.RefreshPerf.stage("parse.m3u", { "${file.length() / 1_000_000}MB" }) {
+                val out = ArrayList<M3UChannel>()
+                M3UParser.parseFile(file) { out.add(it) }
+                out
+            }
+        }
+        return if (result == null) ConditionalM3u(null, null) else ConditionalM3u(result.first, result.second)
+    }
 
     private suspend fun fetchChannelsFor(
         sourceType: SourceType,
