@@ -6,9 +6,13 @@ comparable between runs on the same machine; compare ratios, not absolutes.
 ## Run
 
 ```bash
-./gradlew :app:testGithubDebugUnitTest --tests '*M3uParseBenchmarkTest*' -Dperf.scale=0.25 -i
-./gradlew :app:testGithubDebugUnitTest --tests '*M3uParseBenchmarkTest*' -Dperf.scale=1.0 -i   # full 53k live + 194k VOD + 45k series panel
+./gradlew :app:testGithubDebugUnitTest --tests '*M3uParseBenchmarkTest*' --tests '*XmltvDate*'
+./gradlew :app:testGithubDebugUnitTest --tests '*M3uParseBenchmarkTest*' -Pperf.scale=1.0   # full 53k live + 194k VOD + 45k series panel
 ```
+
+Use `-P` (not `-D`) for `perf.scale`. In PowerShell quote it: `"-Pperf.scale=1.0"`
+(unquoted, PowerShell splits at the dot). Tables print to the console; they are
+also written to `app/build/reports/perf/*.md`.
 
 Output: `app/build/reports/perf/m3u-parse.md`. Each case is a median of 5 runs after
 1 warm-up; alloc is bytes allocated by the measuring thread. Fixtures are
@@ -34,6 +38,25 @@ About 2x faster and half the allocation on the parse step.
 
 The UTF-8 pre-pass in `parseFile` costs 14 ms (about 5% of the parse), so
 removing it is not worth the complexity.
+
+Full scale (292,000 rows, 72 MB), after the change only: parse + drop VOD/series
+571 ms wall, 429 MB allocated. No full-scale "before" was taken; the 0.25 ratios above stand.
+
+## Results: XMLTV timestamp parsing (`XmltvDate`)
+
+600,000 parses (300k programmes x start/stop), old `SimpleDateFormat` code vs new,
+same inputs, same run. Both give identical answers on every input
+(`XmltvDateTest`: fixed, swept and fuzzed cases).
+
+| timestamp shape | wall ms old | new | alloc MB old | new |
+|---|---:|---:|---:|---:|
+| no zone (`20240101120000`) | 1722 | 33 | 1961 | 13 |
+| `... +0000` | 318 | 39 | 580 | 13 |
+| mixed offsets | 332 | 43 | 580 | 13 |
+
+Zone-less feeds were the worst case: the old code threw and caught a
+ParseException on every call. About 50x faster there, 8x on the others. This is
+only the date step; the XML pull-parse around it is unchanged and not yet measured.
 
 ## Not measured yet (needs a device)
 

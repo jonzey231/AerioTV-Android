@@ -138,6 +138,15 @@ android {
         // android.util.Log / android.os stubs return defaults instead of
         // throwing, so JVM tests can run code that logs (RefreshPerf).
         unitTests.isReturnDefaultValues = true
+        // Gradle's -D flags configure Gradle's JVM, not the test JVM. Forward the
+        // benchmark knobs so `-Pperf.scale=1.0` (or -Dperf.scale) reaches the tests.
+        unitTests.all { test ->
+            val scale = (project.findProperty("perf.scale") as String?)
+                ?: System.getProperty("perf.scale")
+            if (scale != null) test.systemProperty("perf.scale", scale)
+            // Print each test's stdout (the benchmark tables) without needing -i.
+            test.testLogging { showStandardStreams = true }
+        }
     }
 
     buildFeatures {
