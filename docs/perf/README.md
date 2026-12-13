@@ -210,6 +210,15 @@ moved 833 -> 1124 ms between runs); take comparisons from one session. XMLTV is 
 M3U and Xtream playlists with an EPG URL and for Dispatcharr's optional upstream layering, not
 for a Dispatcharr direct-connect grid.
 
+**Tried and rejected: skipping text work in tags nothing reads.** The parser built a String
+for every whitespace TEXT event and every END_TAG trim, which looked wasteful on pretty-printed
+feeds. A flag-stack version that skipped it produced byte-identical output (see
+`XmltvParserGoldenTest`) but no measurable gain on compact or pretty-printed 300k-programme
+fixtures (pretty keep-all 1521 ms new vs 1484 ms old; compact 1213 vs 1312, inside the
+run-to-run noise above), so it was not shipped. `XmltvParserGoldenTest` and the pretty-printed
+cases in `XmltvParseBenchmarkTest` stay, so a future parser change is checked for identical
+output and measured against these numbers.
+
 ## Result: channel snapshot write and read (no change made)
 
 `SnapshotWriteBenchmarkTest`: `saveChannelsToCache` (delete the playlist's snapshot, insert

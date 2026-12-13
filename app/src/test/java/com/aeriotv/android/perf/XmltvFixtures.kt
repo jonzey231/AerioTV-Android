@@ -10,7 +10,7 @@ import java.util.zip.GZIPOutputStream
  * xmltv_ns episode numbers, an icon, and the occasional marker tag and HTML entity.
  */
 object XmltvFixtures {
-    data class Shape(val channels: Int, val perChannel: Int, val seed: Long = 11L)
+    data class Shape(val channels: Int, val perChannel: Int, val seed: Long = 11L, val pretty: Boolean = false)
 
     fun channelKey(c: Int) = "ch$c.us"
 
@@ -42,6 +42,11 @@ object XmltvFixtures {
                     if (k % 7 == 0) sb.append("<new/>")
                     if (k % 9 == 0) sb.append("<previously-shown/>")
                     sb.append("</programme>\n")
+                    if (shape.pretty) {
+                        // Provider feeds are usually pretty-printed: whitespace text between every element.
+                        val pretty = sb.toString().replace("><", ">\n      <").replaceFirst(">\n      <title", ">\n      <title")
+                        sb.setLength(0); sb.append(pretty)
+                    }
                     w.write(sb.toString())
                     t += len
                 }

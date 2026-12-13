@@ -53,6 +53,15 @@ class XmltvParseBenchmarkTest {
         }
         assertEquals(known.size * shape.perChannel, n)
 
+        // The same guide pretty-printed, as most providers ship it: whitespace between every tag.
+        val prettyFile = XmltvFixtures.write(File(dir, "guide-pretty-$scale.xml"), shape.copy(pretty = true))
+        results += PerfRecorder.measure("pretty-printed, keep all (${prettyFile.length() / 1_000_000}MB)", programmes, runs = 3) {
+            n = XMLTVParser.parseFile(prettyFile).size
+        }
+        assertEquals(programmes, n)
+        results += PerfRecorder.measure("pretty-printed, filtered to 10%", programmes, runs = 3) {
+            n = XMLTVParser.parseFile(prettyFile, known).size
+        }
         // Floor: the XML pull parser alone, reading every token and doing nothing with it.
         results += PerfRecorder.measure("floor: bare parser loop, reads names and text, no mapping", programmes, runs = 3) {
             val p = android.util.Xml.newPullParser()
