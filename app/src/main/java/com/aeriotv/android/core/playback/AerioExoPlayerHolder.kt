@@ -1337,6 +1337,19 @@ class AerioExoPlayerHolder @Inject constructor(
      *  overlay never depends on their early-outs. */
     private var stallProbePositionMs = -1L
     private var stallProbeAdvanceAtMs = 0L
+    /** When playback last became commanded to run (playWhenReady and READY),
+     *  0 while it is not; the frozen clock never starts before it. */
+    private var stallRunningSinceMs = 0L
+
+    /** Stamps a "playback should now be running" transition for the stall
+     *  overlay, so a playhead that has not had time to move yet is not called
+     *  frozen (Streamer 2026-12-13: Reconnecting flashed 200 to 470 ms after
+     *  READY with 4.5 to 14 s buffered and bytes arriving). */
+    private fun noteStallRunningBaseline() {
+        val p = player ?: return
+        stallRunningSinceMs =
+            if (p.playWhenReady && p.playbackState == Player.STATE_READY) SystemClock.elapsedRealtime() else 0L
+    }
 
     /** Milliseconds since the live buffer last grew (ingest freshness).
      *  GH #82: the Dispatcharr status follower must not declare a session
@@ -2684,6 +2697,9 @@ class AerioExoPlayerHolder @Inject constructor(
     /** Arms the watchdog on first steady playback + recovers on a hard error. */
     private val watchdogListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            // READY after a start gate, seek, go-live, or in-place reload is a
+            // fresh "should now be running" baseline for the stall overlay.
+            noteStallRunningBaseline()
             // Reaching READY means the failure (if any) is behind us, so a later
             // playWhenReady=false is a real user pause again.
             if (playbackState == Player.STATE_READY) {
@@ -2712,6 +2728,9 @@ class AerioExoPlayerHolder @Inject constructor(
         override fun onTracksChanged(tracks: Tracks) = onTracksForAudioOnly(tracks)
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // A resume (or start gate release) on a READY player restarts the
+            // stall overlay's frozen clock; runs before the early returns below.
+            noteStallRunningBaseline()
             // Live Rewind filler lifecycle (GH #51): the chrome transport was
             // the ONLY caller of onLivePaused/onLiveResumedAtEdge, so a pause
             // or resume that arrived through the MediaSession instead (remote
@@ -5113,9 +5132,18 @@ class AerioExoPlayerHolder @Inject constructor(
                     stallProbePositionMs = probePos
                     stallProbeAdvanceAtMs = now
                 }
-                val playheadFrozen = !playheadAdvanced &&
-                    now - stallProbeAdvanceAtMs >= STALL_OVERLAY_FROZEN_MS
-                val bufferEmpty = bufferAheadNowMs < STALL_OVERLAY_EMPTY_BUFFER_MS && ingestSilent
+                // Running baseline for the frozen clock (StallOverlayPolicy):
+                // the listener stamps each "should now be running" transition;
+                // this catches any transition it did not see, one tick late at
+                // worst, and forgets the stamp while playback is not running.
+                if (p.playWhenReady && p.playbackState == Player.STATE_READY) {
+                    if (stallRunningSinceMs == 0L) stallRunningSinceMs = now
+                } else {
+                    stallRunningSinceMs = 0L
+                }
+                val playheadFrozen = StallOverlayPolicy.isPlayheadFrozen(
+                    now, playheadAdvanced, stallProbeAdvanceAtMs, stallRunningSinceMs,
+                )
                 // An audio-only pause-to-fill hold freezes the playhead on
                 // purpose; Radio Mode shows Buffering for it, not Reconnecting.
                 // The start gate is not a stall. Z Fold 5 2026-12-09 (and the
@@ -5125,13 +5153,20 @@ class AerioExoPlayerHolder @Inject constructor(
                 // videoFrameRendered; the BUFFERING hold then read as an
                 // underrun ("playback stalled: state=2 frozen=true buffered
                 // ahead 7236ms, ingest quiet 0ms") and "Reconnecting..." showed
-                // over live video for ~2 s until READY. Before the tune's first
-                // READY, a BUFFERING player with bytes still arriving is the
-                // gate filling; a silent ingest still shows the status.
-                val startGateFilling = !hasReachedPlaybackRestart &&
-                    p.playbackState == Player.STATE_BUFFERING && !ingestSilent
-                val reallyStalled = stallWatchLive && !audioOnlyHoldActive && !startGateFilling &&
-                    (underrunBuffering || playheadFrozen || bufferEmpty)
+                // over live video for ~2 s until READY. That rule and the
+                // post-READY running baseline live in StallOverlayPolicy.
+                val reallyStalled = stallWatchLive && !audioOnlyHoldActive &&
+                    StallOverlayPolicy.isStalled(
+                        nowMs = now,
+                        playbackState = p.playbackState,
+                        playWhenReady = p.playWhenReady,
+                        playheadAdvanced = playheadAdvanced,
+                        lastAdvanceAtMs = stallProbeAdvanceAtMs,
+                        runningSinceMs = stallRunningSinceMs,
+                        bufferAheadMs = bufferAheadNowMs,
+                        ingestQuietMs = ingestStaleNowMs,
+                        reachedPlaybackRestart = hasReachedPlaybackRestart,
+                    )
                 if (reallyStalled) {
                     if (!ingestStallStatusShown) {
                         ingestStallStatusShown = true
