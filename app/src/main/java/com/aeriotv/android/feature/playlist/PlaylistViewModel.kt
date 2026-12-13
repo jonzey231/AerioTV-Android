@@ -140,6 +140,9 @@ class PlaylistViewModel @Inject constructor(
          *  first (2026-10-27). Cleared by the first catalog publish or when
          *  the EPG load decides there is nothing cached. */
         val guidePaintPending: Boolean = false,
+        /** Non-null while a launch guide is still being built in batches: the
+         *  ids of the channels whose programs are in [epgByChannel] so far. */
+        val guideReadyIds: Set<String>? = null,
         /** Hours of already-aired guide the grid can scroll back through:
          *  the active playlist's epgRetentionDays * 24 once the deferred
          *  history pass has merged (task #135); 1h before that so cold-launch
@@ -254,6 +257,8 @@ class PlaylistViewModel @Inject constructor(
         /** Launch quick paint: the cached rows read before the first guide
          *  frame (the pre-9be8071 quick pass window). The full window follows
          *  in the background. */
+        /** Channels covered by each early batch of the launch guide. */
+        private val GUIDE_BATCH_ENDS = intArrayOf(60, 300)
         private const val QUICK_PAINT_BACK_MS = 2L * 60L * 60L * 1000L
         private const val QUICK_PAINT_AHEAD_MS = 8L * 60L * 60L * 1000L
 
@@ -1429,7 +1434,9 @@ class PlaylistViewModel @Inject constructor(
                 doLoadEpg(playlist, force, cold, keepCatalog)
             } finally {
                 // Not on a supersede: the newer load still owes the paint.
-                if (coroutineContext[kotlinx.coroutines.Job]?.isActive == true && _state.value.guidePaintPending) _state.update { it.copy(guidePaintPending = false) }
+                if (coroutineContext[kotlinx.coroutines.Job]?.isActive == true && (_state.value.guidePaintPending || _state.value.guideReadyIds != null)) {
+                    _state.update { it.copy(guidePaintPending = false, guideReadyIds = null) }
+                }
             }
             // doLoadEpg rebuilds the catalog on every path that has rows; the
             // fallback covers a failed fetch over a history-only cache.
@@ -1641,6 +1648,7 @@ class PlaylistViewModel @Inject constructor(
                     epgByChannel = catalog,
                     epgHistoryHours = retentionDays * 24,
                     guidePaintPending = false,
+                    guideReadyIds = null,
                 )
             }
             catalogWindow = fromMillis to toMillis
@@ -1700,6 +1708,59 @@ class PlaylistViewModel @Inject constructor(
         val back = (((now - span.first) + dayMs - 1) / dayMs).toInt().coerceAtLeast(0)
         val ahead = (((span.second - now) + dayMs - 1) / dayMs).toInt().coerceAtLeast(0)
         return back to ahead
+    }
+
+    /**
+     * Cold launch: publishes the cached guide for the first channels on screen,
+     * then for more, ahead of the full read, so the guide can be used while the
+     * rest builds. Nothing is shown from a cache the identity check will purge.
+     */
+    private suspend fun publishGuideBatches(
+        playlist: PlaylistEntity,
+        channels: List<M3UChannel>,
+        fromMillis: Long,
+        toMillis: Long,
+    ) {
+        if (channels.size <= GUIDE_BATCH_ENDS.first()) return
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        val storedStamp = appPreferences.epgIdentityHash(playlist.id).first()
+        val selected = _state.value.selectedGroup
+        val ordered = withContext(Dispatchers.Default) {
+            val distinct = channels.distinctBy { it.url }
+            val server = com.aeriotv.android.core.guide.GuideIdentityHash.serverFingerprint(playlist.sourceType, playlist.urlString)
+            val entries = com.aeriotv.android.core.guide.GuideIdentityHash.entries(distinct)
+            if (com.aeriotv.android.core.guide.GuideIdentityHash.judge(storedStamp, server, entries).purge) {
+                return@withContext emptyList()
+            }
+            // The guide's own order when it has published one, else the
+            // launch group first.
+            val byId = channels.associateBy { it.id }
+            val first = com.aeriotv.android.feature.player.LiveChannelOrder.ids.value.mapNotNull(byId::get)
+                .ifEmpty { channels.filter { it.groupTitle == selected } }
+            (first + channels).distinctBy { it.id }
+        }
+        val rows = ArrayList<EPGProgramme>()
+        var done = 0
+        for (end in GUIDE_BATCH_ENDS) {
+            if (done >= ordered.size) return
+            val upTo = minOf(end, ordered.size)
+            rows += repository.loadCachedEpgForChannels(
+                playlist.id, ordered.subList(done, upTo).map { it.guideMatchKey }.distinct(), fromMillis, toMillis,
+            )
+            done = upTo
+            // No cache for these channels: leave it to the full read.
+            if (rows.isEmpty()) return
+            val shown = ordered.subList(0, done)
+            val previous = _state.value.epgByChannel as? com.aeriotv.android.core.guide.GuideCatalog
+            val catalog = withContext(Dispatchers.Default) {
+                com.aeriotv.android.core.guide.GuideCatalog.build(
+                    shown, bridgeChannelIds(rows, channels), fromMillis, toMillis, previous = previous,
+                )
+            }
+            com.aeriotv.android.core.app.LaunchWorkHold.awaitPinPad("guide batch install")
+            _state.update { it.copy(epgByChannel = catalog, guideReadyIds = shown.mapTo(HashSet()) { c -> c.id }) }
+            Log.i(TAG, "guide batch: $done of ${ordered.size} channels at ${android.os.SystemClock.elapsedRealtime() - startedAt}ms")
+        }
     }
 
     /** Bridge plus identity judgement, built on Dispatchers.Default. */
@@ -1772,6 +1833,13 @@ class PlaylistViewModel @Inject constructor(
         val quickFromMs = maxOf(cacheFromMs, launchNowMs - QUICK_PAINT_BACK_MS)
         val quickToMs = minOf(cacheToMs, launchNowMs + QUICK_PAINT_AHEAD_MS)
         com.aeriotv.android.core.app.LaunchWorkHold.awaitPinPad("cached EPG read")
+        if (!keepCatalog && _state.value.guidePaintPending) {
+            runCatching { publishGuideBatches(playlist, channelsForBridge, quickFromMs, quickToMs) }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    Log.w(TAG, "guide batches failed; the full read follows", it)
+                }
+        }
         val readStartedAt = android.os.SystemClock.elapsedRealtime()
         val cachedRead = if (keepCatalog) null else runCatching {
             repository.loadCachedEpgTimed(playlist.id, quickFromMs, quickToMs)
