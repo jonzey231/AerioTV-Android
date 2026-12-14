@@ -2532,10 +2532,19 @@ class PlaylistRepository @Inject constructor(
     private suspend fun maxCatchupReachMs(playlistId: String): Long {
         // Server-wide (every profile's snapshot): the EPG rows are shared, so
         // one profile's narrower archive must not bound another's history.
-        val days = runCatching { channelSnapshotDao.maxCatchupDaysAllProfiles(playlistId) }
-            .getOrNull() ?: GUIDE_DAYS_ALL_MAX_BACK
-        return maxOf(1, minOf(days, GUIDE_DAYS_ALL_MAX_BACK)) * 86_400_000L
+        val kept = cappedCatchupDays(serverCatchupDays(playlistId), catchupHistoryLimit())
+        return maxOf(1, kept) * 86_400_000L
     }
+
+    private suspend fun serverCatchupDays(playlistId: String): Int = minOf(
+        runCatching { channelSnapshotDao.maxCatchupDaysAllProfiles(playlistId) }
+            .getOrNull() ?: GUIDE_DAYS_ALL_MAX_BACK,
+        GUIDE_DAYS_ALL_MAX_BACK,
+    )
+
+    /** The user's Catch-up History choice, 0 when unset or unreadable. */
+    private suspend fun catchupHistoryLimit(): Int =
+        runCatching { appPreferences.catchupHistoryDays.first() }.getOrDefault(0)
 
     /**
      * The shared per-channel history floor ([EpgHistoryWindow]) from every
@@ -2552,8 +2561,9 @@ class PlaylistRepository @Inject constructor(
         if (snapshot.isEmpty()) return null
         // A key seen in several profiles takes the widest window any has.
         val daysByKey = HashMap<String, Int>()
+        val limit = catchupHistoryLimit()
         for (row in snapshot) {
-            val days = minOf(maxOf(row.catchupDays, 0), GUIDE_DAYS_ALL_MAX_BACK)
+            val days = cappedCatchupDays(minOf(maxOf(row.catchupDays, 0), GUIDE_DAYS_ALL_MAX_BACK), limit)
             val key = row.toChannel().guideChannelId().value
             val prior = daysByKey[key]
             if (prior == null || days > prior) daysByKey[key] = days
@@ -2657,7 +2667,126 @@ class PlaylistRepository @Inject constructor(
             awaitGuidePainted()
             runCatching { pruneEpgBeyondCatchupReach(playlistId) }
                 .onFailure { Log.w("PlaylistRepo", "[EPG] launch catch-up reach prune failed", it) }
+            runCatching { pruneGuideBeyondDays(playlistId) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    Log.w("PlaylistRepo", "[EPG] guide days prune failed", it)
+                }
+            runCatching { removeStoredFillerOnce(playlistId) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    Log.w("PlaylistRepo", "[EPG] stored filler cleanup failed", it)
+                }
         }
+    }
+
+    /**
+     * Removes cached programmes past the Guide Days range, so lowering the
+     * setting gives the space back. Dispatcharr only: the other sources keep
+     * what their guide carries. The walk drops the matching coverage itself.
+     */
+    private suspend fun pruneGuideBeyondDays(playlistId: String) {
+        val playlist = dao.byId(playlistId) ?: return
+        if (playlist.sourceType != SourceType.DispatcharrApiKey.name &&
+            playlist.sourceType != SourceType.DispatcharrUserPass.name
+        ) {
+            return
+        }
+        val days = resolveGuideDays(playlist.epgRetentionDays) ?: return
+        val cutoff = dayFloorMs(System.currentTimeMillis()) + (days + 1) * 86_400_000L
+        var removed = 0
+        withContext(Dispatchers.IO) {
+            val db = database.openHelper.writableDatabase
+            do {
+                awaitSweepWindow()
+                val count = epgProgrammeDao.deleteStartingFrom(playlistId, cutoff, GUIDE_PRUNE_BATCH)
+                removed += count
+                // Same reason as the filler cleanup: keep the log small.
+                db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            } while (count == GUIDE_PRUNE_BATCH)
+        }
+        // A forgotten day is fetched again if the setting is raised later.
+        epgChunkCoverageDao.pruneOutside(playlistId, Long.MIN_VALUE, cutoff)
+        if (removed > 0) Log.i("PlaylistRepo", "[EPG] removed $removed programmes past $days Guide Days")
+    }
+
+    /** What the Guide Days choices are sized from; null until a guide is cached. */
+    suspend fun guideStorageSample(playlistId: String): GuideStorageSample? = withContext(Dispatchers.IO) {
+        val cached = epgProgrammeDao.cachedCount(playlistId)
+        val now = System.currentTimeMillis()
+        val byDay = epgProgrammeDao.countByDayAhead(playlistId, now).associate { it.day to it.programmes }
+        val perDay = byDay[0] ?: 0
+        if (cached == 0 || perDay == 0) return@withContext null
+        val bytes = programmeBytes(epgProgrammeDao.averageStoredText(playlistId, now) ?: 0.0)
+        val free = context.filesDir.usableSpace
+        val sample = GuideStorageSample(
+            programmesPerDay = perDay,
+            cachedProgrammes = cached,
+            freeBytes = free,
+            pastDaysLimit = (maxCatchupReachMs(playlistId) / 86_400_000L).toInt(),
+            daysAheadSeen = guideHorizonDays(byDay),
+            bytesPerProgramme = bytes,
+            serverPastDays = maxOf(1, serverCatchupDays(playlistId)),
+            rewindReserveBytes = rewindReserveBytes(
+                appPreferences.liveRewindEnabled.first(),
+                appPreferences.liveRewindDepthMinutes.first(),
+                free + cached * bytes,
+            ),
+        )
+        Log.i("PlaylistRepo", "[EPG] guide size: $sample byDay=${byDay.toSortedMap()}")
+        sample
+    }
+
+    /** The Catch-up History choice to recommend for the active playlist, if a guide is cached. */
+    suspend fun recommendedCatchupHistory(): Int? {
+        val playlist = activePlaylist() ?: return null
+        val sample = guideStorageSample(playlist.id) ?: return null
+        return recommendedCatchupDays(sample, sanitizeGuideDays(playlist.epgRetentionDays))
+    }
+
+    /**
+     * One-time removal of the filler ([isStandardFiller]) that earlier builds
+     * stored, outside playback. See [cleanFillerInBatches].
+     */
+    private suspend fun removeStoredFillerOnce(playlistId: String) {
+        if (appPreferences.storedFillerRemovedOnce(playlistId)) return
+        val targets = fillerTargets(channelSnapshotDao.nameKeyRowsAllProfiles(playlistId))
+        if (targets.isEmpty()) return
+        val startedAt = System.currentTimeMillis()
+        val result = withContext(Dispatchers.IO) {
+            val db = database.openHelper.writableDatabase
+            val file = java.io.File(requireNotNull(db.path))
+            val wal = java.io.File(file.path + "-wal")
+            var largestLog = 0L
+            cleanFillerInBatches(
+                targets,
+                freeBytes = { file.parentFile?.usableSpace ?: 0L },
+                delete = { batch ->
+                    awaitSweepWindow()
+                    delay(50)
+                    epgProgrammeDao.deleteFillerBatch(playlistId, batch, STANDARD_FILLER_LENGTH_MS)
+                },
+                flushLog = {
+                    largestLog = maxOf(largestLog, wal.length())
+                    db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+                },
+                onBatch = { done, removed ->
+                    if (done % (FILLER_BATCH_CHANNELS * 40) == 0 || done == targets.size) {
+                        Log.i(
+                            "PlaylistRepo",
+                            "[EPG] filler cleanup: $done/${targets.size} keys, $removed rows, db=${file.length() shr 20}MB " +
+                                "largestLog=${largestLog shr 20}MB free=${(file.parentFile?.usableSpace ?: 0L) shr 20}MB",
+                        )
+                    }
+                },
+            )
+        }
+        if (result.finished) appPreferences.setStoredFillerRemoved(playlistId)
+        Log.i(
+            "PlaylistRepo",
+            "[EPG] removed ${result.removed} stored filler programmes in ${System.currentTimeMillis() - startedAt}ms" +
+                if (result.finished) "" else " (stopped, low on space)",
+        )
     }
 
     /**
@@ -5413,8 +5542,11 @@ internal fun dispatcharrEpgLayers(
  * empty string. Lazy category enrichment via /api/epg/programs/<id>/ lives in
  * a later phase tied to ProgramInfoView.
  */
+private const val GUIDE_PRUNE_BATCH = 2_000
+
 private fun List<DispatcharrEpgEntry>.toProgrammes(): List<EPGProgramme> =
     mapNotNull { entry ->
+        if (isStandardFiller((entry.id as? kotlinx.serialization.json.JsonPrimitive)?.content)) return@mapNotNull null
         val channelId = entry.tvgId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         val start = parseGridInstantMillis(entry.startTime) ?: return@mapNotNull null
         val end = parseGridInstantMillis(entry.endTime) ?: return@mapNotNull null

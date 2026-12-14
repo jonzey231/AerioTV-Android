@@ -7,6 +7,9 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.aeriotv.android.core.data.db.entity.EpgProgrammeEntity
 
+/** How many programmes start on day [day] ahead (0 = the next 24 hours). */
+data class DayProgrammeCount(val day: Int, val programmes: Int)
+
 @Dao
 interface EpgProgrammeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -127,6 +130,48 @@ interface EpgProgrammeDao {
 
     @Query("DELETE FROM epg_programme WHERE playlistId = :playlistId")
     suspend fun deleteForPlaylist(playlistId: String)
+
+    /**
+     * Average text bytes a programme costs, over a sample of unaired ones. The
+     * playlist id is stored five times (row and four indexes), the channel id
+     * three times.
+     */
+    @Query(
+        "SELECT AVG(5 * LENGTH(CAST(playlistId AS BLOB)) + 3 * LENGTH(CAST(channelId AS BLOB)) + " +
+            "LENGTH(CAST(title AS BLOB)) + LENGTH(CAST(description AS BLOB)) + LENGTH(CAST(category AS BLOB)) + " +
+            "IFNULL(LENGTH(CAST(subTitle AS BLOB)), 0) + IFNULL(LENGTH(CAST(iconUrl AS BLOB)), 0)) " +
+            "FROM (SELECT * FROM epg_programme WHERE playlistId = :playlistId AND endMillis > :fromMillis LIMIT 2000)"
+    )
+    suspend fun averageStoredText(playlistId: String, fromMillis: Long): Double?
+
+    @Query("SELECT COUNT(*) FROM epg_programme WHERE playlistId = :playlistId")
+    suspend fun cachedCount(playlistId: String): Int
+
+    /** Programmes not yet aired, per whole day from [fromMillis]. */
+    @Query(
+        "SELECT (startMillis - :fromMillis) / 86400000 AS day, COUNT(*) AS programmes FROM epg_programme " +
+            "WHERE playlistId = :playlistId AND endMillis > :fromMillis AND startMillis >= :fromMillis " +
+            "GROUP BY day"
+    )
+    suspend fun countByDayAhead(playlistId: String, fromMillis: Long): List<DayProgrammeCount>
+
+    /** A limited slice of the programmes starting at or after [cutoffMillis]. */
+    @Query(
+        "DELETE FROM epg_programme WHERE id IN (SELECT id FROM epg_programme WHERE playlistId = :playlistId " +
+            "AND endMillis > :cutoffMillis AND startMillis >= :cutoffMillis LIMIT :limit)"
+    )
+    suspend fun deleteStartingFrom(playlistId: String, cutoffMillis: Long, limit: Int): Int
+
+    /** Stored server filler for one channel; real Dispatcharr programmes have an id. */
+    @Query(
+        "DELETE FROM epg_programme WHERE playlistId = :playlistId AND channelId = :channelId " +
+            "AND dispatcharrProgramId IS NULL AND title = :title AND endMillis - startMillis = :lengthMillis"
+    )
+    suspend fun deleteFiller(playlistId: String, channelId: String, title: String, lengthMillis: Long): Int
+
+    @androidx.room.Transaction
+    suspend fun deleteFillerBatch(playlistId: String, channels: List<Pair<String, String>>, lengthMillis: Long): Int =
+        channels.sumOf { (channelId, title) -> deleteFiller(playlistId, channelId, title, lengthMillis) }
 
     /** REKEYED identity purge (2026-10-27): only the re-keyed channels' rows. */
     @Query("DELETE FROM epg_programme WHERE playlistId = :playlistId AND channelId IN (:channelIds)")

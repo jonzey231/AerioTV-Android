@@ -3576,6 +3576,8 @@ class PlaylistViewModel @Inject constructor(
     }
 
     /** GH #129: per-playlist Catch-Up Time Offset (minutes), Edit Playlist. */
+    suspend fun guideStorageSample(playlistId: String) = repository.guideStorageSample(playlistId)
+
     fun catchupTimeOffsetMinutes(playlistId: String): Flow<Int> =
         appPreferences.catchupTimeOffsetMinutes(playlistId)
 

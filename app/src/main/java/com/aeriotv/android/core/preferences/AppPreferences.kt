@@ -865,6 +865,15 @@ class AppPreferences @Inject constructor(
     val dvrSortOrder: Flow<String> = scopedData.map { it[KEY_DVR_SORT_ORDER.s()] ?: "title" }
     suspend fun setDvrSortOrder(value: String) { store.edit { it[KEY_DVR_SORT_ORDER.s()] = value } }
 
+    /** Most days of aired guide kept for catch-up; 0 = all the server offers
+     *  (see cappedCatchupDays). This device only: what fits differs per device,
+     *  and profiles share the one guide cache. */
+    val catchupHistoryDays: Flow<Int> =
+        store.data.map { it[KEY_CATCHUP_HISTORY_DAYS] ?: 0 }
+    suspend fun setCatchupHistoryDays(days: Int) {
+        store.edit { it[KEY_CATCHUP_HISTORY_DAYS] = days }
+    }
+
     val vodLibraryRefreshHours: Flow<Int> =
         scopedData.map { it[KEY_VOD_LIBRARY_REFRESH_HOURS.s()] ?: 24 }
     suspend fun setVodLibraryRefreshHours(hours: Int) {
@@ -1544,6 +1553,13 @@ class AppPreferences @Inject constructor(
      * one channel with forward data satisfied it while hundreds had none.
      */
     val epgCacheEpoch: Flow<Int> = scopedData.map { it[KEY_EPG_CACHE_EPOCH] ?: 0 }
+    /** Device-local: the one-time cleanup of stored server filler has run for [playlistId]. */
+    suspend fun storedFillerRemovedOnce(playlistId: String): Boolean =
+        store.data.first()[booleanPreferencesKey("stored_filler_removed_v3.$playlistId")] == true
+    suspend fun setStoredFillerRemoved(playlistId: String) {
+        store.edit { it[booleanPreferencesKey("stored_filler_removed_v3.$playlistId")] = true }
+    }
+
     suspend fun setEpgCacheEpoch(value: Int) {
         store.edit { it[KEY_EPG_CACHE_EPOCH] = value }
     }
@@ -3126,6 +3142,7 @@ class AppPreferences @Inject constructor(
         val KEY_EXIT_DIALOG_FOCUS_EXIT = booleanPreferencesKey("exit_dialog_focus_exit")
         val KEY_STARTUP_REFRESH_RATE = stringPreferencesKey("startup_refresh_rate")
         val KEY_VOD_LIBRARY_REFRESH_HOURS = intPreferencesKey("vod_library_refresh_hours")
+        val KEY_CATCHUP_HISTORY_DAYS = intPreferencesKey("catchup_history_days")
         val KEY_MOVIES_SORT_ORDER = stringPreferencesKey("movies_sort_order")
         val KEY_SERIES_SORT_ORDER = stringPreferencesKey("series_sort_order")
         val KEY_DVR_SORT_ORDER = stringPreferencesKey("dvr_sort_order")
