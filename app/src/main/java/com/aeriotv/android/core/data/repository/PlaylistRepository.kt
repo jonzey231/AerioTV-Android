@@ -2532,11 +2532,15 @@ class PlaylistRepository @Inject constructor(
     private suspend fun maxCatchupReachMs(playlistId: String): Long {
         // Server-wide (every profile's snapshot): the EPG rows are shared, so
         // one profile's narrower archive must not bound another's history.
-        val days = runCatching { channelSnapshotDao.maxCatchupDaysAllProfiles(playlistId) }
-            .getOrNull() ?: GUIDE_DAYS_ALL_MAX_BACK
-        val kept = cappedCatchupDays(minOf(days, GUIDE_DAYS_ALL_MAX_BACK), catchupHistoryLimit())
+        val kept = cappedCatchupDays(serverCatchupDays(playlistId), catchupHistoryLimit())
         return maxOf(1, kept) * 86_400_000L
     }
+
+    private suspend fun serverCatchupDays(playlistId: String): Int = minOf(
+        runCatching { channelSnapshotDao.maxCatchupDaysAllProfiles(playlistId) }
+            .getOrNull() ?: GUIDE_DAYS_ALL_MAX_BACK,
+        GUIDE_DAYS_ALL_MAX_BACK,
+    )
 
     /** The user's Catch-up History choice, 0 when unset or unreadable. */
     private suspend fun catchupHistoryLimit(): Int =
@@ -2713,16 +2717,31 @@ class PlaylistRepository @Inject constructor(
         val byDay = epgProgrammeDao.countByDayAhead(playlistId, now).associate { it.day to it.programmes }
         val perDay = byDay[0] ?: 0
         if (cached == 0 || perDay == 0) return@withContext null
+        val bytes = programmeBytes(epgProgrammeDao.averageStoredText(playlistId, now) ?: 0.0)
+        val free = context.filesDir.usableSpace
         val sample = GuideStorageSample(
             programmesPerDay = perDay,
             cachedProgrammes = cached,
-            freeBytes = context.filesDir.usableSpace,
+            freeBytes = free,
             pastDaysLimit = (maxCatchupReachMs(playlistId) / 86_400_000L).toInt(),
             daysAheadSeen = guideHorizonDays(byDay),
-            bytesPerProgramme = programmeBytes(epgProgrammeDao.averageStoredText(playlistId, now) ?: 0.0),
+            bytesPerProgramme = bytes,
+            serverPastDays = maxOf(1, serverCatchupDays(playlistId)),
+            rewindReserveBytes = rewindReserveBytes(
+                appPreferences.liveRewindEnabled.first(),
+                appPreferences.liveRewindDepthMinutes.first(),
+                free + cached * bytes,
+            ),
         )
         Log.i("PlaylistRepo", "[EPG] guide size: $sample byDay=${byDay.toSortedMap()}")
         sample
+    }
+
+    /** The Catch-up History choice to recommend for the active playlist, if a guide is cached. */
+    suspend fun recommendedCatchupHistory(): Int? {
+        val playlist = activePlaylist() ?: return null
+        val sample = guideStorageSample(playlist.id) ?: return null
+        return recommendedCatchupDays(sample, sanitizeGuideDays(playlist.epgRetentionDays))
     }
 
     /**

@@ -57,4 +57,26 @@ class GuideStorageTest {
     fun theCacheAlreadyOnDiskCountsAsSpace() {
         assertNull(guideStorageWarning(sample.copy(cachedProgrammes = 600_000), 0))
     }
+
+    @Test
+    fun theRecommendationIsTheLongestChoiceThatFits() {
+        assertEquals(7, recommendedGuideDays(sample))
+        assertEquals(0, recommendedGuideDays(sample.copy(freeBytes = 2_000L * mb)))
+        assertNull(recommendedGuideDays(sample.copy(freeBytes = 0L)))
+    }
+
+    @Test
+    fun catchupHistoryIsRecommendedForTheChosenGuideDays() {
+        val long = sample.copy(serverPastDays = 14, freeBytes = 800L * mb)
+        assertEquals(7, recommendedCatchupDays(long, 7))
+        assertEquals(1, recommendedCatchupDays(long.copy(freeBytes = 0L), 7))
+    }
+
+    @Test
+    fun liveRewindIsOnlyReservedWhenItCouldRun() {
+        val gb = 1024L * mb
+        assertEquals(0L, rewindReserveBytes(enabled = false, depthMinutes = 30, availableBytes = 50 * gb))
+        assertEquals(0L, rewindReserveBytes(enabled = true, depthMinutes = 30, availableBytes = gb))
+        assertEquals(2 * gb + 2_250_000_000L, rewindReserveBytes(enabled = true, depthMinutes = 30, availableBytes = 50 * gb))
+    }
 }

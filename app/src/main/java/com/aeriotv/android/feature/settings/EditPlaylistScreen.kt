@@ -654,6 +654,9 @@ fun EditPlaylistScreen(
                 val storageWarning = storage?.let {
                     com.aeriotv.android.core.data.repository.guideStorageWarning(it, sanitizeGuideDays(epgRetentionDays))
                 }
+                val recommendedDays = storage?.let {
+                    com.aeriotv.android.core.data.repository.recommendedGuideDays(it)
+                }
                 SettingsSection(
                     header = "Guide Days" + storage?.let {
                         ", ${com.aeriotv.android.core.data.repository.guideAvailableLabel(it)} available"
@@ -683,7 +686,8 @@ fun EditPlaylistScreen(
                                     0 -> "All (Default)"
                                     1 -> "1 Day"
                                     else -> "$days Days"
-                                } + size?.let { ", $it" }.orEmpty(),
+                                } + size?.let { ", $it" }.orEmpty() +
+                                    if (days == recommendedDays) ", recommended" else "",
                             )
                         },
                         selected = sanitizeGuideDays(epgRetentionDays),

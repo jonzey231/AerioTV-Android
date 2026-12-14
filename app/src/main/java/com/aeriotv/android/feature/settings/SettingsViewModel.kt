@@ -441,6 +441,8 @@ class SettingsViewModel @Inject constructor(
     val dvrSortOrder: Flow<String> = prefs.dvrSortOrder
     fun setDvrSortOrder(value: String) { viewModelScope.launch { prefs.setDvrSortOrder(value) } }
 
+    suspend fun recommendedCatchupHistory(): Int? = playlistRepository.recommendedCatchupHistory()
+
     val catchupHistoryDays: Flow<Int> = prefs.catchupHistoryDays
     /** Saves the choice and removes what it no longer keeps. */
     fun setCatchupHistoryDays(days: Int) {
