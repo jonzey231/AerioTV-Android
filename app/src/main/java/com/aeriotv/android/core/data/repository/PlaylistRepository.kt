@@ -4309,11 +4309,16 @@ class PlaylistRepository @Inject constructor(
     suspend fun currentDispatcharrStreamId(channelUuid: String): Int? {
         val playlist = activePlaylist() ?: return null
         val base = effectiveBaseUrl(playlist)
+        val gateKey = playlist.apiKey.orEmpty()
+        if (com.aeriotv.android.core.network.RefusedStatusGate.isRefused(playlist.id, gateKey)) return null
         return runCatching {
             dispatcharrAuth.withApiKeyRetry(playlist.id) { key ->
                 dispatcharrClient.getCurrentStreamId(base, key, channelUuid)
             }
-        }.getOrNull()
+        }
+            .onSuccess { com.aeriotv.android.core.network.RefusedStatusGate.noteAnswered(playlist.id, gateKey) }
+            .onFailure { com.aeriotv.android.core.network.RefusedStatusGate.noteFailure(playlist.id, gateKey, it) }
+            .getOrNull()
     }
 
     /** The currently-active upstream URL for a Dispatcharr channel, from
@@ -4329,11 +4334,16 @@ class PlaylistRepository @Inject constructor(
     suspend fun currentDispatcharrStreamUrl(channelUuid: String): String? {
         val playlist = activePlaylist() ?: return null
         val base = effectiveBaseUrl(playlist)
+        val gateKey = playlist.apiKey.orEmpty()
+        if (com.aeriotv.android.core.network.RefusedStatusGate.isRefused(playlist.id, gateKey)) return null
         return runCatching {
             dispatcharrAuth.withApiKeyRetry(playlist.id) { key ->
                 dispatcharrClient.getCurrentStreamUrl(base, key, channelUuid) ?: ""
             }
-        }.getOrNull()
+        }
+            .onSuccess { com.aeriotv.android.core.network.RefusedStatusGate.noteAnswered(playlist.id, gateKey) }
+            .onFailure { com.aeriotv.android.core.network.RefusedStatusGate.noteFailure(playlist.id, gateKey, it) }
+            .getOrNull()
     }
 
     /**
