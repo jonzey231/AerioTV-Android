@@ -2868,9 +2868,12 @@ class PlaylistRepository @Inject constructor(
         DeletedPlaylists.ensureAlive(playlist.id, "EPG sweep")
         val history = epgHistoryWindow(playlist.id, System.currentTimeMillis())
         val result = runCatching {
-            com.aeriotv.android.core.app.BackgroundSweep.serial {
-                val now = System.currentTimeMillis()
-                val fetched = programmes.map { it.toCacheEntity(playlist.id, now) }
+            val now = System.currentTimeMillis()
+            val fetched = programmes.map { it.toCacheEntity(playlist.id, now) }
+            // Nothing to write: do not wait for the serial lane or read the day.
+            if (!EpgDayDiff.hasCandidates(fetched, inScope, history)) {
+                EpgDayDiff.compute(fetched, emptyList(), inScope, now, history)
+            } else com.aeriotv.android.core.app.BackgroundSweep.serial {
                 val cached = epgProgrammeDao.rowsInSpanBlocking(playlist.id, start, end)
                 val diff = EpgDayDiff.compute(fetched, cached, inScope, now, history)
                 if (diff.writes > 0 || diff.remapped > 0) epgProgrammeDao.applySweepDayBlocking(diff.deleteIds, diff.upserts, diff.programIdUpdates)
