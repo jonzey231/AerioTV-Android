@@ -110,7 +110,7 @@ class PlaybackTracer {
     private var bigGapsThisSecond = 0
     /** Rolling medians of the frame PTS delta, for content fps when the
      *  container signals none (live MPEG-TS usually does not). */
-    private val ptsDeltasUs = ArrayDeque<Long>()
+    private val ptsDeltasUs = PtsDeltaWindow(60)
     private var lastPtsUs = -1L
     private var measuredFps = 0f
     /** Container-signaled frame rate, -1 when absent. */
@@ -587,11 +587,9 @@ class PlaybackTracer {
                     ptsDeltasUs.clear()
                     measuredFps = 0f
                 } else if (d in 4_000L..210_000L) {
-                    ptsDeltasUs.addLast(d)
-                    if (ptsDeltasUs.size > 60) ptsDeltasUs.removeFirst()
+                    ptsDeltasUs.add(d)
                     if (ptsDeltasUs.size >= 30) {
-                        val sorted = ptsDeltasUs.sorted()
-                        measuredFps = (1_000_000.0 / sorted[sorted.size / 2]).toFloat()
+                        measuredFps = (1_000_000.0 / ptsDeltasUs.medianUs()).toFloat()
                     }
                 }
             }
