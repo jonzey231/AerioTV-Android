@@ -1260,6 +1260,7 @@ class DispatcharrClient @Inject constructor() {
     ): List<DispatcharrEpgEntry> =
         withContext(Dispatchers.IO) { getEpgGridImpl(baseUrl, apiKey, startMillis, endMillis) }
 
+    @OptIn(ExperimentalSerializationApi::class)
     private suspend fun getEpgGridImpl(
         baseUrl: String,
         apiKey: String,
@@ -1273,13 +1274,16 @@ class DispatcharrClient @Inject constructor() {
             endMillis?.let { add("end=" + java.time.Instant.ofEpochMilli(it).toString()) }
         }.joinToString("&")
         val url = "${baseUrl.trimEnd('/')}/api/epg/grid/" + if (query.isEmpty()) "" else "?$query"
-        val response: HttpResponse = client.get(url) { applyAuth(apiKey) }
-        unauthorizedCheck(response, url)
-        if (!response.status.isSuccess()) {
-            throw DispatcharrError.Transport("EPG grid failed: HTTP ${response.status.value} ${response.status.description}")
+        // Decoded from the stream: reading the body to a String first needed one allocation of
+        // twice its size (63 MB for a day of 7,891 channels), which ran a 256 MB heap out of
+        // memory on a 1.4 GB Chromecast and stopped the guide refresh (2026-12-14).
+        return client.prepareGet(url) { applyAuth(apiKey) }.execute { response ->
+            unauthorizedCheck(response, url)
+            if (!response.status.isSuccess()) {
+                throw DispatcharrError.Transport("EPG grid failed: HTTP ${response.status.value} ${response.status.description}")
+            }
+            json.decodeFromStream<EpgGridResponse>(response.bodyAsChannel().toInputStream()).data
         }
-        val wrapper: EpgGridResponse = response.body()
-        return wrapper.data
     }
 
     /**
