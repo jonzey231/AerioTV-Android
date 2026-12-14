@@ -73,9 +73,7 @@ internal object EpgDayDiff {
         val fetchedByKey = LinkedHashMap<Key, EpgProgrammeEntity>(fetched.size * 2)
         val spanByChannel = HashMap<String, LongArray>()
         for (f in fetched) {
-            if (f.endMillis - f.startMillis < MIN_DRAWABLE_MS) continue
-            if (inScope != null && !inScope(f.channelId)) continue
-            if (history != null && !history.keeps(f.channelId, f.endMillis)) continue
+            if (!usable(f, inScope, history)) continue
             fetchedByKey[Key(f.channelId, f.startMillis)] = f
             val span = spanByChannel[f.channelId]
             if (span == null) {
@@ -122,6 +120,22 @@ internal object EpgDayDiff {
             removed = deleteIds.size,
         )
     }
+
+    /**
+     * False when [compute] could not write or delete anything, because removals
+     * only reach channels that have a usable fetched row. The cached day then
+     * need not be read at all.
+     */
+    fun hasCandidates(
+        fetched: List<EpgProgrammeEntity>,
+        inScope: ((String) -> Boolean)?,
+        history: EpgHistoryWindow? = null,
+    ): Boolean = fetched.any { usable(it, inScope, history) }
+
+    private fun usable(f: EpgProgrammeEntity, inScope: ((String) -> Boolean)?, history: EpgHistoryWindow?): Boolean =
+        f.endMillis - f.startMillis >= MIN_DRAWABLE_MS &&
+            (inScope == null || inScope(f.channelId)) &&
+            (history == null || history.keeps(f.channelId, f.endMillis))
 
     /**
      * Every field the grid supplies. Not compared: id and fetchedAt (cache

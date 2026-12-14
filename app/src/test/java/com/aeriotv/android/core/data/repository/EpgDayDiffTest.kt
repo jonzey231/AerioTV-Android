@@ -135,4 +135,16 @@ class EpgDayDiffTest {
         val d = EpgDayDiff.compute(fetched, emptyList(), null, day + 30 * 24 * h, null)
         assertEquals(1, d.added)
     }
+
+    @Test fun aDayWithNothingUsableCannotChangeTheCache() {
+        val cached = listOf(row(1, "a", 0, 2, "News"))
+        val fetched = listOf(row(0, "other", 0, 2, "Stray"))
+        val onlyA: (String) -> Boolean = { it == "a" }
+        assertTrue(!EpgDayDiff.hasCandidates(fetched, onlyA))
+        assertTrue(!EpgDayDiff.hasCandidates(emptyList(), null))
+        assertTrue(EpgDayDiff.hasCandidates(fetched, null))
+        val d = EpgDayDiff.compute(fetched, cached, onlyA, now)
+        assertEquals(0, d.writes)
+        assertEquals(0, d.remapped)
+    }
 }
