@@ -128,6 +128,28 @@ interface EpgProgrammeDao {
     @Query("DELETE FROM epg_programme WHERE playlistId = :playlistId")
     suspend fun deleteForPlaylist(playlistId: String)
 
+    @Query("SELECT COUNT(*) FROM epg_programme")
+    suspend fun cachedCountAll(): Int
+
+    @Query("SELECT COUNT(*) FROM epg_programme WHERE playlistId = :playlistId")
+    suspend fun cachedCount(playlistId: String): Int
+
+    @Query(
+        "SELECT COUNT(*) FROM epg_programme WHERE playlistId = :playlistId " +
+            "AND endMillis > :fromMillis AND startMillis >= :fromMillis AND startMillis < :toMillis"
+    )
+    suspend fun countStartingBetween(playlistId: String, fromMillis: Long, toMillis: Long): Int
+
+    @Query("SELECT MAX(startMillis) FROM epg_programme WHERE playlistId = :playlistId")
+    suspend fun latestStart(playlistId: String): Long?
+
+    /** A limited slice of the programmes starting at or after [cutoffMillis]. */
+    @Query(
+        "DELETE FROM epg_programme WHERE id IN (SELECT id FROM epg_programme WHERE playlistId = :playlistId " +
+            "AND endMillis > :cutoffMillis AND startMillis >= :cutoffMillis LIMIT :limit)"
+    )
+    suspend fun deleteStartingFrom(playlistId: String, cutoffMillis: Long, limit: Int): Int
+
     /** Stored server filler for one channel; real Dispatcharr programmes have an id. */
     @Query(
         "DELETE FROM epg_programme WHERE playlistId = :playlistId AND channelId = :channelId " +

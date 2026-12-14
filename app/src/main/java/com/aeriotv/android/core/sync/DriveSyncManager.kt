@@ -1615,6 +1615,7 @@ class DriveSyncManager @Inject constructor(
                     createdAt = e.createdAt,
                     dispatcharrAccountProfileIds = e.dispatcharrAccountProfileIds,
                     vodEnabled = e.vodEnabled,
+                    guideDays = e.epgRetentionDays,
                 )
             },
         )
@@ -1852,6 +1853,7 @@ class DriveSyncManager @Inject constructor(
                 // (iOS ServerConnection.vodEnabled parity). Old snapshots
                 // decode with the default true, matching the entity default.
                 vodEnabled = entry.vodEnabled,
+                epgRetentionDays = syncedGuideDays(entry.guideDays, current?.epgRetentionDays),
             )
             // A new scheme, host, or port: hold this playlist's profile
             // sign-ins before the row changes (A-APP-1). No network or lock.

@@ -2663,12 +2663,65 @@ class PlaylistRepository @Inject constructor(
             awaitGuidePainted()
             runCatching { pruneEpgBeyondCatchupReach(playlistId) }
                 .onFailure { Log.w("PlaylistRepo", "[EPG] launch catch-up reach prune failed", it) }
+            runCatching { pruneGuideBeyondDays(playlistId) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    Log.w("PlaylistRepo", "[EPG] guide days prune failed", it)
+                }
             runCatching { removeStoredFillerOnce(playlistId) }
                 .onFailure {
                     if (it is CancellationException) throw it
                     Log.w("PlaylistRepo", "[EPG] stored filler cleanup failed", it)
                 }
         }
+    }
+
+    /**
+     * Removes cached programmes past the Guide Days range, so lowering the
+     * setting gives the space back. Dispatcharr only: the other sources keep
+     * what their guide carries. The walk drops the matching coverage itself.
+     */
+    private suspend fun pruneGuideBeyondDays(playlistId: String) {
+        val playlist = dao.byId(playlistId) ?: return
+        if (playlist.sourceType != SourceType.DispatcharrApiKey.name &&
+            playlist.sourceType != SourceType.DispatcharrUserPass.name
+        ) {
+            return
+        }
+        val days = resolveGuideDays(playlist.epgRetentionDays) ?: return
+        val cutoff = dayFloorMs(System.currentTimeMillis()) + (days + 1) * 86_400_000L
+        var removed = 0
+        withContext(Dispatchers.IO) {
+            val db = database.openHelper.writableDatabase
+            do {
+                awaitSweepWindow()
+                val count = epgProgrammeDao.deleteStartingFrom(playlistId, cutoff, GUIDE_PRUNE_BATCH)
+                removed += count
+                // Same reason as the filler cleanup: keep the log small.
+                db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            } while (count == GUIDE_PRUNE_BATCH)
+        }
+        // A forgotten day is fetched again if the setting is raised later.
+        epgChunkCoverageDao.pruneOutside(playlistId, Long.MIN_VALUE, cutoff)
+        if (removed > 0) Log.i("PlaylistRepo", "[EPG] removed $removed programmes past $days Guide Days")
+    }
+
+    /** What the Guide Days choices are sized from; null until a guide is cached. */
+    suspend fun guideStorageSample(playlistId: String): GuideStorageSample? = withContext(Dispatchers.IO) {
+        val cached = epgProgrammeDao.cachedCount(playlistId)
+        val now = System.currentTimeMillis()
+        val perDay = epgProgrammeDao.countStartingBetween(playlistId, now, now + 86_400_000L)
+        if (cached == 0 || perDay == 0) return@withContext null
+        val latest = epgProgrammeDao.latestStart(playlistId) ?: now
+        val file = java.io.File(requireNotNull(database.openHelper.writableDatabase.path))
+        GuideStorageSample(
+            programmesPerDay = perDay,
+            cachedProgrammes = cached,
+            freeBytes = context.filesDir.usableSpace,
+            pastDaysLimit = (maxCatchupReachMs(playlistId) / 86_400_000L).toInt(),
+            daysAheadSeen = ((latest - now) / 86_400_000L).toInt(),
+            bytesPerProgramme = measuredBytesPerProgramme(file.length(), epgProgrammeDao.cachedCountAll()),
+        )
     }
 
     /**
@@ -5469,6 +5522,8 @@ internal fun dispatcharrEpgLayers(
  * empty string. Lazy category enrichment via /api/epg/programs/<id>/ lives in
  * a later phase tied to ProgramInfoView.
  */
+private const val GUIDE_PRUNE_BATCH = 2_000
+
 private fun List<DispatcharrEpgEntry>.toProgrammes(): List<EPGProgramme> =
     mapNotNull { entry ->
         if (isStandardFiller((entry.id as? kotlinx.serialization.json.JsonPrimitive)?.content)) return@mapNotNull null

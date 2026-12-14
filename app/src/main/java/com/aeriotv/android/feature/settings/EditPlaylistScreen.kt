@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -646,16 +647,31 @@ fun EditPlaylistScreen(
             // source type: even without catch-up, retained history keeps the
             // guide browsable into the past.
             item("guide-days") {
+                val sizedPlaylist = playlist?.id.takeIf { isDispatcharr }
+                val storage by produceState<com.aeriotv.android.core.data.repository.GuideStorageSample?>(null, sizedPlaylist) {
+                    value = sizedPlaylist?.let { viewModel.guideStorageSample(it) }
+                }
+                val storageWarning = storage?.let {
+                    com.aeriotv.android.core.data.repository.guideStorageWarning(it, sanitizeGuideDays(epgRetentionDays))
+                }
                 SettingsSection(
                     header = "Guide Days",
-                    footer = "How many days of guide data to load, back and ahead. " +
-                        "Dispatcharr only; other sources show what their guide carries.",
+                    footer = listOfNotNull(
+                        "How many days of guide data to load, back and ahead. " +
+                            "Dispatcharr only; other sources show what their guide carries.",
+                        storageWarning,
+                    ).joinToString("\n\n"),
                 ) {
                     SettingsPickerRow(
                         title = "Guide Days",
                         // 0 = All Available (Logan 2026-09-11); a stored 30
                         // from the old option reads back as All Available.
                         options = listOf(1, 3, 7, 14, 0).map { days ->
+                            val size = storage?.let {
+                                com.aeriotv.android.core.data.repository.guideSizeLabel(
+                                    com.aeriotv.android.core.data.repository.guideBytes(it, days),
+                                )
+                            }
                             SettingsPickerOption(
                                 value = days,
                                 // New playlists start on All (PlaylistEntity
@@ -665,7 +681,7 @@ fun EditPlaylistScreen(
                                     0 -> "All (Default)"
                                     1 -> "1 Day"
                                     else -> "$days Days"
-                                },
+                                } + size?.let { ", $it" }.orEmpty(),
                             )
                         },
                         selected = sanitizeGuideDays(epgRetentionDays),

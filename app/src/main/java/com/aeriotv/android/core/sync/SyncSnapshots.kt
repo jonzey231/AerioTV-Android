@@ -50,6 +50,9 @@ data class PlaylistSnapshotEntry(
      *  (iOS ServerConnection.vodEnabled parity). Default true keeps older
      *  snapshots decodable and matches the entity default. */
     val vodEnabled: Boolean = true,
+    /** Guide Days (0 = All). Null in files from builds that do not send it:
+     *  the device keeps its own value. */
+    val guideDays: Int? = null,
     /** When this playlist last changed on the device that wrote it (merge on
      *  push, newest wins). Null in older files: treated as 0, never newer. */
     val updatedAt: Long? = null,
