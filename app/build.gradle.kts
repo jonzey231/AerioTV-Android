@@ -156,6 +156,9 @@ kotlin {
 }
 
 composeCompiler {
+    // Read-only collections and the immutable row models come from the data layer, which the
+    // compiler cannot prove stable on its own.
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("app/compose_stability.conf"))
     // Task #190 perf audit: `./gradlew assembleGithubRelease -PcomposeReports`
     // drops skippability + stability reports under
     // app/build/compose_reports/. Opt-in only; normal builds unaffected.
