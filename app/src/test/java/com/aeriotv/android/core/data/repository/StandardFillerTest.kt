@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.data.repository
 
+import com.aeriotv.android.core.data.db.dao.SnapshotNameRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,7 +17,11 @@ class StandardFillerTest {
 
     @Test
     fun cleanupOnlyTargetsDispatcharrChannels() {
-        val channels = listOf("disp:a" to "One", "disp:a" to "One", "m3u:b" to "Two", "disp:c" to "")
-        assertEquals(listOf("disp:a" to "One"), fillerTargets(channels))
+        val channels = listOf(
+            SnapshotNameRow("disp:a", "u", "One", "a"),
+            SnapshotNameRow("b", "u", "Two", "two.tv"),
+            SnapshotNameRow("disp:c", "u", "", "c"),
+        )
+        assertEquals(listOf("disp:a" to "One", "a" to "One"), fillerTargets(channels))
     }
 }

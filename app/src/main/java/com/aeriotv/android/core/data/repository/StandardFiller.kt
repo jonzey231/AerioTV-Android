@@ -1,5 +1,7 @@
 package com.aeriotv.android.core.data.repository
 
+import com.aeriotv.android.core.data.db.dao.SnapshotNameRow
+
 /**
  * Dispatcharr's guide grid invents six 4 hour blocks a day, titled with the
  * channel name, for every channel with no guide assigned (apps/epg/api_grid.py,
@@ -13,8 +15,15 @@ internal fun isStandardFiller(id: String?): Boolean = id?.startsWith("dummy-stan
 internal const val STANDARD_FILLER_LENGTH_MS = 4L * 60L * 60L * 1000L
 
 /**
- * The (guide key, title) pairs whose stored filler can be removed, from each
- * channel's key and name. Only Dispatcharr keys: other sources have no such rows.
+ * The (stored key, title) pairs whose stored filler can be removed. Rows are
+ * stored under the channel's guide key, its tvg-id or its uuid, depending on
+ * which path saved them. Only Dispatcharr channels have such rows.
  */
-internal fun fillerTargets(channels: List<Pair<String, String>>): List<Pair<String, String>> =
-    channels.filter { (key, name) -> key.startsWith("disp:") && name.isNotBlank() }.distinct()
+internal fun fillerTargets(channels: List<SnapshotNameRow>): List<Pair<String, String>> =
+    channels.filter { it.channelId.startsWith("disp:") && it.name.isNotBlank() }
+        .flatMap { row ->
+            listOf(row.channelId, row.channelId.removePrefix("disp:"), row.tvgID)
+                .filter { it.isNotBlank() }
+                .map { it to row.name }
+        }
+        .distinct()

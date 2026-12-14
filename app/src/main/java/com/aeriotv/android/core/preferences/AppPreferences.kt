@@ -1546,9 +1546,9 @@ class AppPreferences @Inject constructor(
     val epgCacheEpoch: Flow<Int> = scopedData.map { it[KEY_EPG_CACHE_EPOCH] ?: 0 }
     /** Device-local: the one-time cleanup of stored server filler has run for [playlistId]. */
     suspend fun storedFillerRemovedOnce(playlistId: String): Boolean =
-        store.data.first()[booleanPreferencesKey("stored_filler_removed.$playlistId")] == true
+        store.data.first()[booleanPreferencesKey("stored_filler_removed_v2.$playlistId")] == true
     suspend fun setStoredFillerRemoved(playlistId: String) {
-        store.edit { it[booleanPreferencesKey("stored_filler_removed.$playlistId")] = true }
+        store.edit { it[booleanPreferencesKey("stored_filler_removed_v2.$playlistId")] = true }
     }
 
     suspend fun setEpgCacheEpoch(value: Int) {

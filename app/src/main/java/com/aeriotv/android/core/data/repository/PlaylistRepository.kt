@@ -2672,11 +2672,7 @@ class PlaylistRepository @Inject constructor(
      */
     private suspend fun removeStoredFillerOnce(playlistId: String) {
         if (appPreferences.storedFillerRemovedOnce(playlistId)) return
-        val targets = fillerTargets(
-            channelSnapshotDao.nameKeyRowsAllProfiles(playlistId).map {
-                com.aeriotv.android.core.guide.guideChannelIdOf(it.channelId, it.url).value to it.name
-            },
-        )
+        val targets = fillerTargets(channelSnapshotDao.nameKeyRowsAllProfiles(playlistId))
         if (targets.isEmpty()) return
         val startedAt = System.currentTimeMillis()
         var removed = 0
