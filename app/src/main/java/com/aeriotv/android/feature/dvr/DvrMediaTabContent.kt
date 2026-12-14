@@ -420,7 +420,19 @@ fun DvrMediaTabContent(
             Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("No Recordings", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(6.dp))
-                Text("Record a program from the guide or Live TV.", fontSize = 13.sp.subtext(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = when {
+                        !canManageDvr -> "Your account can't schedule recordings. Ask your server administrator for DVR access."
+                        com.aeriotv.android.ui.settings.rememberIsTvDevice() ->
+                            "To record, hold Select on a channel or guide program and choose Record, or use the Record button in the player."
+                        else ->
+                            "To record, press and hold a channel or guide program and choose Record, or tap Record in the player."
+                    },
+                    fontSize = 13.sp.subtext(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 32.dp),
+                )
             }
         }
     } else {
