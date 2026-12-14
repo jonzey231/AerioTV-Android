@@ -2,6 +2,9 @@ package com.aeriotv.android
 
 import android.net.Uri
 import com.aeriotv.android.core.data.M3UChannel
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -211,6 +214,9 @@ private fun tearDownLiveForVod(navController: androidx.navigation.NavController)
         com.aeriotv.android.core.playback.AerioMediaPlaybackService.stop(context.applicationContext)
     }
 }
+
+/** Fade between routes. */
+private const val ROUTE_FADE_MS = 150
 
 @Composable
 fun AerioTVNavHost(
@@ -549,7 +555,14 @@ fun AerioTVNavHost(
     val mainChannelTap = remember { mutableStateOf<((M3UChannel) -> Unit)?>(null) }
     CompositionLocalProvider(LocalMainIsTopDestination provides mainIsTopState) {
     Box(modifier = Modifier.fillMaxSize()) {
-    NavHost(navController = navController, startDestination = Routes.PLAYLIST_GRAPH) {
+    NavHost(
+        navController = navController,
+        startDestination = Routes.PLAYLIST_GRAPH,
+        // Navigation Compose fades 700 ms by default, which makes every screen
+        // change feel late. A short fade keeps the same look and lands at once.
+        enterTransition = { fadeIn(tween(ROUTE_FADE_MS)) },
+        exitTransition = { fadeOut(tween(ROUTE_FADE_MS)) },
+    ) {
         navigation(startDestination = Routes.BOOTSTRAP, route = Routes.PLAYLIST_GRAPH) {
 
             composable(Routes.BOOTSTRAP) { entry ->
