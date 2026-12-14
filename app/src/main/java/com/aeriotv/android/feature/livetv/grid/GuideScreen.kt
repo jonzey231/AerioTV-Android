@@ -443,7 +443,10 @@ fun GuideScreen(
     // CACHE holds, not from what happens to be loaded; jumping to one of those
     // days widens the catalog through ensureGuideRange below.
     val epgDaysAheadOffered = guideDaysOffered ?: maxOf(epgDaysAhead, state.epgCachedDaysAhead)
-    val epgDaysBackOffered = guideDaysOffered ?: maxOf(epgDaysBack, state.epgCachedDaysBack)
+    // Catch-up History removes older rows, so Jump To must not offer them.
+    val catchupHistoryDays by settingsVm.catchupHistoryDays.collectAsStateWithLifecycle(initialValue = 0)
+    val epgDaysBackOffered = (guideDaysOffered ?: maxOf(epgDaysBack, state.epgCachedDaysBack))
+        .let { if (catchupHistoryDays > 0) minOf(it, catchupHistoryDays) else it }
     // Extent: a fixed Guide Days setting drives both directions from the
     // setting; All Available (and non-Dispatcharr sources) follow the guide
     // that is actually loaded.
