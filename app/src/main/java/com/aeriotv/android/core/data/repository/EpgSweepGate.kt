@@ -1,9 +1,12 @@
 package com.aeriotv.android.core.data.repository
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.aeriotv.android.core.playback.ViewingState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 
@@ -116,9 +119,27 @@ object EpgSweepGate {
     val multiviewActive: Boolean
         get() = multiviewScreens.get() > 0
 
+    /** Set at launch on low-memory TVs ([ViewingState.holdsOn]): refreshes and saves wait
+     *  while something is playing, not only until its first frame. */
+    @Volatile
+    var holdWhileViewing: Boolean = false
+
+    val heldForViewing: Boolean
+        get() = holdWhileViewing && ViewingState.isViewing
+
     /** The one question the sweep asks between chunks. */
     val sweepAllowed: Boolean
-        get() = appInForeground && !tuneInProgress && !multiviewActive
+        get() = appInForeground && !tuneInProgress && !multiviewActive && !heldForViewing
+
+    /** Suspends an automatic refresh of an already stored guide until playback ends. */
+    suspend fun awaitViewingOver(what: String) {
+        if (!heldForViewing) return
+        Log.i("EpgSweepGate", "[VIEWING] holding $what while playing")
+        while (heldForViewing) delay(VIEWING_POLL_MS)
+        Log.i("EpgSweepGate", "[VIEWING] resuming $what")
+    }
+
+    private const val VIEWING_POLL_MS = 2_000L
 
     private const val TUNE_MAX_MS = 30_000L
 }

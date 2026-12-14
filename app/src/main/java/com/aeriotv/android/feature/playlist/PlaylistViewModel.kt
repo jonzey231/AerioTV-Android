@@ -1984,6 +1984,13 @@ class PlaylistViewModel @Inject constructor(
         // The cached paint above still shows; the network fetch waits for the
         // launch picker / PIN gate to close.
         com.aeriotv.android.core.app.LaunchWorkHold.awaitStage(com.aeriotv.android.core.app.LaunchWorkHold.STAGE_EPG, com.aeriotv.android.core.app.LaunchWorkHold.STAGE_EPG_NAME, "EPG fetch", com.aeriotv.android.core.app.LaunchWorkHold.IDLE_EPG_MS)
+        // On a low-memory TV an automatic refresh of a stored guide waits while something
+        // plays. A forced Refresh, or a first load with nothing to show, does not.
+        if (!forceRefresh && hasCache && com.aeriotv.android.core.data.repository.EpgSweepGate.heldForViewing) {
+            // The stored guide is on screen, so its loading note must not outlast the wait.
+            _state.update { it.copy(guidePaintPending = false, guideReadyIds = null) }
+            com.aeriotv.android.core.data.repository.EpgSweepGate.awaitViewingOver("EPG refresh")
+        }
         Log.i(TAG, "loadEpgIfConfigured: fetching EPG for ${playlist.sourceType} (force=$forceRefresh, hadCache=$hasCache)")
         // A forced reload (Refresh on Edit Playlist, Refresh EPG Data, Refresh
         // Everything) means "get fresh guide data": forget which one-day grid
