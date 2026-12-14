@@ -1988,7 +1988,7 @@ class PlaylistViewModel @Inject constructor(
         // plays. A forced Refresh, or a first load with nothing to show, does not.
         if (!forceRefresh && hasCache && com.aeriotv.android.core.data.repository.EpgSweepGate.heldForViewing) {
             // The stored guide is on screen, so its loading note must not outlast the wait.
-            _state.update { it.copy(guidePaintPending = false, guideReadyIds = null) }
+            _state.update { it.copy(guidePaintPending = false) }
             com.aeriotv.android.core.data.repository.EpgSweepGate.awaitViewingOver("EPG refresh")
         }
         Log.i(TAG, "loadEpgIfConfigured: fetching EPG for ${playlist.sourceType} (force=$forceRefresh, hadCache=$hasCache)")
