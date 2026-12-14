@@ -557,6 +557,15 @@ fun GuideScreen(
         val ready = state.guideReadyIds
         if (ready == null) displayChannels else displayChannels.filter { it.id in ready }
     }
+    // The launch load reads the rows around the viewport first.
+    LaunchedEffect(shownChannels, gridListState) {
+        androidx.compose.runtime.snapshotFlow { gridListState.firstVisibleItemIndex / 10 }
+            .collect { block ->
+                val from = (block * 10 - 10).coerceIn(0, shownChannels.size)
+                val to = (from + 40).coerceAtMost(shownChannels.size)
+                viewModel.onGuideRowsVisible(shownChannels.subList(from, to).map { it.guideMatchKey })
+            }
+    }
     // The hold below must not keep the channels off screen for good when the
     // stored guide is slow to arrive (a re-download) or never does.
     var paintHoldExpired by remember { mutableStateOf(false) }
