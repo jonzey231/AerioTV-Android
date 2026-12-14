@@ -1911,8 +1911,7 @@ fun VODPlayerScreen(
         // toggle) so key events keep routing through the transport handler.
         if (isTvForm) {
             LaunchedEffect(chromeVisible, exoPlayer) {
-                delay(100)
-                runCatching { playbackFocus.requestFocus() }
+                playbackFocus.requestFocusWhenAttached()
             }
             // Drive the default transport zone off chrome visibility (Archie
             // spec default focus). When chrome SHOWS (initial 4s auto-reveal or

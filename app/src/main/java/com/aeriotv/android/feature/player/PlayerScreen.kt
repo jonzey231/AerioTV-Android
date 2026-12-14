@@ -2327,8 +2327,7 @@ fun PlayerScreen(
     // instead of being swallowed by a stale focus target.
     LaunchedEffect(chromeVisible, isTvForm) {
         if (isTvForm && !chromeVisible) {
-            delay(100)
-            runCatching { playbackFocus.requestFocus() }
+            playbackFocus.requestFocusWhenAttached()
         }
     }
 

@@ -265,20 +265,17 @@ fun PlayerChromeOverlay(
     val pauseFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(chromeVisible, connectionIssue) {
         if (chromeVisible) {
-            kotlinx.coroutines.delay(100)
             // During a connection issue the Retry pill is the primary action,
             // so land focus there; otherwise the center Pause pill (Logan
             // 2026-09-11). The TV row always renders Pause (Rewind / Forward
             // grey out without a rolling buffer, they never vanish), so Pause
             // is the target whether or not Live Rewind is buffering: gating it
             // on the buffer sent every reveal with Live Rewind off to Options.
-            runCatching {
-                when {
-                    connectionIssue && isTv -> retryFocus.requestFocus()
-                    isTv -> pauseFocus.requestFocus()
-                    else -> closeFocus.requestFocus()
-                }
-            }
+            when {
+                connectionIssue && isTv -> retryFocus
+                isTv -> pauseFocus
+                else -> closeFocus
+            }.requestFocusWhenAttached()
         }
     }
 
