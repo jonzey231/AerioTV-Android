@@ -128,6 +128,17 @@ interface EpgProgrammeDao {
     @Query("DELETE FROM epg_programme WHERE playlistId = :playlistId")
     suspend fun deleteForPlaylist(playlistId: String)
 
+    /** Stored server filler for one channel; real Dispatcharr programmes have an id. */
+    @Query(
+        "DELETE FROM epg_programme WHERE playlistId = :playlistId AND channelId = :channelId " +
+            "AND dispatcharrProgramId IS NULL AND title = :title AND endMillis - startMillis = :lengthMillis"
+    )
+    suspend fun deleteFiller(playlistId: String, channelId: String, title: String, lengthMillis: Long): Int
+
+    @androidx.room.Transaction
+    suspend fun deleteFillerBatch(playlistId: String, channels: List<Pair<String, String>>, lengthMillis: Long): Int =
+        channels.sumOf { (channelId, title) -> deleteFiller(playlistId, channelId, title, lengthMillis) }
+
     /** REKEYED identity purge (2026-10-27): only the re-keyed channels' rows. */
     @Query("DELETE FROM epg_programme WHERE playlistId = :playlistId AND channelId IN (:channelIds)")
     suspend fun deleteForChannels(playlistId: String, channelIds: List<String>): Int

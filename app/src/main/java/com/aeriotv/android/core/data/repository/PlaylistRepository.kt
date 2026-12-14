@@ -2657,7 +2657,36 @@ class PlaylistRepository @Inject constructor(
             awaitGuidePainted()
             runCatching { pruneEpgBeyondCatchupReach(playlistId) }
                 .onFailure { Log.w("PlaylistRepo", "[EPG] launch catch-up reach prune failed", it) }
+            runCatching { removeStoredFillerOnce(playlistId) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    Log.w("PlaylistRepo", "[EPG] stored filler cleanup failed", it)
+                }
         }
+    }
+
+    /**
+     * One-time removal of the filler ([isStandardFiller]) that earlier builds
+     * stored. Small batches, outside playback: each commit moves pages to
+     * shrink the file, and one large delete would need room for its journal.
+     */
+    private suspend fun removeStoredFillerOnce(playlistId: String) {
+        if (appPreferences.storedFillerRemovedOnce(playlistId)) return
+        val targets = fillerTargets(
+            channelSnapshotDao.nameKeyRowsAllProfiles(playlistId).map {
+                com.aeriotv.android.core.guide.guideChannelIdOf(it.channelId, it.url).value to it.name
+            },
+        )
+        if (targets.isEmpty()) return
+        val startedAt = System.currentTimeMillis()
+        var removed = 0
+        for (batch in targets.chunked(100)) {
+            awaitSweepWindow()
+            removed += epgProgrammeDao.deleteFillerBatch(playlistId, batch, STANDARD_FILLER_LENGTH_MS)
+            delay(50)
+        }
+        appPreferences.setStoredFillerRemoved(playlistId)
+        Log.i("PlaylistRepo", "[EPG] removed $removed stored filler programmes in ${System.currentTimeMillis() - startedAt}ms")
     }
 
     /**
@@ -5415,6 +5444,7 @@ internal fun dispatcharrEpgLayers(
  */
 private fun List<DispatcharrEpgEntry>.toProgrammes(): List<EPGProgramme> =
     mapNotNull { entry ->
+        if (isStandardFiller((entry.id as? kotlinx.serialization.json.JsonPrimitive)?.content)) return@mapNotNull null
         val channelId = entry.tvgId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         val start = parseGridInstantMillis(entry.startTime) ?: return@mapNotNull null
         val end = parseGridInstantMillis(entry.endTime) ?: return@mapNotNull null
