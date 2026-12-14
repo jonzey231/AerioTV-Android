@@ -39,7 +39,7 @@ fun M3UChannel.guideChannelId(): GuideChannelId = when {
     else -> GuideChannelId("m3u:" + sha1Hex(url.trim()))
 }
 
-private fun sha1Hex(s: String): String {
+internal fun sha1Hex(s: String): String {
     val d = MessageDigest.getInstance("SHA-1").digest(s.toByteArray(Charsets.UTF_8))
     val sb = StringBuilder(40)
     for (b in d) sb.append(String.format("%02x", b))

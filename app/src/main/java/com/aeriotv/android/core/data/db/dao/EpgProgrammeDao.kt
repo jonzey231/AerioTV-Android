@@ -92,6 +92,27 @@ interface EpgProgrammeDao {
         toMillis: Long,
     ): List<EpgPaintRow>
 
+    /** [paintRowsInWindow] for some channels only: the launch guide's first
+     *  batches. Keep [channelIds] under SQLite's bind limit.
+     *
+     *  The `+` in `+endMillis` keeps SQLite off the time-window index, which it
+     *  otherwise picks: each batch then walked the whole window to keep a few
+     *  channels (16 s for 60 channels, 178 rows, in an 862 MB cache on a
+     *  Chromecast HD, 2026-12-14). With it the channel index is used. */
+    @Transaction
+    @Query(
+        "SELECT id, channelId, title, startMillis, endMillis, category, dispatcharrProgramId, " +
+            "subTitle, season, episode, isNew, isLiveBroadcast, isPremiere, isFinale, isRepeat, iconUrl " +
+            "FROM epg_programme WHERE playlistId = :playlistId AND channelId IN (:channelIds) " +
+            "AND +endMillis > :fromMillis AND startMillis < :toMillis"
+    )
+    suspend fun paintRowsForChannels(
+        playlistId: String,
+        channelIds: List<String>,
+        fromMillis: Long,
+        toMillis: Long,
+    ): List<EpgPaintRow>
+
     /**
      * EPG-scope search for the global Search surface (parity task #41 / iOS
      * SearchView EPG scope). Matches title OR description, case-insensitive

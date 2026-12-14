@@ -126,6 +126,10 @@ class OnDemandViewModel @Inject constructor(
         val resolvedSeries: Map<Int, DispatcharrVODSeries> = emptyMap(),
         val resolvingKeys: Set<String> = emptySet(),
         val totalCount: Int = 0,
+        /** The stored catalog has titles, known before the library is restored:
+         *  shows the Movies / TV Shows tabs from launch. */
+        val hasStoredMovies: Boolean = false,
+        val hasStoredSeries: Boolean = false,
         val searchQuery: String = "",
         // Server-side search results (Dispatcharr `?search=`). `visible` renders
         // these whenever the query is non-blank, so search reaches the WHOLE
@@ -1086,6 +1090,15 @@ class OnDemandViewModel @Inject constructor(
         }
         startLibraryPipeline(isMovie = true)
         startLibraryPipeline(isMovie = false)
+        // Row counts only, so the tab bar does not wait for the restore below.
+        viewModelScope.launch {
+            val playlist = playlistRepository.activePlaylist() ?: return@launch
+            val identity = snapshotStore.identity(playlist)
+            val movies = catalogStore.count(identity, VodCatalogStore.KIND_MOVIE)
+            val series = catalogStore.count(identity, VodCatalogStore.KIND_SERIES)
+            if (playlistRepository.activePlaylist()?.id != playlist.id) return@launch
+            _state.update { it.copy(hasStoredMovies = movies > 0, hasStoredSeries = series > 0) }
+        }
         deferredStart = viewModelScope.launch {
             // Round 2 (gtvlogs/session6.txt) moved this off a fixed 6 s
             // deferral because reading and decoding the 30 MB library JSON on

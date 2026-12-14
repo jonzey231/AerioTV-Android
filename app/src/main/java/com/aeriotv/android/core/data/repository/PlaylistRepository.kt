@@ -3757,31 +3757,45 @@ class PlaylistRepository @Inject constructor(
             logPaintQueryPlanOnce()
             val rows = epgProgrammeDao.paintRowsInWindow(playlistId, fromMillis, toMillis)
             val queriedAt = android.os.SystemClock.elapsedRealtime()
-            val out = ArrayList<EPGProgramme>(rows.size)
-            for (r in rows) out.add(
-                EPGProgramme(
-                    channelId = r.channelId,
-                    title = r.title,
-                    description = "",
-                    startMillis = r.startMillis,
-                    endMillis = r.endMillis,
-                    category = r.category,
-                    dispatcharrProgramId = r.dispatcharrProgramId,
-                    subTitle = r.subTitle,
-                    season = r.season,
-                    episode = r.episode,
-                    isNew = r.isNew,
-                    isLiveBroadcast = r.isLiveBroadcast,
-                    isPremiere = r.isPremiere,
-                    isFinale = r.isFinale,
-                    isRepeat = r.isRepeat,
-                    iconUrl = r.iconUrl,
-                ),
-            )
+            val out = rows.toProgrammes()
             val mappedAt = android.os.SystemClock.elapsedRealtime()
             CachedEpgRead(out, startedAt - calledAt, queriedAt - startedAt, mappedAt - queriedAt)
         }
     }
+
+    /** The launch paint read for [channelKeys] only. */
+    suspend fun loadCachedEpgForChannels(
+        playlistId: String,
+        channelKeys: List<String>,
+        fromMillis: Long,
+        toMillis: Long,
+    ): List<EPGProgramme> = withContext(Dispatchers.IO) {
+        channelKeys.chunked(500).flatMap { keys ->
+            epgProgrammeDao.paintRowsForChannels(playlistId, keys, fromMillis, toMillis).toProgrammes()
+        }
+    }
+
+    private fun List<com.aeriotv.android.core.data.db.dao.EpgPaintRow>.toProgrammes(): List<EPGProgramme> =
+        map { r ->
+            EPGProgramme(
+                channelId = r.channelId,
+                title = r.title,
+                description = "",
+                startMillis = r.startMillis,
+                endMillis = r.endMillis,
+                category = r.category,
+                dispatcharrProgramId = r.dispatcharrProgramId,
+                subTitle = r.subTitle,
+                season = r.season,
+                episode = r.episode,
+                isNew = r.isNew,
+                isLiveBroadcast = r.isLiveBroadcast,
+                isPremiere = r.isPremiere,
+                isFinale = r.isFinale,
+                isRepeat = r.isRepeat,
+                iconUrl = r.iconUrl,
+            )
+        }
 
     @Volatile private var paintPlanLogged = false
 
