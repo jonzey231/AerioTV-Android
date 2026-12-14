@@ -9,6 +9,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
+import com.aeriotv.android.core.playback.PtsDeltaWindow
 import kotlin.math.abs
 
 /**
@@ -198,7 +199,7 @@ object DisplayFrameRateMatcher {
         // Android 11) there is no Surface.setFrameRate, but the measured rate
         // still drives MainActivity's Match Frame Rate mode pick through
         // [onRateRequested].
-        val deltasUs = ArrayDeque<Long>()
+        val deltasUs = PtsDeltaWindow(60)
         var lastPtsUs = -1L
         var lastLoggedClass = Float.NaN
         // Playback speed, mirrored from the application thread by a
@@ -344,8 +345,7 @@ object DisplayFrameRateMatcher {
                     lastDeclared = 0f
                     openTune("timestamp jump", force = false)
                 } else if (d in 4_000L..210_000L) {
-                    deltasUs.addLast(d)
-                    if (deltasUs.size > 60) deltasUs.removeFirst()
+                    deltasUs.add(d)
                 }
             }
             lastPtsUs = presentationTimeUs
@@ -380,10 +380,7 @@ object DisplayFrameRateMatcher {
                 // to whole milliseconds (16 / 17 ms alternating at 59.94), and
                 // a median lands on 17 ms = 58.82 fps (measured on the Streamer
                 // 2026-10-05). The mean of the middle 80% recovers 16.68 ms.
-                val sorted = deltasUs.sorted()
-                val trim = sorted.size / 10
-                val mid = sorted.subList(trim, sorted.size - trim)
-                val fps = (1_000_000.0 / mid.average()).toFloat()
+                val fps = (1_000_000.0 / deltasUs.trimmedMeanUs()).toFloat()
                 if (abs(fps - contentFps.value) > 0.2f) contentFps.value = fps
                 // Map measured CONTENT fps to the rate we actually request.
                 // Only the 50 / 59.94 / 60 class is ever requested: 25 / 29.97
@@ -415,7 +412,7 @@ object DisplayFrameRateMatcher {
                 val live = FrameRateClass.liveTarget(fps)
                 val target = when {
                     live > 0f -> live
-                    filmRate && fps in 23.5f..24.5f -> filmTarget(sorted, surfaceView)
+                    filmRate && fps in 23.5f..24.5f -> filmTarget(deltasUs.medianUs(), surfaceView)
                     else -> 0f
                 }
                 val cls = if (target > 0f) target else Math.round(fps).toFloat()
@@ -452,8 +449,8 @@ object DisplayFrameRateMatcher {
 
     /** 23.976 when the median frame interval says below 24.0 fps and the
      *  display lists a 23.976-class mode, else 24. */
-    private fun filmTarget(sorted: List<Long>, surfaceView: SurfaceView): Float {
-        val median = 1_000_000.0 / sorted[sorted.size / 2]
+    private fun filmTarget(medianUs: Long, surfaceView: SurfaceView): Float {
+        val median = 1_000_000.0 / medianUs
         if (median >= 24.0) return 24f
         return if (has23976Mode(surfaceView)) 23.976f else 24f
     }
