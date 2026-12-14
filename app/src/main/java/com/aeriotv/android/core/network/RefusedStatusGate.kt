@@ -25,7 +25,8 @@ object RefusedStatusGate {
         if (error !is DispatcharrError.Unauthorized || error is DispatcharrError.KeyRejected) return
         val count = refusals.merge(slot(playlistId, apiKey), 1, Int::plus)
         if (count == REFUSALS_TO_STOP) {
-            Log.i("RefusedStatusGate", "channel status is not available to this account; no longer asking")
+            // Guarded: plain unit tests have no Android logger.
+            runCatching { Log.i("RefusedStatusGate", "channel status is not available to this account; no longer asking") }
         }
     }
 
