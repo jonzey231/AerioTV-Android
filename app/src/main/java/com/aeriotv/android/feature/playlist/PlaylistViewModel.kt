@@ -1718,8 +1718,11 @@ class PlaylistViewModel @Inject constructor(
         return back to ahead
     }
 
+    private fun M3UChannel.storeKeys(): List<String> =
+        com.aeriotv.android.core.guide.guideStoreKeys(id, url, tvgID, rawAttributes["tvg-id"].orEmpty())
+
     /** What [publishGuideBatches] has read and put on screen. */
-    private class GuideBatches(val rows: ArrayList<EPGProgramme>, val keys: List<String>, val ordered: List<M3UChannel>)
+    private class GuideBatches(val rows: ArrayList<EPGProgramme>, val shown: List<M3UChannel>, val ordered: List<M3UChannel>)
 
     /**
      * Cold launch, after the first batches: lists every channel, then reads the
@@ -1746,9 +1749,16 @@ class PlaylistViewModel @Inject constructor(
         epgWriteMutex.withLock {
             _state.update { it.copy(epgByChannel = all, guideReadyIds = null, guidePaintPending = false) }
         }
-        val queue = com.aeriotv.android.core.guide.GuideLoadQueue(batches.ordered.map { it.guideMatchKey }, batches.keys)
+        val byKey = withContext(Dispatchers.Default) { batches.ordered.groupBy { it.guideMatchKey } }
+        val queue = com.aeriotv.android.core.guide.GuideLoadQueue(
+            batches.ordered.map { it.guideMatchKey }, batches.shown.map { it.guideMatchKey },
+        )
+        // A stored key shared by two channels is read once.
+        val read = batches.shown.flatMapTo(HashSet()) { it.storeKeys() }
         while (!queue.isEmpty) {
             val keys = queue.next(guideVisibleKeys, GUIDE_CHUNK)
+                .flatMap { byKey[it].orEmpty() }.flatMap { it.storeKeys() }.filter(read::add)
+            if (keys.isEmpty()) continue
             val added = repository.loadCachedEpgForChannels(playlistId, keys, fromMillis, toMillis)
             if (added.isEmpty()) continue
             rows += added
@@ -1800,7 +1810,7 @@ class PlaylistViewModel @Inject constructor(
             if (done >= ordered.size) break
             val upTo = minOf(end, ordered.size)
             rows += repository.loadCachedEpgForChannels(
-                playlist.id, ordered.subList(done, upTo).map { it.guideMatchKey }.distinct(), fromMillis, toMillis,
+                playlist.id, ordered.subList(done, upTo).flatMap { it.storeKeys() }.distinct(), fromMillis, toMillis,
             )
             done = upTo
             // No cache for these channels: leave it to the full read.
@@ -1817,7 +1827,7 @@ class PlaylistViewModel @Inject constructor(
             Log.i(TAG, "guide batch: $done of ${ordered.size} channels at ${android.os.SystemClock.elapsedRealtime() - startedAt}ms")
         }
         if (done == 0) return null
-        return GuideBatches(rows, ordered.subList(0, done).map { it.guideMatchKey }, ordered)
+        return GuideBatches(rows, ordered.subList(0, done), ordered)
     }
 
     /** Bridge plus identity judgement, built on Dispatchers.Default. */
