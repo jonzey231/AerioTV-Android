@@ -866,11 +866,12 @@ class AppPreferences @Inject constructor(
     suspend fun setDvrSortOrder(value: String) { store.edit { it[KEY_DVR_SORT_ORDER.s()] = value } }
 
     /** Most days of aired guide kept for catch-up; 0 = all the server offers
-     *  (see cappedCatchupDays). Schema name "catchupHistoryDays". */
+     *  (see cappedCatchupDays). This device only: what fits differs per device,
+     *  and profiles share the one guide cache. */
     val catchupHistoryDays: Flow<Int> =
-        scopedData.map { it[KEY_CATCHUP_HISTORY_DAYS.s()] ?: 0 }
+        store.data.map { it[KEY_CATCHUP_HISTORY_DAYS] ?: 0 }
     suspend fun setCatchupHistoryDays(days: Int) {
-        store.edit { it[KEY_CATCHUP_HISTORY_DAYS.s()] = days }
+        store.edit { it[KEY_CATCHUP_HISTORY_DAYS] = days }
     }
 
     val vodLibraryRefreshHours: Flow<Int> =
@@ -2055,7 +2056,6 @@ class AppPreferences @Inject constructor(
             r("multiview.pickerShowDescriptions", KEY_MULTIVIEW_PICKER_SHOW_DESCRIPTIONS, b),
             r("tmdbPostersEnabled", KEY_PROGRAM_POSTERS_TMDB_ENABLED, b, drive = "programPostersTmdbEnabled"),
             r("vodLibraryRefreshHours", KEY_VOD_LIBRARY_REFRESH_HOURS, i),
-            r("catchupHistoryDays", KEY_CATCHUP_HISTORY_DAYS, i),
             r("displayScaleMovies", KEY_DISPLAY_SCALE_MOVIES, d),
             r("moviesSortOrder", KEY_MOVIES_SORT_ORDER, s),
             r("seriesSortOrder", KEY_SERIES_SORT_ORDER, s),
@@ -3342,7 +3342,6 @@ class AppPreferences @Inject constructor(
             KEY_MULTIVIEW_PICKER_SHOW_DESCRIPTIONS,
             KEY_PROGRAM_POSTERS_TMDB_ENABLED,
             KEY_VOD_LIBRARY_REFRESH_HOURS,
-            KEY_CATCHUP_HISTORY_DAYS,
             KEY_DISPLAY_SCALE_MOVIES,
             KEY_MOVIES_SORT_ORDER,
             KEY_SERIES_SORT_ORDER,
