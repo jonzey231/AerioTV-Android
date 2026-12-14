@@ -51,7 +51,7 @@ import com.aeriotv.android.core.data.M3UChannel
  * footer. Rows are lazy items of the surrounding list.
  */
 internal fun LazyListScope.liveSearchSectionHeader(title: String, key: String) {
-    item(key = key) { LiveSearchSectionHeader(title) }
+    item(key = key, contentType = "searchHeader") { LiveSearchSectionHeader(title) }
 }
 
 internal fun LazyListScope.liveProgramSearchSection(
@@ -74,7 +74,7 @@ internal fun LazyListScope.liveProgramSearchSection(
         }
         return
     }
-    items(hits.size, key = { hits[it].key }) { i ->
+    items(hits.size, key = { hits[it].key }, contentType = { "programHit" }) { i ->
         val hit = hits[i]
         LiveProgramHitRow(
             hit = hit, isTv = isTv,

@@ -681,7 +681,7 @@ private fun LiveSectionsList(
     ) {
         if (sections.channels.isNotEmpty()) {
             liveSearchSectionHeader(LiveSearchCopy.CHANNELS_HEADER, "live.channels.header")
-            items(sections.channels.size, key = { "ch-" + sections.channels[it].url }) { i ->
+            items(sections.channels.size, key = { "ch-" + sections.channels[it].url }, contentType = { "channelHit" }) { i ->
                 val ch = sections.channels[i]
                 LiveChannelHitRow(
                     channel = ch,
@@ -701,7 +701,7 @@ private fun LiveSectionsList(
             onTap = onProgram,
         )
         vodResults.forEachIndexed { index, result ->
-            item(key = result.key) {
+            item(key = result.key, contentType = "vod") {
                 ResultRow(
                     result = result,
                     traceName = "search:row$index",

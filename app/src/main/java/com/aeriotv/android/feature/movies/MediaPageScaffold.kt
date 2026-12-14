@@ -180,16 +180,16 @@ fun <T> MediaPageScaffold(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item(key = "room", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(22.dp)) }
+                item(key = "room", span = { GridItemSpan(maxLineSpan) }, contentType = "room") { Spacer(Modifier.height(22.dp)) }
                 visibleDecks.forEach { deck ->
-                    item(key = "deck:" + deck.title, span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "deck:" + deck.title, span = { GridItemSpan(maxLineSpan) }, contentType = "deck") {
                         DeckSection(deck, compact)
                     }
                 }
                 rows.forEach { row ->
-                    item(key = "row:" + row.key, span = { GridItemSpan(maxLineSpan) }) { row.content() }
+                    item(key = "row:" + row.key, span = { GridItemSpan(maxLineSpan) }, contentType = "row") { row.content() }
                 }
-                item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                     LibraryHeader(
                         title = headerTitle,
                         count = headerCount,
@@ -201,7 +201,7 @@ fun <T> MediaPageScaffold(
                     )
                 }
                 if (searchActive) {
-                    item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "search", span = { GridItemSpan(maxLineSpan) }, contentType = "search") {
                         SearchPillField(
                             query = query,
                             placeholder = searchPlaceholder,
@@ -213,11 +213,11 @@ fun <T> MediaPageScaffold(
                 }
                 if (isSearching) {
                     searchExtras.forEach { row ->
-                        item(key = "extra:" + row.key, span = { GridItemSpan(maxLineSpan) }) { row.content() }
+                        item(key = "extra:" + row.key, span = { GridItemSpan(maxLineSpan) }, contentType = "row") { row.content() }
                     }
                 }
                 if (!isSearching && pills.isNotEmpty()) {
-                    item(key = "pills", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "pills", span = { GridItemSpan(maxLineSpan) }, contentType = "pills") {
                         EdgeToEdgePillRow {
                             item(key = "all") { GenrePill("All", selectedPill == null) { onPill(null) } }
                             items(pills.size, key = { pills[it] }) { i ->
@@ -227,13 +227,13 @@ fun <T> MediaPageScaffold(
                     }
                 }
                 if (gridItems.isEmpty()) {
-                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { emptyContent() }
                     }
                 }
-                items(gridItems, key = gridKey) { item -> cell(item) }
+                items(gridItems, key = gridKey, contentType = { "cell" }) { item -> cell(item) }
                 if (footer != null) {
-                    item(key = "footer", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "footer", span = { GridItemSpan(maxLineSpan) }, contentType = "footer") {
                         Box(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) { footer() }
                     }
                 }
