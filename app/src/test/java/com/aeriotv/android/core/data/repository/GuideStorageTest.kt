@@ -68,7 +68,9 @@ class GuideStorageTest {
     @Test
     fun catchupHistoryIsRecommendedForTheChosenGuideDays() {
         val long = sample.copy(serverPastDays = 14, freeBytes = 800L * mb)
-        assertEquals(7, recommendedCatchupDays(long, 7))
+        // Guide Days also limits the past, so a longer history than it costs nothing.
+        assertEquals(0, recommendedCatchupDays(long, 7))
+        assertEquals(3, recommendedCatchupDays(long.copy(freeBytes = 900L * mb), 14))
         assertEquals(1, recommendedCatchupDays(long.copy(freeBytes = 0L), 7))
     }
 
