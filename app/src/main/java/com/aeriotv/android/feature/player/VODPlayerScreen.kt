@@ -1272,6 +1272,7 @@ fun VODPlayerScreen(
                         // Always-on tune/stall/feed tracer (tag AerioTrace).
                         addAnalyticsListener(tracer.analyticsListener)
                         com.aeriotv.android.core.playback.VodHttpTrace.attach(this, httpTrace)
+                        com.aeriotv.android.core.playback.ViewingState.attach(this)
                         tracer.tracedPlayer = this
                         addListener(object : Player.Listener {
                             // The tracer's AnalyticsListener does not observe
