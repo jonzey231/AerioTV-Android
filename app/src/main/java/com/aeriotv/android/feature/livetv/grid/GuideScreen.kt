@@ -1742,10 +1742,9 @@ fun GuideScreen(
             ) { gridContent() }
         }
         if (state.guideReadyIds != null && !rows.isEmpty) {
+            // Over the far end of the time header, where it hides no channel or program.
             com.aeriotv.android.feature.livetv.GuideLoadingMoreNotice(
-                Modifier.align(Alignment.BottomCenter).padding(
-                    bottom = com.aeriotv.android.ui.adaptive.LocalTabBarBottomInset.current + 8.dp,
-                ),
+                Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 8.dp),
             )
         }
         }

@@ -218,7 +218,7 @@ fun GuideLoadingNotice(modifier: Modifier = Modifier) {
     }
 }
 
-/** Sits over the foot of the guide while more channels are still being built. */
+/** Sits in the guide's time header while more channels are still being built. */
 @Composable
 fun GuideLoadingMoreNotice(modifier: Modifier = Modifier) {
     androidx.compose.material3.Surface(
@@ -227,16 +227,16 @@ fun GuideLoadingMoreNotice(modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         androidx.compose.foundation.layout.Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             androidx.compose.material3.CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(14.dp),
                 strokeWidth = 2.dp,
             )
             Text(
                 text = "Loading more channels",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 10.dp),
             )
