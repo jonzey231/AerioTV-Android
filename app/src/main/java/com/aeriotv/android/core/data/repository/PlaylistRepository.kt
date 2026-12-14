@@ -2667,22 +2667,47 @@ class PlaylistRepository @Inject constructor(
 
     /**
      * One-time removal of the filler ([isStandardFiller]) that earlier builds
-     * stored. Small batches, outside playback: each commit moves pages to
-     * shrink the file, and one large delete would need room for its journal.
+     * stored, outside playback. See [cleanFillerInBatches].
      */
     private suspend fun removeStoredFillerOnce(playlistId: String) {
         if (appPreferences.storedFillerRemovedOnce(playlistId)) return
         val targets = fillerTargets(channelSnapshotDao.nameKeyRowsAllProfiles(playlistId))
         if (targets.isEmpty()) return
         val startedAt = System.currentTimeMillis()
-        var removed = 0
-        for (batch in targets.chunked(100)) {
-            awaitSweepWindow()
-            removed += epgProgrammeDao.deleteFillerBatch(playlistId, batch, STANDARD_FILLER_LENGTH_MS)
-            delay(50)
+        val result = withContext(Dispatchers.IO) {
+            val db = database.openHelper.writableDatabase
+            val file = java.io.File(requireNotNull(db.path))
+            val wal = java.io.File(file.path + "-wal")
+            var largestLog = 0L
+            cleanFillerInBatches(
+                targets,
+                freeBytes = { file.parentFile?.usableSpace ?: 0L },
+                delete = { batch ->
+                    awaitSweepWindow()
+                    delay(50)
+                    epgProgrammeDao.deleteFillerBatch(playlistId, batch, STANDARD_FILLER_LENGTH_MS)
+                },
+                flushLog = {
+                    largestLog = maxOf(largestLog, wal.length())
+                    db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+                },
+                onBatch = { done, removed ->
+                    if (done % (FILLER_BATCH_CHANNELS * 40) == 0 || done == targets.size) {
+                        Log.i(
+                            "PlaylistRepo",
+                            "[EPG] filler cleanup: $done/${targets.size} keys, $removed rows, db=${file.length() shr 20}MB " +
+                                "largestLog=${largestLog shr 20}MB free=${(file.parentFile?.usableSpace ?: 0L) shr 20}MB",
+                        )
+                    }
+                },
+            )
         }
-        appPreferences.setStoredFillerRemoved(playlistId)
-        Log.i("PlaylistRepo", "[EPG] removed $removed stored filler programmes in ${System.currentTimeMillis() - startedAt}ms")
+        if (result.finished) appPreferences.setStoredFillerRemoved(playlistId)
+        Log.i(
+            "PlaylistRepo",
+            "[EPG] removed ${result.removed} stored filler programmes in ${System.currentTimeMillis() - startedAt}ms" +
+                if (result.finished) "" else " (stopped, low on space)",
+        )
     }
 
     /**
