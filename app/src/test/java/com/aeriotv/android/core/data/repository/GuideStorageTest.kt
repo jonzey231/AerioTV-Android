@@ -36,10 +36,10 @@ class GuideStorageTest {
     }
 
     @Test
-    fun bytesPerProgrammeComesFromTheFileWithinBounds() {
-        assertEquals(1_000L, measuredBytesPerProgramme(340_000_000L, 340_000))
-        assertEquals(1_500L, measuredBytesPerProgramme(50_000_000L, 100))
-        assertEquals(500L, measuredBytesPerProgramme(1_000L, 0))
+    fun programmeSizeComesFromItsTextWithinBounds() {
+        assertEquals(575L, programmeBytes(400.0))
+        assertEquals(400L, programmeBytes(0.0))
+        assertEquals(1_500L, programmeBytes(9_000.0))
     }
 
     @Test

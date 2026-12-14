@@ -131,8 +131,18 @@ interface EpgProgrammeDao {
     @Query("DELETE FROM epg_programme WHERE playlistId = :playlistId")
     suspend fun deleteForPlaylist(playlistId: String)
 
-    @Query("SELECT COUNT(*) FROM epg_programme")
-    suspend fun cachedCountAll(): Int
+    /**
+     * Average text bytes a programme costs, over a sample of unaired ones. The
+     * playlist id is stored five times (row and four indexes), the channel id
+     * three times.
+     */
+    @Query(
+        "SELECT AVG(5 * LENGTH(CAST(playlistId AS BLOB)) + 3 * LENGTH(CAST(channelId AS BLOB)) + " +
+            "LENGTH(CAST(title AS BLOB)) + LENGTH(CAST(description AS BLOB)) + LENGTH(CAST(category AS BLOB)) + " +
+            "IFNULL(LENGTH(CAST(subTitle AS BLOB)), 0) + IFNULL(LENGTH(CAST(iconUrl AS BLOB)), 0)) " +
+            "FROM (SELECT * FROM epg_programme WHERE playlistId = :playlistId AND endMillis > :fromMillis LIMIT 2000)"
+    )
+    suspend fun averageStoredText(playlistId: String, fromMillis: Long): Double?
 
     @Query("SELECT COUNT(*) FROM epg_programme WHERE playlistId = :playlistId")
     suspend fun cachedCount(playlistId: String): Int

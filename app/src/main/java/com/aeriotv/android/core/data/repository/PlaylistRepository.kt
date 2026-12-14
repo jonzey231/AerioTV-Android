@@ -2713,14 +2713,13 @@ class PlaylistRepository @Inject constructor(
         val byDay = epgProgrammeDao.countByDayAhead(playlistId, now).associate { it.day to it.programmes }
         val perDay = byDay[0] ?: 0
         if (cached == 0 || perDay == 0) return@withContext null
-        val file = java.io.File(requireNotNull(database.openHelper.writableDatabase.path))
         val sample = GuideStorageSample(
             programmesPerDay = perDay,
             cachedProgrammes = cached,
             freeBytes = context.filesDir.usableSpace,
             pastDaysLimit = (maxCatchupReachMs(playlistId) / 86_400_000L).toInt(),
             daysAheadSeen = guideHorizonDays(byDay),
-            bytesPerProgramme = measuredBytesPerProgramme(file.length(), epgProgrammeDao.cachedCountAll()),
+            bytesPerProgramme = programmeBytes(epgProgrammeDao.averageStoredText(playlistId, now) ?: 0.0),
         )
         Log.i("PlaylistRepo", "[EPG] guide size: $sample byDay=${byDay.toSortedMap()}")
         sample

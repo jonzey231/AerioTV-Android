@@ -1,15 +1,13 @@
 package com.aeriotv.android.core.data.repository
 
 /**
- * One cached programme with its indexes. A full cache measured about 780
- * bytes; the device's own file is used instead, within these bounds, because
- * a small cache carries the other tables too and would read far too high.
+ * What one programme takes on disk, from the text its row and index entries
+ * repeat ([EpgProgrammeDao.averageStoredText]). The fixed part covers the
+ * numbers and record headers, the factor the space pages leave unused. The
+ * database file cannot be divided instead: it also holds the movie catalog.
  */
-internal val GUIDE_BYTES_PER_PROGRAMME_RANGE = 500L..1_500L
-
-fun measuredBytesPerProgramme(databaseBytes: Long, programmes: Int): Long =
-    if (programmes <= 0) GUIDE_BYTES_PER_PROGRAMME_RANGE.first
-    else (databaseBytes / programmes).coerceIn(GUIDE_BYTES_PER_PROGRAMME_RANGE)
+fun programmeBytes(averageText: Double): Long =
+    ((averageText + 100) * 1.15).toLong().coerceIn(400L, 1_500L)
 
 /** What "All" is estimated at when the cache does not yet show how far the server's guide goes. */
 internal const val GUIDE_ALL_MIN_DAYS = 14
