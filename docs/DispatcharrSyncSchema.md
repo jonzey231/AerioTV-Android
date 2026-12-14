@@ -379,6 +379,7 @@ compatibility):
 | multiview.showLogos, multiview.logoPosition, multiview.logoSize | bool, string, int | multiviewLogos | multiview.showLogos, multiview.logoPosition, multiview.logoSize | multiview_show_logos, multiview_logo_position, multiview_logo_size | |
 | multiview.pickerShowSubtitles, multiview.pickerShowDescriptions | bool | multiviewSubtitles, multiviewDescriptions | multiviewPickerShowSubtitles, multiviewPickerShowDescriptions | multiview_picker_show_subtitles, multiview_picker_show_descriptions | |
 | vodLibraryRefreshHours | int | refreshLibrary | vodLibraryRefreshHours | vod_library_refresh_hours | |
+| catchupHistoryDays | int | catchupHistory | catchupHistoryDays | catchup_history_days | |
 | tmdbPostersEnabled | bool | tmdb | TMDBPosters.enabledDefaultsKey | app_behaviors_program_posters_tmdb_enabled | programPostersTmdbEnabled |
 | displayScaleMovies | double | vodDisplayScale | uiScale | display_scale_movies | |
 | moviesSortOrder, seriesSortOrder | string | vodSortOrder | moviesSortOrder, seriesSortOrder | movies_sort_order, series_sort_order | |
@@ -423,6 +424,7 @@ wrong type is ignored and the local setting is left unchanged:
 | dvrPreRollMins, dvrPostRollMins | int minutes 0 to 240 |
 | dvrDefaultDestination | `"server"` (default), `"local"` |
 | vodLibraryRefreshHours | int hours 0 to 720 |
+| catchupHistoryDays | int days 0 to 30; 0 (default) keeps all the server offers. Choices offered: 1, 3, 7, 14, All. Caps each channel's catch-up days; channels without catch-up keep 24 hours |
 | liveRewindDepthMinutes | int minutes 1 to 1440 |
 | liveRewindKeepCount | int 1 to 5 |
 | liveRewindRetentionHours | int 1 to 720 |

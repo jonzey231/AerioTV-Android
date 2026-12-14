@@ -110,6 +110,7 @@ object SyncItemCatalog {
         )),
         SyncItemGroup("liveTV", "Live TV", listOf(
             SyncItem("defaultLiveTVView", "Default View", listOf("defaultLiveTvView")),
+            SyncItem("catchupHistory", "Catch-up History", listOf("catchupHistoryDays")),
             SyncItem("guideLayout", "Guide Layout", listOf("guideLayout")),
             SyncItem("groupSelection", "Group Selection", listOf("phoneGroupSelector", "guideGroupSelector", "guideSidebarLayout")),
             SyncItem("edgeSwipeSidebar", "Swipe from Left Edge Opens Sidebar", listOf("liveTvEdgeSwipeOpensSidebar")),

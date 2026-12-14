@@ -103,6 +103,7 @@ fun LiveTvSettingsScreen(
     val roundedArtwork by viewModel.roundedArtwork.collectAsStateWithLifecycle(initialValue = true)
     val roundedArtworkGuide by viewModel.roundedArtworkGuide.collectAsStateWithLifecycle(initialValue = false)
     val roundedProgramCells by viewModel.roundedProgramCells.collectAsStateWithLifecycle(initialValue = false)
+    val catchupHistoryDays by viewModel.catchupHistoryDays.collectAsStateWithLifecycle(initialValue = 0)
     val defaultLiveTVView by viewModel.defaultLiveTVView.collectAsStateWithLifecycle(initialValue = "")
     val liveTvLayout by viewModel.liveTvLayout.collectAsStateWithLifecycle(initialValue = "basic")
     val phoneGroupSelector by viewModel.phoneGroupSelector.collectAsStateWithLifecycle(initialValue = "sidebar")
@@ -148,6 +149,23 @@ fun LiveTvSettingsScreen(
                                 onClick = { confirmClearRecents = true },
                             )
                         }
+                    }
+                }
+                item("catchup-history") {
+                    SettingsSection(header = "Catch-up History") {
+                        SettingsPickerRow(
+                            title = "Catch-up History",
+                            subtitle = "Past programs kept on this device. Older ones are removed.",
+                            options = listOf(1, 3, 7, 14, 0).map { days ->
+                                SettingsPickerOption(
+                                    days,
+                                    when (days) { 0 -> "All"; 1 -> "1 Day"; else -> "$days Days" },
+                                    icon = Icons.Filled.History,
+                                )
+                            },
+                            selected = catchupHistoryDays,
+                            onSelect = viewModel::setCatchupHistoryDays,
+                        )
                     }
                 }
                 // MARK: Guide Presentation

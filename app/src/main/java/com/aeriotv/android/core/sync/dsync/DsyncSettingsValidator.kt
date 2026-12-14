@@ -43,6 +43,7 @@ object DsyncSettingsValidator {
         "dvrPreRollMins" to { it in 0..240 },
         "dvrPostRollMins" to { it in 0..240 },
         "vodLibraryRefreshHours" to { it in 0..720 },
+        "catchupHistoryDays" to { it in 0..30 },
         "liveRewindDepthMinutes" to { it in 1..1440 },
         "liveRewindKeepCount" to { it in 1..5 },
         "liveRewindRetentionHours" to { it in 1..720 },
