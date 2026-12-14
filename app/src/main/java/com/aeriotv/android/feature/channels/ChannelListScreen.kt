@@ -645,8 +645,9 @@ fun ChannelListScreen(
                 items(
                     collections.filter { it.placement == ChannelCollection.PLACEMENT_BEGINNING },
                     key = { "coll_${it.id}" },
+                    contentType = { "collection" },
                 ) { c -> collectionPillItem(c) }
-                items(groups, key = { "grp_$it" }) { group ->
+                items(groups, key = { "grp_$it" }, contentType = { "group" }) { group ->
                     // Same capsule treatment as the Guide's phone pills (user
                     // report: the two views' pills didn't match; Material's
                     // default FilterChip is an 8dp rounded rect).
@@ -670,6 +671,7 @@ fun ChannelListScreen(
                 items(
                     collections.filter { it.placement != ChannelCollection.PLACEMENT_BEGINNING },
                     key = { "coll_${it.id}" },
+                    contentType = { "collection" },
                 ) { c -> collectionPillItem(c) }
             }
         }
@@ -804,14 +806,14 @@ fun ChannelListScreen(
                 val hitsShown = programHits?.hits?.isNotEmpty() == true
                 if (filtered.isEmpty() && com.aeriotv.android.feature.playlist.HeldListCopy.showsLaunchError(state.launchError, state.channels.isNotEmpty())) {
                     // A held key with nothing loaded: the error state, not "No Channels in This Group".
-                    item(key = "list.launchError") {
+                    item(key = "list.launchError", contentType = "notice") {
                         com.aeriotv.android.feature.livetv.LaunchErrorNotice(
                             message = state.launchError.orEmpty(),
                             onTryAgain = { viewModel.refreshPlaylist() },
                         )
                     }
                 } else if (filtered.isEmpty() && !(programSearchActive && (hitsShown || programHits == null))) {
-                    item(key = "list.emptyGroup") {
+                    item(key = "list.emptyGroup", contentType = "notice") {
                         EmptyGroupNotice(
                             isSearching = state.searchQuery.isNotBlank(),
                             onShowAllChannels = {
@@ -827,7 +829,7 @@ fun ChannelListScreen(
                 if (programSearchActive && filtered.isNotEmpty()) {
                     liveSearchSectionHeader(LiveSearchCopy.CHANNELS_HEADER, "live.channels.header")
                 }
-                items(items = filtered, key = { it.url }) { channel ->
+                items(items = filtered, key = { it.url }, contentType = { "channel" }) { channel ->
                     val programmes = state.epgByChannel[channel.guideMatchKey].orEmpty()
                     val nowProgramme = programmes.nowPlaying()
                     ChannelRow(
@@ -1876,7 +1878,7 @@ private fun ChannelGuidePanel(
                     .padding(vertical = 6.dp)
                     .nestedScroll(panelScrollDamper),
             ) {
-                items(recentlyAired.size) { i ->
+                items(recentlyAired.size, contentType = { "programme" }) { i ->
                     val programme = recentlyAired[i]
                     val replayable = channel.canReplay(programme, now)
                     val watchPast: (() -> Unit)? = if (replayable && onWatchPast != null) {
@@ -1906,7 +1908,7 @@ private fun ChannelGuidePanel(
                     // at the top, so it doubles as the hint that everything
                     // above it is history. Same idiom as a messaging app's
                     // "new messages" separator.
-                    item {
+                    item(contentType = "boundary") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1950,7 +1952,7 @@ private fun ChannelGuidePanel(
                         }
                     }
                 }
-                items(upcoming.size) { i ->
+                items(upcoming.size, contentType = { "programme" }) { i ->
                     val programme = upcoming[i]
                     UpcomingProgrammeRow(
                         programme = programme,
