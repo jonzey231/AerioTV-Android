@@ -43,6 +43,17 @@ class GuideStorageTest {
     }
 
     @Test
+    fun strayListingsFarAheadDoNotStretchTheHorizon() {
+        assertEquals(14, guideHorizonDays(mapOf(0 to 1_000, 1 to 900, 13 to 150, 60 to 3)))
+        assertEquals(0, guideHorizonDays(emptyMap()))
+    }
+
+    @Test
+    fun theAvailableRoomLeavesTheSpareMarginOut() {
+        assertEquals("300 MB", guideAvailableLabel(sample))
+    }
+
+    @Test
     fun theCacheAlreadyOnDiskCountsAsSpace() {
         assertNull(guideStorageWarning(sample.copy(cachedProgrammes = 600_000), 0))
     }

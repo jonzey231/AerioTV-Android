@@ -7,6 +7,9 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.aeriotv.android.core.data.db.entity.EpgProgrammeEntity
 
+/** How many programmes start on day [day] ahead (0 = the next 24 hours). */
+data class DayProgrammeCount(val day: Int, val programmes: Int)
+
 @Dao
 interface EpgProgrammeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -134,14 +137,13 @@ interface EpgProgrammeDao {
     @Query("SELECT COUNT(*) FROM epg_programme WHERE playlistId = :playlistId")
     suspend fun cachedCount(playlistId: String): Int
 
+    /** Programmes not yet aired, per whole day from [fromMillis]. */
     @Query(
-        "SELECT COUNT(*) FROM epg_programme WHERE playlistId = :playlistId " +
-            "AND endMillis > :fromMillis AND startMillis >= :fromMillis AND startMillis < :toMillis"
+        "SELECT (startMillis - :fromMillis) / 86400000 AS day, COUNT(*) AS programmes FROM epg_programme " +
+            "WHERE playlistId = :playlistId AND endMillis > :fromMillis AND startMillis >= :fromMillis " +
+            "GROUP BY day"
     )
-    suspend fun countStartingBetween(playlistId: String, fromMillis: Long, toMillis: Long): Int
-
-    @Query("SELECT MAX(startMillis) FROM epg_programme WHERE playlistId = :playlistId")
-    suspend fun latestStart(playlistId: String): Long?
+    suspend fun countByDayAhead(playlistId: String, fromMillis: Long): List<DayProgrammeCount>
 
     /** A limited slice of the programmes starting at or after [cutoffMillis]. */
     @Query(

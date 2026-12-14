@@ -655,7 +655,9 @@ fun EditPlaylistScreen(
                     com.aeriotv.android.core.data.repository.guideStorageWarning(it, sanitizeGuideDays(epgRetentionDays))
                 }
                 SettingsSection(
-                    header = "Guide Days",
+                    header = "Guide Days" + storage?.let {
+                        ", ${com.aeriotv.android.core.data.repository.guideAvailableLabel(it)} available"
+                    }.orEmpty(),
                     footer = listOfNotNull(
                         "How many days of guide data to load, back and ahead. " +
                             "Dispatcharr only; other sources show what their guide carries.",

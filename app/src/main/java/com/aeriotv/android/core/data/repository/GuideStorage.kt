@@ -14,6 +14,16 @@ fun measuredBytesPerProgramme(databaseBytes: Long, programmes: Int): Long =
 /** What "All" is estimated at when the cache does not yet show how far the server's guide goes. */
 internal const val GUIDE_ALL_MIN_DAYS = 14
 
+/**
+ * How far ahead the cached guide really reaches: the last day still carrying a
+ * tenth of the next 24 hours' listings. A few stray programmes months out must
+ * not size the whole guide.
+ */
+fun guideHorizonDays(programmesByDay: Map<Int, Int>): Int {
+    val floor = (programmesByDay[0] ?: 0) / 10
+    return programmesByDay.filterValues { it > floor }.keys.maxOrNull()?.plus(1) ?: 0
+}
+
 /** What this device holds now; the base for sizing the other Guide Days choices. */
 data class GuideStorageSample(
     val programmesPerDay: Int,
@@ -37,6 +47,9 @@ fun guideBytes(sample: GuideStorageSample, days: Int): Long {
 private fun guideBudget(sample: GuideStorageSample): Long =
     (sample.freeBytes + sample.cachedProgrammes * sample.bytesPerProgramme - FILLER_MIN_FREE_BYTES).coerceAtLeast(0L)
 
+/** The room the estimates are compared against, for the section heading. */
+fun guideAvailableLabel(sample: GuideStorageSample): String = guideSizeLabel(guideBudget(sample)).removePrefix("about ")
+
 fun guideDaysFit(sample: GuideStorageSample, days: Int): Boolean = guideBytes(sample, days) <= guideBudget(sample)
 
 fun guideSizeLabel(bytes: Long): String {
@@ -51,7 +64,7 @@ fun guideSizeLabel(bytes: Long): String {
 /** Null when [selected] fits; otherwise what it needs and the largest choice that does fit. */
 fun guideStorageWarning(sample: GuideStorageSample, selected: Int, choices: List<Int> = listOf(14, 7, 3, 1)): String? {
     if (guideDaysFit(sample, selected)) return null
-    val available = guideSizeLabel(guideBudget(sample)).removePrefix("about ")
+    val available = guideAvailableLabel(sample)
     val fits = choices.firstOrNull { guideDaysFit(sample, it) }
     val advice = when (fits) {
         null -> "This device is low on space."

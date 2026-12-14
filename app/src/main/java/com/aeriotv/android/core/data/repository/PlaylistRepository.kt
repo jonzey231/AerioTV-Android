@@ -2710,18 +2710,20 @@ class PlaylistRepository @Inject constructor(
     suspend fun guideStorageSample(playlistId: String): GuideStorageSample? = withContext(Dispatchers.IO) {
         val cached = epgProgrammeDao.cachedCount(playlistId)
         val now = System.currentTimeMillis()
-        val perDay = epgProgrammeDao.countStartingBetween(playlistId, now, now + 86_400_000L)
+        val byDay = epgProgrammeDao.countByDayAhead(playlistId, now).associate { it.day to it.programmes }
+        val perDay = byDay[0] ?: 0
         if (cached == 0 || perDay == 0) return@withContext null
-        val latest = epgProgrammeDao.latestStart(playlistId) ?: now
         val file = java.io.File(requireNotNull(database.openHelper.writableDatabase.path))
-        GuideStorageSample(
+        val sample = GuideStorageSample(
             programmesPerDay = perDay,
             cachedProgrammes = cached,
             freeBytes = context.filesDir.usableSpace,
             pastDaysLimit = (maxCatchupReachMs(playlistId) / 86_400_000L).toInt(),
-            daysAheadSeen = ((latest - now) / 86_400_000L).toInt(),
+            daysAheadSeen = guideHorizonDays(byDay),
             bytesPerProgramme = measuredBytesPerProgramme(file.length(), epgProgrammeDao.cachedCountAll()),
         )
+        Log.i("PlaylistRepo", "[EPG] guide size: $sample byDay=${byDay.toSortedMap()}")
+        sample
     }
 
     /**
