@@ -326,7 +326,11 @@ fun DvrTabContent(
         ) {
             // Recordings kept from a deleted playlist come last, under their
             // own header (DvrSavedOnDevice).
-            items(items = DvrSavedOnDevice.rows(state.visible), key = { (it as? DvrViewModel.Recording)?.id ?: DvrSavedOnDevice.HEADER_KEY }) { entry ->
+            items(
+                items = DvrSavedOnDevice.rows(state.visible),
+                key = { (it as? DvrViewModel.Recording)?.id ?: DvrSavedOnDevice.HEADER_KEY },
+                contentType = { if (it is DvrViewModel.Recording) "recording" else "header" },
+            ) { entry ->
                 if (entry !is DvrViewModel.Recording) {
                     Text(
                         DvrSavedOnDevice.TITLE,

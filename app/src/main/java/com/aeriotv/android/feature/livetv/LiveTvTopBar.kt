@@ -307,8 +307,9 @@ fun LiveTvPillsRow(
         items(
             collections.filter { it.placement == ChannelCollection.PLACEMENT_BEGINNING },
             key = { "coll_${it.id}" },
+            contentType = { "collection" },
         ) { c -> collectionPillItem(c) }
-        items(groups, key = { "grp_$it" }) { group ->
+        items(groups, key = { "grp_$it" }, contentType = { "group" }) { group ->
             FilterChip(
                 selected = selectedGroup == group,
                 onClick = { onSelectGroup(group) },
@@ -329,6 +330,7 @@ fun LiveTvPillsRow(
         items(
             collections.filter { it.placement != ChannelCollection.PLACEMENT_BEGINNING },
             key = { "coll_${it.id}" },
+            contentType = { "collection" },
         ) { c -> collectionPillItem(c) }
     }
 }
@@ -661,8 +663,9 @@ private fun LiveTvHeaderPillStrip(
         items(
             collections.filter { it.placement == ChannelCollection.PLACEMENT_BEGINNING },
             key = { "coll_${it.id}" },
+            contentType = { "collection" },
         ) { c -> collectionPillItem(c) }
-        items(groups, key = { "grp_$it" }) { group ->
+        items(groups, key = { "grp_$it" }, contentType = { "group" }) { group ->
             val isDefault = group == defaultToken ||
                 (group == PlaylistViewModel.ALL_GROUPS && defaultToken.isBlank())
             Box {
@@ -718,6 +721,7 @@ private fun LiveTvHeaderPillStrip(
         items(
             collections.filter { it.placement != ChannelCollection.PLACEMENT_BEGINNING },
             key = { "coll_${it.id}" },
+            contentType = { "collection" },
         ) { c -> collectionPillItem(c) }
     }
 }

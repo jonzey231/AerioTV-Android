@@ -1396,7 +1396,7 @@ private fun SeasonPicker(
         contentPadding = PaddingValues(horizontal = edgeInset),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(items = seasons) { season ->
+        items(items = seasons, key = { it }) { season ->
             val isSelected = season == selected
             if (isTv) {
                 // TV chrome canon (ui/tv/TvChrome.kt): same capsule + ring rules

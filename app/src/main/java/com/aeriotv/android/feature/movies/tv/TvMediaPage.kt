@@ -1486,7 +1486,7 @@ fun <T> TvMediaPage(
                     Box(modifier = Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { emptyContent() }
                 }
             }
-            itemsIndexed(items = gridItems, key = { _, it -> gridKey(it) }) { index, item ->
+            itemsIndexed(items = gridItems, key = { _, it -> gridKey(it) }, contentType = { _, _ -> "cell" }) { index, item ->
                 val k = gridKey(item)
                 val requester = remember(k) { cellRequesters.getOrPut(k) { FocusRequester() } }
                 val cellModifier = Modifier
@@ -1660,7 +1660,8 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.fullSpan(
     onMeasured: (Any, Int) -> Unit = { _, _ -> },
     content: @Composable () -> Unit,
 ) {
-    item(key = key, span = { GridItemSpan(maxLineSpan) }) {
+    // "shelf:Title" and "extra:0" share a composition slot type with their own kind only.
+    item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key.toString().substringBefore(':')) {
         val bleedStart = TvPage.overscan + TvPage.contentInset
         val bleedEnd = TvPage.overscan + TvPage.heroInset
         Box(

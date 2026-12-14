@@ -589,7 +589,7 @@ fun AddToMultiviewSheet(
                         // offered as an "add" toggle (a stray tap must not
                         // deselect it). Only under the Channels source.
                         if (currentChannel != null) {
-                            item(key = "tile1_now") {
+                            item(key = "tile1_now", contentType = "pinned") {
                                 NowPlayingPinnedRow(
                                     channel = currentChannel,
                                     nowTitle = state.epgByChannel[currentChannel.guideMatchKey]
@@ -598,8 +598,8 @@ fun AddToMultiviewSheet(
                             }
                         }
                         if (showRecent) {
-                            item(key = "hdr_recent") { SectionHeader("Recent") }
-                            items(items = recentChannels, key = { "recent_${it.url}" }) { channel ->
+                            item(key = "hdr_recent", contentType = "header") { SectionHeader("Recent") }
+                            items(items = recentChannels, key = { "recent_${it.url}" }, contentType = { "channel" }) { channel ->
                                 val isSel = channel.id in selectedIds
                                 val now = state.epgByChannel[channel.guideMatchKey]?.nowPlaying(nowMs)
                                 ChannelPickerRow(
@@ -612,9 +612,9 @@ fun AddToMultiviewSheet(
                                     onToggle = { commitChannel(channel, isSel) },
                                 )
                             }
-                            item(key = "hdr_all") { SectionHeader("All Channels") }
+                            item(key = "hdr_all", contentType = "header") { SectionHeader("All Channels") }
                         }
-                        itemsIndexed(items = filtered, key = { _, it -> "all_${it.url}" }) { index, channel ->
+                        itemsIndexed(items = filtered, key = { _, it -> "all_${it.url}" }, contentType = { _, _ -> "channel" }) { index, channel ->
                             val isSel = channel.id in selectedIds
                             val now = state.epgByChannel[channel.guideMatchKey]?.nowPlaying(nowMs)
                             ChannelPickerRow(
