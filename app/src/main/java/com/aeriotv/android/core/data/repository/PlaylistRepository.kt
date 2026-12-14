@@ -2534,8 +2534,13 @@ class PlaylistRepository @Inject constructor(
         // one profile's narrower archive must not bound another's history.
         val days = runCatching { channelSnapshotDao.maxCatchupDaysAllProfiles(playlistId) }
             .getOrNull() ?: GUIDE_DAYS_ALL_MAX_BACK
-        return maxOf(1, minOf(days, GUIDE_DAYS_ALL_MAX_BACK)) * 86_400_000L
+        val kept = cappedCatchupDays(minOf(days, GUIDE_DAYS_ALL_MAX_BACK), catchupHistoryLimit())
+        return maxOf(1, kept) * 86_400_000L
     }
+
+    /** The user's Catch-up History choice, 0 when unset or unreadable. */
+    private suspend fun catchupHistoryLimit(): Int =
+        runCatching { appPreferences.catchupHistoryDays.first() }.getOrDefault(0)
 
     /**
      * The shared per-channel history floor ([EpgHistoryWindow]) from every
@@ -2552,8 +2557,9 @@ class PlaylistRepository @Inject constructor(
         if (snapshot.isEmpty()) return null
         // A key seen in several profiles takes the widest window any has.
         val daysByKey = HashMap<String, Int>()
+        val limit = catchupHistoryLimit()
         for (row in snapshot) {
-            val days = minOf(maxOf(row.catchupDays, 0), GUIDE_DAYS_ALL_MAX_BACK)
+            val days = cappedCatchupDays(minOf(maxOf(row.catchupDays, 0), GUIDE_DAYS_ALL_MAX_BACK), limit)
             val key = row.toChannel().guideChannelId().value
             val prior = daysByKey[key]
             if (prior == null || days > prior) daysByKey[key] = days
