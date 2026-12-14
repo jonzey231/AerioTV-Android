@@ -200,6 +200,8 @@ class AerioTVApplication : Application(), Configuration.Provider, SingletonImage
         // Android#131: guide-keep and EPG sweep decisions follow the PROCESS
         // lifecycle, not a nav destination's.
         com.aeriotv.android.core.data.repository.EpgSweepGate.install()
+        com.aeriotv.android.core.data.repository.EpgSweepGate.holdWhileViewing =
+            com.aeriotv.android.core.playback.ViewingState.holdsOn(this)
         appScope.launch {
             appPreferences.timeFormat.collect {
                 com.aeriotv.android.core.ui.ClockFormat.mode.value =

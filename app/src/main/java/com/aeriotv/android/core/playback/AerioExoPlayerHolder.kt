@@ -3390,6 +3390,7 @@ class AerioExoPlayerHolder @Inject constructor(
             .build()
             .apply {
                 PlaybackActivityTracker.playerCreated()
+                ViewingState.attach(this)
                 addListener(LoggingPlayerListener)
                 addListener(watchdogListener)
                 // Always-on: network LOAD errors into the shareable log (GH #32).
