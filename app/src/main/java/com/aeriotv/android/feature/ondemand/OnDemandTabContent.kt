@@ -151,18 +151,14 @@ fun OnDemandTabContent(
     // episodes), replacing the rails that sat squished atop the Movies / Series
     // grids. Its pill only appears when there is in-progress content. Rows are
     // self-contained (title/poster/position/duration/vodType) so no library
-    // join is needed; an item is "in progress" if it has a position, is not
-    // flagged finished, and is not within 5 minutes of the end (the same
-    // heuristic the old rails and iOS use).
+    // join is needed; see [continueWatching] for which rows count.
     val recentProgress by watchVm.observeRecent(30).collectAsStateWithLifecycle(initialValue = emptyList())
     // Hidden titles leave Continue Watching with every other list.
     val hiddenTitles by viewModel.hiddenTitles.collectAsStateWithLifecycle()
     val continueWatchingRows = remember(recentProgress, hiddenTitles) {
-        recentProgress.filter { row ->
+        com.aeriotv.android.feature.watchprogress.continueWatching(recentProgress).filter { row ->
             val key = if (row.vodType == "episode") row.seriesId?.let { "s:" + it } else "m:" + row.videoId
-            row.positionMs > 0L && !row.isFinished &&
-                (row.durationMs <= 0L || row.positionMs < row.durationMs - 5 * 60 * 1000L) &&
-                (key == null || key !in hiddenTitles)
+            key == null || key !in hiddenTitles
         }
     }
     val availableSections = remember(continueWatchingRows.isNotEmpty()) {
