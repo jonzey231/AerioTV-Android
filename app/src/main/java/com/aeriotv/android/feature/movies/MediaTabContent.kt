@@ -132,9 +132,7 @@ fun MediaTabContent(
     val recentFlow = remember(watchVm) { watchVm.observeRecent(40) }
     val recentProgress by recentFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val heroPages: List<MediaHeroPage> = remember(recentProgress, state.catalogMovies, state.catalogSeries, state.resolvedMovies, state.resolvedSeries, kind, hiddenTitles) {
-        val rows = recentProgress.filter { r ->
-            r.positionMs > 0L && !r.isFinished && (r.durationMs <= 0L || r.positionMs < r.durationMs - 5 * 60_000L)
-        }
+        val rows = com.aeriotv.android.feature.watchprogress.continueWatching(recentProgress)
         if (kind == MediaKind.Movies) {
             rows.filter { it.vodType == "movie" }.mapNotNull { r ->
                 val m = viewModel.movieByUuid(r.videoId)
@@ -173,9 +171,7 @@ fun MediaTabContent(
     // A row the user removes leaves this set at once, so the held hero
     // cannot outlive it (removal is a user action, not a load transition).
     val progressKeys: Set<String> = remember(recentProgress, state.catalogMovies, state.catalogSeries, state.resolvedMovies, state.resolvedSeries, kind, hiddenTitles) {
-        val rows = recentProgress.filter { r ->
-            r.positionMs > 0L && !r.isFinished && (r.durationMs <= 0L || r.positionMs < r.durationMs - 5 * 60_000L)
-        }
+        val rows = com.aeriotv.android.feature.watchprogress.continueWatching(recentProgress)
         if (kind == MediaKind.Movies) {
             rows.filter { it.vodType == "movie" }
                 .filterNot { r -> (viewModel.movieByUuid(r.videoId)?.toMediaItem()?.key ?: ("m:" + r.videoId)) in hiddenTitles }

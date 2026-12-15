@@ -17,6 +17,7 @@ import com.aeriotv.android.core.data.db.dao.WatchProgressDao
 import com.aeriotv.android.core.data.db.entity.ChannelSnapshotEntity
 import com.aeriotv.android.core.data.db.entity.WatchProgressEntity
 import com.aeriotv.android.core.preferences.AppPreferences
+import com.aeriotv.android.feature.watchprogress.continueWatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,8 +38,9 @@ import javax.inject.Singleton
  *    watch-count ranking) padded with favorites and then the playlist's first
  *    logo-bearing channels so a fresh install still fills the row. Cards deep
  *    link `aeriotv://channel/<id>` straight into fullscreen playback.
- *  - The launcher's Watch Next row: unfinished VOD/episode progress rows
- *    (tvOS "Continue Watching" section), deep linking
+ *  - The launcher's Watch Next row: unfinished VOD/episode progress rows and
+ *    the queued next episode of a series ([watchNextRows]; the tvOS
+ *    "Continue Watching" section), deep linking
  *    `aeriotv://vodplay/<videoId>?episode=0|1` so a click RESUMES playback
  *    rather than landing on the detail page.
  *
@@ -86,7 +88,7 @@ class HomeChannelsPublisher @Inject constructor(
                 playlistDao.observeActive(),
                 appPreferences.recentChannelIds,
                 favoriteChannelDao.observeAll(),
-                watchProgressDao.observeRecent(WATCH_NEXT_LIMIT * 2)
+                watchProgressDao.observeRecent(PROGRESS_WINDOW)
                     .map { rows -> rows.filter { it.vodType != "recording" } },
             ) { playlists, recents, favorites, progress ->
                 PublishInputs(
@@ -113,7 +115,7 @@ class HomeChannelsPublisher @Inject constructor(
             activePlaylistId = playlistDao.firstActive()?.id,
             recentIds = emptyList(),
             favoriteIds = favoriteChannelDao.allOnce().map { it.channelId },
-            progress = watchProgressDao.allOnce().take(WATCH_NEXT_LIMIT * 2),
+            progress = watchProgressDao.allOnce().take(PROGRESS_WINDOW),
         )
         runCatching { publish(inputs) }
             .onFailure { android.util.Log.w(TAG, "publishNow failed", it) }
@@ -213,15 +215,7 @@ class HomeChannelsPublisher @Inject constructor(
     }
 
     private fun publishWatchNext(helper: PreviewChannelHelper, progress: List<WatchProgressEntity>) {
-        val wanted = progress
-            .asSequence()
-            .filter { !it.isFinished && it.positionMs > 0 && it.durationMs > 0 }
-            // DVR-recording playback rows store their URL as the videoId;
-            // those aren't VOD deep-linkable, so keep them off the launcher.
-            .filter { "://" !in it.videoId }
-            .sortedByDescending { it.updatedAt }
-            .take(WATCH_NEXT_LIMIT)
-            .associateBy { it.videoId }
+        val wanted = watchNextRows(progress, WATCH_NEXT_LIMIT).associateBy { it.videoId }
 
         // Enumerate our existing Watch Next rows so removals (finished /
         // deleted progress) leave the launcher too.
@@ -246,16 +240,20 @@ class HomeChannelsPublisher @Inject constructor(
 
         for (entry in wanted.values) {
             val isEpisode = entry.vodType == "episode"
+            // A queued next episode has nothing to resume: the launcher gets
+            // it as "next", with no position or duration.
+            val queued = entry.positionMs <= 0L
             val builder = WatchNextProgram.Builder()
                 .setType(
                     if (isEpisode) TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
                     else TvContractCompat.WatchNextPrograms.TYPE_MOVIE,
                 )
-                .setWatchNextType(TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
+                .setWatchNextType(
+                    if (queued) TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT
+                    else TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE,
+                )
                 .setLastEngagementTimeUtcMillis(entry.updatedAt)
                 .setTitle(entry.title)
-                .setLastPlaybackPositionMillis(entry.positionMs.toInt())
-                .setDurationMillis(entry.durationMs.toInt())
                 .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_2_3)
                 .setIntentUri(
                     Uri.parse(
@@ -264,6 +262,10 @@ class HomeChannelsPublisher @Inject constructor(
                     ),
                 )
                 .setInternalProviderId(entry.videoId)
+            if (!queued) {
+                builder.setLastPlaybackPositionMillis(entry.positionMs.toInt())
+                    .setDurationMillis(entry.durationMs.toInt())
+            }
             entry.posterUrl?.takeIf { it.isNotBlank() }
                 ?.let { builder.setPosterArtUri(Uri.parse(it)) }
             if (isEpisode) {
@@ -276,9 +278,15 @@ class HomeChannelsPublisher @Inject constructor(
                 // Plain update rather than helper.updateWatchNextProgram: the
                 // helper's no-op diff re-reads the row through a Cursor it
                 // never closes (see ourPreviewChannel above), once per row.
+                val values = program.toContentValues()
+                if (queued) {
+                    // An update keeps unnamed columns: clear a stale resume bar.
+                    values.putNull(TvContractCompat.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
+                    values.putNull(TvContractCompat.WatchNextPrograms.COLUMN_DURATION_MILLIS)
+                }
                 context.contentResolver.update(
                     TvContractCompat.buildWatchNextProgramUri(existingId),
-                    program.toContentValues(), null, null,
+                    values, null, null,
                 )
             } else {
                 helper.publishWatchNextProgram(program)
@@ -321,5 +329,25 @@ class HomeChannelsPublisher @Inject constructor(
         private const val MAX_CHANNEL_CARDS = 6
         /** tvOS syncs up to 10 continue-watching entries; match it. */
         private const val WATCH_NEXT_LIMIT = 10
+        /** Recent progress rows to pick from, as many as the in-app hero reads.
+         *  A queued episode needs its finished sibling in the same window. */
+        private const val PROGRESS_WINDOW = WATCH_NEXT_LIMIT * 4
     }
 }
+
+/**
+ * The progress rows the launcher's Watch Next row shows, newest first: what
+ * [continueWatching] keeps, one row per series, at most [limit].
+ */
+internal fun watchNextRows(rows: List<WatchProgressEntity>, limit: Int): List<WatchProgressEntity> =
+    continueWatching(rows)
+        .asSequence()
+        // DVR-recording playback rows store their URL as the videoId; those
+        // aren't VOD deep-linkable, so keep them off the launcher.
+        .filter { "://" !in it.videoId }
+        // A resume card needs a duration for its progress bar.
+        .filter { it.positionMs <= 0L || it.durationMs > 0L }
+        .sortedByDescending { it.updatedAt }
+        .distinctBy { row -> row.seriesId?.takeIf { row.vodType == "episode" } ?: row.videoId }
+        .take(limit)
+        .toList()
