@@ -1880,6 +1880,7 @@ fun AerioTVNavHost(
                                 videoCodec = s.videoCodec,
                                 audioCodec = s.audioCodec,
                                 sourceName = s.m3uAccount?.let { m3uNames[it] },
+                                streamHash = s.streamHash,
                             )
                         }
                     },

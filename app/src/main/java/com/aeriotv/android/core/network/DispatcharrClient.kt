@@ -3165,6 +3165,14 @@ data class DispatcharrChannelStream(
     val m3uAccount: Int? = null,
     @SerialName("stream_stats")
     val streamStats: JsonObject? = null,
+    /**
+     * The stream's own playback id. Any user level can read it (the streams
+     * list answers a Standard account), and /proxy/ts/stream/<stream_hash>
+     * plays that ONE feed directly, with no change_stream call and no effect on
+     * anyone else watching the channel. Powers the blackout check's feed walk.
+     */
+    @SerialName("stream_hash")
+    val streamHash: String? = null,
 ) {
     private fun stat(key: String): String? =
         (streamStats?.get(key) as? JsonPrimitive)?.contentOrNull

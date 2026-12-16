@@ -253,7 +253,7 @@ class LiveStreamFailover(
             // The deadline is moot: we have a definitive answer already.
             deadlineJob?.cancel()
             deadlineJob = null
-            if (h == null || !h.canSwitch(id)) {
+            if (h == null || !canSwitchNow(h, id)) {
                 Log.i(TAG, "[FAILOVER] 503 reason=\"$reason\" -> standing retry")
                 _statusText.value = "Channel unavailable. Retrying..."
                 onWalkOutcome?.invoke(true, WalkOutcome.NO_SWITCH)
@@ -295,8 +295,14 @@ class LiveStreamFailover(
      *  open across the whole walk, see [WALK_INGEST_TIMEOUT_MS]. */
     fun canWalk(channelId: String?): Boolean {
         val id = channelId ?: return false
-        return runCatching { hooks?.canSwitch(id) }.getOrNull() == true
+        return runCatching { hooks?.let { canSwitchNow(it, id) } }.getOrNull() == true
     }
+
+    /** [Hooks.canSwitch], except never while the blackout check has pinned this
+     *  channel to one feed: the walk would change_stream the channel's shared
+     *  session under every other viewer instead of the pinned direct feed. */
+    private fun canSwitchNow(h: Hooks, id: String): Boolean =
+        !com.aeriotv.android.core.playback.blackout.BlackoutPin.isPinned(id) && h.canSwitch(id)
 
     /** Teardown / pipeline stop: cancel the deadline, KEEP the tried set. */
     fun disarm() {
@@ -383,7 +389,7 @@ class LiveStreamFailover(
     private fun handleNoFirstByte(silentMs: Long) {
         val id = channelId ?: return
         val h = hooks
-        if (h == null || !h.canSwitch(id)) {
+        if (h == null || !canSwitchNow(h, id)) {
             // Nothing to fail over TO: say the player is working on it and leave
             // the existing retry ladder exactly as it is.
             _statusText.value = "Reconnecting..."

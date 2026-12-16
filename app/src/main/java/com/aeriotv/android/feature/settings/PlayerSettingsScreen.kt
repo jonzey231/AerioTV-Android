@@ -118,6 +118,8 @@ fun PlayerSettingsScreen(
     val bufferSize by viewModel.streamBufferSize.collectAsStateWithLifecycle(initialValue = "default")
     val autoRecoverFrozenStreams by viewModel.autoRecoverFrozenStreams
         .collectAsStateWithLifecycle(initialValue = true)
+    val autoDetectBlackout by viewModel.autoDetectBlackout
+        .collectAsStateWithLifecycle(initialValue = false)
     val audioPassthrough by viewModel.audioPassthroughEnabled.collectAsStateWithLifecycle(initialValue = false)
 
     val appleTVChannelFlip by viewModel.appleTVChannelFlip.collectAsStateWithLifecycle(initialValue = true)
@@ -419,6 +421,14 @@ fun PlayerSettingsScreen(
                         leadingIcon = if (isTv) Icons.Filled.Refresh else null,
                         checked = autoRecoverFrozenStreams,
                         onCheckedChange = viewModel::setAutoRecoverFrozenStreams,
+                    )
+                    // Dispatcharr channels with more than one feed. Off by default:
+                    // the player menu's "Blackout detected" button always works.
+                    SettingsToggleRow(
+                        title = "Auto-Detect Blackouts",
+                        subtitle = "On a channel with more than one feed, check a few seconds after you tune in. If the picture is frozen on a blackout or \"not available\" notice, AerioTV tries the other feeds for you. A moving picture is never changed.",
+                        checked = autoDetectBlackout,
+                        onCheckedChange = viewModel::setAutoDetectBlackout,
                     )
                 }
 
