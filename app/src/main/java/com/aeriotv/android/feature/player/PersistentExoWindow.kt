@@ -526,6 +526,10 @@ fun BoxScope.PersistentExoWindow(
                     // Surface mode is set via the bundled layout
                     // exo_player_view.xml's surface_type=surface_view default.
                     setPlayer(player)
+                    // Blackout check: let it read a still of this surface.
+                    (videoSurfaceView as? android.view.SurfaceView)?.let {
+                        com.aeriotv.android.core.playback.blackout.PlayerFrameGrabber.attach(it)
+                    }
                     // Seamless content frame-rate matching (UHD judder fix).
                     // Requests a refresh-rate match on THIS SurfaceView's Surface
                     // via Surface.setFrameRate(CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
@@ -645,6 +649,9 @@ fun BoxScope.PersistentExoWindow(
                 fpsMatch.player = null
                 fpsMatch.handle = null
                 fpsMatch.surfaceView = null
+                (view.videoSurfaceView as? android.view.SurfaceView)?.let {
+                    com.aeriotv.android.core.playback.blackout.PlayerFrameGrabber.detach(it)
+                }
                 view.player = null
             },
         )

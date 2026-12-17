@@ -55,6 +55,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Block
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.GridView
@@ -302,6 +304,11 @@ fun PlayerChromeOverlay(
     // which have no streams list to switch between.
     val canSwitchStream =
         LocalIsDispatcharrAdmin.current && channel?.dispatcharrChannelId != null
+    // "Blackout detected": any account, offered only once the playing channel is
+    // known to have two or more feeds to walk (BlackoutCheckHost decides).
+    val blackoutChannelId by BlackoutCheck.offeredChannelId.collectAsStateWithLifecycle()
+    val blackoutBusy by BlackoutCheck.busy.collectAsStateWithLifecycle()
+    val canCheckBlackout = channel != null && blackoutChannelId == channel.id
     val recordCurrent: () -> Unit = {
         val target = nowProgramme?.toInfoTarget(channel?.name.orEmpty(), channel?.dispatcharrChannelId)
             ?: channel?.let {
@@ -542,6 +549,12 @@ fun PlayerChromeOverlay(
                             moreOpen = false
                             onShowStreamInfo()
                         },
+                        canCheckBlackout = canCheckBlackout,
+                        blackoutBusy = blackoutBusy,
+                        onCheckBlackout = {
+                            moreOpen = false
+                            BlackoutCheck.request()
+                        },
                         canSwitchStream = canSwitchStream,
                         onSwitchStream = {
                             moreOpen = false
@@ -711,6 +724,12 @@ fun PlayerChromeOverlay(
                         onStreamInfo = {
                             moreOpen = false
                             onShowStreamInfo()
+                        },
+                        canCheckBlackout = canCheckBlackout,
+                        blackoutBusy = blackoutBusy,
+                        onCheckBlackout = {
+                            moreOpen = false
+                            BlackoutCheck.request()
                         },
                         canSwitchStream = canSwitchStream,
                         onSwitchStream = {
@@ -1210,6 +1229,10 @@ private fun PlayerMoreMenu(
     onStreamInfo: () -> Unit,
     canSwitchStream: Boolean,
     onSwitchStream: () -> Unit,
+    /** "Blackout detected": offered when the channel has alternate feeds. */
+    canCheckBlackout: Boolean = false,
+    blackoutBusy: Boolean = false,
+    onCheckBlackout: () -> Unit = {},
     /** Radio Mode (null = hidden, e.g. while casting). */
     onRadioMode: (() -> Unit)? = null,
     keptLive: List<com.aeriotv.android.core.timeshift.TimeshiftController.RetainedChannel> = emptyList(),
@@ -1356,6 +1379,20 @@ private fun PlayerMoreMenu(
                 },
                 text = { Text("Switch Stream") },
                 onClick = onSwitchStream,
+            )
+        }
+        if (canCheckBlackout) {
+            DropdownMenuItem(
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Block,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+                text = { Text(if (blackoutBusy) "Checking feeds..." else "Blackout detected") },
+                enabled = !blackoutBusy,
+                onClick = onCheckBlackout,
             )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
@@ -2596,6 +2633,9 @@ data class StreamOption(
     /** Name of the source M3U in Dispatcharr (resolved from the stream's
      *  m3u_account), so the user can tell which provider each alternate is from. */
     val sourceName: String? = null,
+    /** Dispatcharr stream_hash: plays this one feed directly through
+     *  /proxy/ts/stream/<hash> (blackout check; any user level). */
+    val streamHash: String? = null,
 ) {
     /** Human row, e.g. "FOX 28  ·  Provider A  ·  1080p  ·  60fps  ·  8.2 Mbps  ·  H.264".
      *  The M3U source leads the meta so it is easy to scan which provider a

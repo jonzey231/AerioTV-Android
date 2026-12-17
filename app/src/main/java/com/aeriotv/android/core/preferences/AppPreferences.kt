@@ -961,6 +961,20 @@ class AppPreferences @Inject constructor(
         store.data.first()[KEY_AUTO_RECOVER_FROZEN_STREAMS.s()] ?: true
 
     /**
+     * Auto-detect blackouts: on a channel with two or more feeds, look at the
+     * picture a few seconds after a tune and, only if it is frozen and reads as a
+     * blackout / unavailable notice, walk the other feeds on its own. Off by
+     * default: it adds one small feed-list request per tune and a few frame grabs.
+     * The player menu's "Blackout detected" button works whatever this says.
+     * Device-local, NOT synced.
+     */
+    val autoDetectBlackout: Flow<Boolean> =
+        scopedData.map { it[KEY_AUTO_DETECT_BLACKOUT.s()] ?: false }
+    suspend fun setAutoDetectBlackout(value: Boolean) {
+        store.edit { it[KEY_AUTO_DETECT_BLACKOUT.s()] = value }
+    }
+
+    /**
      * Player Info Card (App Behaviors, Apple-app parity): which elements the
      * in-player program info card draws while the chrome is showing. These
      * affect ONLY that card -- never the guide, channel list, mini player,
@@ -3135,6 +3149,8 @@ class AppPreferences @Inject constructor(
         val KEY_MATCH_FRAME_RATE_MODE = stringPreferencesKey("match_frame_rate_mode")
         val KEY_AUTO_RECOVER_FROZEN_STREAMS =
             booleanPreferencesKey("app_behaviors_auto_recover_frozen_streams")
+        // Auto-detect blackouts (device-local; deliberately NOT synced).
+        val KEY_AUTO_DETECT_BLACKOUT = booleanPreferencesKey("auto_detect_blackout")
         // Player Info Card element toggles (App Behaviors); device-local.
         val KEY_PLAYER_CARD_CHANNEL_LOGO =
             booleanPreferencesKey("player_card_show_channel_logo")
