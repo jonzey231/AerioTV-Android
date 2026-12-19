@@ -248,6 +248,7 @@ class TmdbArtCache @Inject constructor(
             // 14:37:59: "loaded 53778 cached titles" under the pad).
             com.aeriotv.android.core.app.LaunchWorkHold.awaitVod("TMDB art cache load and art pass ($kind)")
             loadIfNeeded()
+            restampShown(priority)
             val cutoff = System.currentTimeMillis() - MISS_TTL_MS
             val ordered = priority + items
             val todo = withContext(Dispatchers.Default) {
@@ -264,8 +265,10 @@ class TmdbArtCache @Inject constructor(
             if (todo.isEmpty()) return@launch
             Log.i(TAG, "[TMDB-ART] enrich $kind: ${todo.size} of ${ordered.size} titles to resolve")
             var resolved = 0
+            val priorityKeys = priority.mapTo(HashSet()) { it.first }
             for ((key, title) in todo) {
                 if (!isActive) return@launch
+                if (key !in priorityKeys && cacheFullFor(key, kind)) break
                 com.aeriotv.android.core.app.LaunchWorkHold.checkpointVod("TMDB art pass ($kind)")
                 val entry = tmdbService.lookupArt(title, isMovie, apiKey)
                 if (entry != null) {
@@ -306,11 +309,13 @@ class TmdbArtCache @Inject constructor(
             // 14:37:59: "loaded 53778 cached titles" under the pad).
             com.aeriotv.android.core.app.LaunchWorkHold.awaitVod("TMDB art cache load and art pass ($kind)")
             loadIfNeeded()
+            restampShown(priority)
             val cutoff = System.currentTimeMillis() - MISS_TTL_MS
             var resolved = 0
             var cursor = 0L
             var page: List<Pair<String, String>>? = priority
-            while (page != null) {
+            var onPriorityPage = true
+            walk@ while (page != null) {
                 val todo = page.filter { (key, _) ->
                     val cached = entries[key]
                     cached == null || (cached.poster.isEmpty() && cached.at < cutoff)
@@ -319,6 +324,7 @@ class TmdbArtCache @Inject constructor(
                     if (!isActive) return@launch
                     // A duplicate title in a later page resolved meanwhile.
                     if (entries[key]?.let { it.poster.isNotEmpty() || it.at >= cutoff } == true) continue
+                    if (!onPriorityPage && cacheFullFor(key, kind)) break@walk
                     com.aeriotv.android.core.app.LaunchWorkHold.checkpointVod("TMDB art pass ($kind)")
                     val entry = tmdbService.lookupArt(title, isMovie, apiKey)
                     if (entry != null) {
@@ -332,10 +338,40 @@ class TmdbArtCache @Inject constructor(
                 val next = nextPage(cursor) ?: break
                 cursor = next.first
                 page = next.second
+                onPriorityPage = false
             }
             Log.i(TAG, "[TMDB-ART] enrich $kind (paged): done, $resolved resolved")
             finalSave()
         }
+    }
+
+    /**
+     * True, logged once per pass, when the library walk must stop because
+     * [key] would need a new slot in a full cache (see [TmdbArtCapacity]).
+     */
+    private fun cacheFullFor(key: String, kind: String): Boolean {
+        val size = entries.size
+        if (!TmdbArtCapacity.walkMustStop(entries.containsKey(key), size, MAX_ENTRIES)) return false
+        Log.i(TAG, "[TMDB-ART] enrich $kind: cache full ($size titles), the rest of the library resolves as it comes on screen")
+        return true
+    }
+
+    /**
+     * Re-stamp the shown titles that already have art, at most once a day
+     * each, so pruning keeps them ahead of titles nobody has looked at.
+     */
+    private fun restampShown(shown: List<Pair<String, String>>) {
+        val now = System.currentTimeMillis()
+        var restamped = 0
+        for ((key, _) in shown) {
+            val e = entries[key] ?: continue
+            if (!TmdbArtCapacity.needsRestamp(e.poster.isNotEmpty(), e.at, now)) continue
+            val fresh = e.copy(at = now)
+            entries[key] = fresh
+            dirty[key] = fresh
+            restamped++
+        }
+        if (restamped > 0) scheduleSave()
     }
 
     /** Final debounced save once a pass ends (the throttle no longer applies). */
