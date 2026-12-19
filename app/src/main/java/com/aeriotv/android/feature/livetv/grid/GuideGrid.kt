@@ -986,7 +986,19 @@ private fun GridRow(
         Trace.beginSection("GuideGrid.row")
         // Rail: number, logo, name. Drawn here so a row is ONE draw node and
         // composing a newly visible row costs nothing measurable.
-        drawRect(studio?.rail ?: surface, topLeft = Offset.Zero, size = Size(railWidthPx, size.height))
+        // Broadcast: the channel is a tile like the program tiles, with the
+        // same radius and gutter, instead of a flat strip down the left edge.
+        val railTileW = if (broadcast) railWidthPx - seam else railWidthPx
+        if (broadcast) {
+            drawRoundRect(
+                studio?.rail ?: surface,
+                topLeft = Offset(0f, seam / 2f),
+                size = Size(railTileW, size.height - seam),
+                cornerRadius = CornerRadius(GUIDE_BROADCAST_CORNER.toPx()),
+            )
+        } else {
+            drawRect(studio?.rail ?: surface, topLeft = Offset.Zero, size = Size(railWidthPx, size.height))
+        }
         // TV RAIL BAND (Logan 2026-09-16, final Apple TV layout). Every TV rail
         // cell opens with a dedicated band of [GUIDE_TV_RAIL_BAND]: the channel
         // number at the start, the favorite star and the catch-up clock at the
@@ -1293,10 +1305,15 @@ private fun GridRow(
             }.title
             val pad = 2.dp.toPx()
             val top = (size.height - match.size.height - pad).coerceAtLeast(0f)
-            drawRect((studio?.rail ?: surface).copy(alpha = 0.92f), topLeft = Offset(0f, top - pad), size = Size(railWidthPx, size.height - top + pad))
+            if (broadcast) {
+                drawRoundRect((studio?.rail ?: surface).copy(alpha = 0.92f), topLeft = Offset(0f, top - pad), size = Size(railTileW, size.height - seam / 2f - top + pad), cornerRadius = CornerRadius(GUIDE_BROADCAST_CORNER.toPx()))
+            } else {
+                drawRect((studio?.rail ?: surface).copy(alpha = 0.92f), topLeft = Offset(0f, top - pad), size = Size(railWidthPx, size.height - top + pad))
+            }
             drawText(match, topLeft = Offset(railStart, top))
         }
-        drawLine(if (isTv) Color.White.copy(alpha = 0.08f) else accent.copy(alpha = 0.2f), Offset(railWidthPx - 0.5f, 0f), Offset(railWidthPx - 0.5f, size.height), strokeWidth = 1.dp.toPx())
+        // Broadcast tiles are separated by the gutter, so no hairline.
+        if (!broadcast) drawLine(if (isTv) Color.White.copy(alpha = 0.08f) else accent.copy(alpha = 0.2f), Offset(railWidthPx - 0.5f, 0f), Offset(railWidthPx - 0.5f, size.height), strokeWidth = 1.dp.toPx())
 
         // Programme strip.
         clipRect(railWidthPx, 0f, size.width, size.height) {
@@ -1493,7 +1510,8 @@ private fun GridRow(
                     }
                     clipRect(x0, 0f, x0 + w, size.height) {
                         val x = x0 + padH
-                        var y = if (broadcast && !cell.isPlaceholder) (size.height - text.title.size.height) / 2f else 3.dp.toPx()
+                        // Broadcast centres every one-line cell, "no information" cells too.
+                        var y = if (broadcast) (size.height - text.title.size.height) / 2f else 3.dp.toPx()
                         // Per-program catch-up badge (iPhone EPGGuideView cell,
                         // ChannelListView.canReplay): aired, and still inside the
                         // channel's archive window (capped at 30 days). Drawn
@@ -1590,8 +1608,9 @@ private fun GridRow(
             }
         }
         }
-        // Phone / tablet: Apple iOS row rule, accentPrimary 0.08.
-        drawLine(if (isTv) Color.White.copy(alpha = 0.07f) else accent.copy(alpha = 0.08f), Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), strokeWidth = 1f)
+        // Phone / tablet: Apple iOS row rule, accentPrimary 0.08. Broadcast
+        // has none: it would run through the gutters between the tiles.
+        if (!broadcast) drawLine(if (isTv) Color.White.copy(alpha = 0.07f) else accent.copy(alpha = 0.08f), Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), strokeWidth = 1f)
         Trace.endSection()
     }
 }
