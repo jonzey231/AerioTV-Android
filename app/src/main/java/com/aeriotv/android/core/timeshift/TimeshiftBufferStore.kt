@@ -331,6 +331,16 @@ private const val LIVE_ADMIT_WAIT_MS = 500L
  *  admission semaphore that fronts it. */
 private const val WRITE_SLOTS = 256
 
+/** Bytes a carry can hold: a sync hunt keeps two packets plus one byte. */
+private const val CARRY_MAX = TimeshiftBufferStore.TS_PACKET * 2 + 1
+
+/** Size of a pooled chunk copy. TsExtractor reads 9,400 bytes at a time,
+ *  so one array covers a normal read with room to spare. */
+private const val POOL_CHUNK = 16 * 1024
+
+/** Chunk copies kept for reuse (at most 1 MiB held while idle). */
+private const val POOL_SIZE = 64
+
 /**
  * Appends the live TS byte stream into rolling segment files.
  *
@@ -361,8 +371,20 @@ class TimeshiftWriter(
     private var currentFile: File? = null
     private var currentStartWallMs = 0L
     private var currentBytes = 0L
-    /** Carry buffer so segment cuts always land on 188-byte packet boundaries. */
-    private var carry = ByteArray(0)
+    /** Carry buffer so segment cuts always land on 188-byte packet
+     *  boundaries: the bytes after the last whole packet (or, while
+     *  hunting for sync, a tail long enough to find a pattern that spans
+     *  the chunk boundary). [carryLen] bytes of it are live. */
+    private val carry = ByteArray(CARRY_MAX)
+    private var carryLen = 0
+    /** Carry plus the incoming chunk, laid end to end. Writer thread only
+     *  (under [lock]); reused for every chunk so the merge allocates
+     *  nothing in steady state. */
+    private var work = ByteArray(POOL_CHUNK + CARRY_MAX)
+    /** Recycled chunk copies for [append] / [appendFill]: the tee's own
+     *  buffer is reused by the player, so every read must be copied, but
+     *  the copies need not be new arrays each time. */
+    private val chunkPool = java.util.concurrent.ArrayBlockingQueue<ByteArray>(POOL_SIZE)
     /** Set whenever a NEW connection starts feeding the writer (session
      *  start, tee reopen, independent filler splice). Dispatcharr's
      *  /proxy/ts joins mid-packet, so the first bytes of every
@@ -494,7 +516,7 @@ class TimeshiftWriter(
         // tasks always fit; submit directly.
         val task = Runnable {
             synchronized(lock) {
-                carry = ByteArray(0)
+                carryLen = 0
                 needResync = true
                 // Fingerprint needs a full run with some variety: a run of
                 // near-identical packets (nulls, repeated PAT/PMT) would
@@ -520,7 +542,7 @@ class TimeshiftWriter(
             // Executor gone or queue truly saturated: realign at minimum
             // so the fresh connection cannot misalign every later packet.
             synchronized(lock) {
-                carry = ByteArray(0)
+                carryLen = 0
                 needResync = true
             }
         }
@@ -532,8 +554,9 @@ class TimeshiftWriter(
      *  picture. */
     fun append(data: ByteArray, offset: Int, length: Int) {
         if (closed || length <= 0) return
-        val copy = data.copyOfRange(offset, offset + length)
-        submit(blocking = false) { writeChunk(copy) }
+        val copy = borrow(length)
+        System.arraycopy(data, offset, copy, 0, length)
+        submit(blocking = false) { writeChunk(copy, length) }
     }
 
     /**
@@ -547,8 +570,22 @@ class TimeshiftWriter(
      */
     fun appendFill(data: ByteArray, offset: Int, length: Int) {
         if (closed || length <= 0) return
-        val copy = data.copyOfRange(offset, offset + length)
-        submit(blocking = true) { writeChunk(copy) }
+        val copy = borrow(length)
+        System.arraycopy(data, offset, copy, 0, length)
+        submit(blocking = true) { writeChunk(copy, length) }
+    }
+
+    /** A chunk array of at least [length] bytes, recycled when one fits. */
+    private fun borrow(length: Int): ByteArray {
+        val pooled = chunkPool.poll()
+        if (pooled != null && pooled.size >= length) return pooled
+        return ByteArray(maxOf(length, POOL_CHUNK))
+    }
+
+    /** Give a chunk array back once the writer is done with it. Arrays far
+     *  larger than a normal read (a backlog burst) are left to the GC. */
+    private fun recycle(chunk: ByteArray) {
+        if (chunk.size <= POOL_CHUNK * 4) chunkPool.offer(chunk)
     }
 
     /** Take an admission permit, then hand the work to the writer
@@ -605,39 +642,59 @@ class TimeshiftWriter(
         }
     }
 
-    private fun writeChunk(chunk: ByteArray) {
+    private fun writeChunk(chunk: ByteArray, length: Int) {
+        try {
+            writeChunkLocked(chunk, length)
+        } finally {
+            recycle(chunk)
+        }
+    }
+
+    private fun writeChunkLocked(chunk: ByteArray, length: Int) {
         synchronized(lock) {
             if (closed) return
             try {
                 val now = System.currentTimeMillis()
-                // Merge the carry-over remainder with this chunk, then
-                // write only whole 188-byte packets; keep the tail.
-                var merged = if (carry.isEmpty()) chunk else carry + chunk
+                // Merge the carry-over remainder with this chunk in the
+                // reused work buffer, then write only whole 188-byte
+                // packets; keep the tail.
+                val total = carryLen + length
+                if (work.size < total) work = ByteArray(maxOf(total, work.size * 2))
+                val merged = work
+                System.arraycopy(carry, 0, merged, 0, carryLen)
+                System.arraycopy(chunk, 0, merged, carryLen, length)
+                var start = 0
                 if (needResync) {
-                    val sync = findSync(merged)
+                    val sync = findSync(merged, total)
                     if (sync < 0) {
                         // No verified sync in this chunk; keep a tail so a
                         // pattern spanning the boundary is still found.
-                        carry = merged.takeLast(TimeshiftBufferStore.TS_PACKET * 2 + 1).toByteArray()
+                        keepCarry(merged, maxOf(0, total - CARRY_MAX), total)
                         return
                     }
-                    merged = merged.copyOfRange(sync, merged.size)
+                    start = sync
                     needResync = false
                 }
-                val whole = (merged.size / TimeshiftBufferStore.TS_PACKET) * TimeshiftBufferStore.TS_PACKET
-                carry = if (whole < merged.size) merged.copyOfRange(whole, merged.size) else ByteArray(0)
+                val whole = ((total - start) / TimeshiftBufferStore.TS_PACKET) * TimeshiftBufferStore.TS_PACKET
+                keepCarry(merged, start + whole, total)
                 if (whole == 0) return
 
                 if (discardActive) {
-                    trimDiscard(merged, whole, now)
+                    trimDiscard(merged, start, whole, now)
                 } else {
-                    commitPackets(merged, 0, whole, now)
+                    commitPackets(merged, start, whole, now)
                 }
             } catch (t: Throwable) {
                 Log.w("TimeshiftBuffer", "write failed, closing buffer: $t")
                 closeLocked()
             }
         }
+    }
+
+    /** Make [from, to) of [buf] the new carry. */
+    private fun keepCarry(buf: ByteArray, from: Int, to: Int) {
+        carryLen = to - from
+        System.arraycopy(buf, from, carry, 0, carryLen)
     }
 
     /** Write whole packets to the current segment and keep the rolling
@@ -725,17 +782,18 @@ class TimeshiftWriter(
      * The byte cap survives only for streams with no PCR on the anchor
      * PID at all.
      */
-    private fun trimDiscard(merged: ByteArray, whole: Int, now: Long) {
+    private fun trimDiscard(merged: ByteArray, from: Int, whole: Int, now: Long) {
         val target = spliceTarget
         val anchorPcr = spliceAnchorPcr
         if (target == null && anchorPcr < 0) {
             discardActive = false
-            commitPackets(merged, 0, whole, now)
+            commitPackets(merged, from, whole, now)
             return
         }
         if (discardStartMs == 0L) discardStartMs = now
-        var p = 0
-        while (p < whole) {
+        val end = from + whole
+        var p = from
+        while (p < end) {
             val packetStart = p
             if (target != null) {
                 val h = packetHash(merged, p)
@@ -751,8 +809,8 @@ class TimeshiftWriter(
                 // including it are the replay; the rest of the chunk is
                 // fresh continuation.
                 endDiscard()
-                Log.i("TimeshiftBuffer", "splice overlap trimmed (${discardedBytes + p} bytes)")
-                if (p < whole) commitPackets(merged, p, whole - p, now)
+                Log.i("TimeshiftBuffer", "splice overlap trimmed (${discardedBytes + p - from} bytes)")
+                if (p < end) commitPackets(merged, p, end - p, now)
                 return
             }
             if (anchorPcr >= 0) {
@@ -776,9 +834,9 @@ class TimeshiftWriter(
                         Log.i(
                             "TimeshiftBuffer",
                             "splice resynced on stream clock ${aheadMs}ms past head after " +
-                                "discarding ${discardedBytes + packetStart} bytes",
+                                "discarding ${discardedBytes + packetStart - from} bytes",
                         )
-                        commitPackets(merged, packetStart, whole - packetStart, now)
+                        commitPackets(merged, packetStart, end - packetStart, now)
                         return
                     }
                 } else if (pcr >= 0 && !sawAnchorPcr && spliceAnchorPid >= 0) {
@@ -798,9 +856,9 @@ class TimeshiftWriter(
                             "TimeshiftBuffer",
                             "splice clock moved to pid ${packetPid(merged, packetStart)}; " +
                                 "treating as a new feed after discarding " +
-                                "${discardedBytes + packetStart} bytes",
+                                "${discardedBytes + packetStart - from} bytes",
                         )
-                        commitPackets(merged, packetStart, whole - packetStart, now)
+                        commitPackets(merged, packetStart, end - packetStart, now)
                         return
                     }
                 }
@@ -895,10 +953,10 @@ class TimeshiftWriter(
 
     /** First index with 0x47 at i, i+188, and i+376 (three-packet
      *  verification so a stray 0x47 inside a payload can't fool us). */
-    private fun findSync(buf: ByteArray): Int {
+    private fun findSync(buf: ByteArray, size: Int): Int {
         val p = TimeshiftBufferStore.TS_PACKET
         var i = 0
-        val limit = buf.size - 2 * p - 1
+        val limit = size - 2 * p - 1
         while (i <= limit) {
             if (buf[i] == 0x47.toByte() && buf[i + p] == 0x47.toByte() && buf[i + 2 * p] == 0x47.toByte()) {
                 return i
