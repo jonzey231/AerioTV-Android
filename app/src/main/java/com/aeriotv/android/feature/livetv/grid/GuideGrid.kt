@@ -665,6 +665,11 @@ private fun TimeHeader(
     val broadcast = com.aeriotv.android.core.ui.LocalGuideStyle.current ==
         com.aeriotv.android.core.preferences.GuideStyle.BROADCAST
     val tickColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    // Broadcast reads in hour blocks, like printed listings: hour labels bold
+    // and bright, half-hour labels smaller and dimmer.
+    val hourStyle = labelStyle.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    val halfStyle = labelStyle.copy(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f), fontSize = 11.sp)
+    val zone = remember { java.util.TimeZone.getDefault() }
     Row(modifier = Modifier.fillMaxWidth().height(headerHeight)) {
         // Clock / date cell: a plain tap (or Select on TV) opens Jump To Day,
         // and so does the long press that used to be the only way in (Roman
@@ -734,10 +739,13 @@ private fun TimeHeader(
             clipRect {
                 while (t < ve) {
                     val x = (t - vs) * pxPerMs
-                    if (isTv) drawLine(rule, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                    // Local hour, so a half-hour time zone still marks its own hours.
+                    val onHour = (t + zone.getOffset(t)) % 3_600_000L == 0L
                     // Broadcast: a short tick under each slot mark, like a
-                    // printed listings grid's time ruler.
-                    else if (broadcast && x >= 0f) drawLine(tickColor, Offset(x, size.height - 8.dp.toPx()), Offset(x, size.height), strokeWidth = 1.5f)
+                    // printed listings grid's time ruler, on TV too; taller on the hour.
+                    if (broadcast) {
+                        if (x >= 0f) drawLine(tickColor, Offset(x, size.height - (if (onHour) 8.dp else 5.dp).toPx()), Offset(x, size.height), strokeWidth = 1.5f)
+                    } else if (isTv) drawLine(rule, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
                     val label = fmt.format(Date(t)).lowercase(Locale.getDefault())
                     // The edge sits at now (Logan 2026-10-08), so the first slot is
                     // partial and its mark is left of the edge. It used to be culled
@@ -746,19 +754,20 @@ private fun TimeHeader(
                     // current program filled the 1:00pm column (Streamer 2026-10-27).
                     // The partial slot's label is pinned to the edge instead, and only
                     // skipped when the next mark is too close for both to fit.
-                    val y = (size.height - 16.sp.toPx()) / 2f
+                    val slotStyle = if (!broadcast) labelStyle else if (onHour) hourStyle else halfStyle
                     // Measure once and draw with an explicit color: the
                     // measurer's cache ignores color (not layout-affecting),
                     // so the String overload kept painting a cached layout in
                     // the old accent after the accent changed (11:30pm stayed
                     // orange with Custom Accent off, Nothing Phone 2026-11-06).
-                    val layout = textMeasurer.measure(label, style = labelStyle, maxLines = 1)
+                    val layout = textMeasurer.measure(label, style = slotStyle, maxLines = 1)
+                    val y = if (broadcast) (size.height - layout.size.height) / 2f else (size.height - 16.sp.toPx()) / 2f
                     if (x >= -1f) {
-                        drawText(layout, color = labelStyle.color, topLeft = Offset(x.coerceAtLeast(0f) + 6f, y))
+                        drawText(layout, color = slotStyle.color, topLeft = Offset(x.coerceAtLeast(0f) + 6f, y))
                     } else {
                         val nextX = (t + slot - vs) * pxPerMs
                         if (nextX >= layout.size.width + 12f) {
-                            drawText(layout, color = labelStyle.color, topLeft = Offset(6f, y))
+                            drawText(layout, color = slotStyle.color, topLeft = Offset(6f, y))
                         }
                     }
                     t += slot
