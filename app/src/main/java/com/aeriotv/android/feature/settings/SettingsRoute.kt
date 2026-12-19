@@ -81,6 +81,12 @@ sealed interface SettingsRoute {
      * Admin profile's PIN before it shows the profile list.
      */
     data object ManageProfiles : SettingsRoute
+
+    /**
+     * Search Settings. Pushed from the phone root's search row; the first
+     * entry in the tablet sidebar and the TV rail, where it is a pane.
+     */
+    data object Search : SettingsRoute
 }
 
 /**
@@ -92,7 +98,9 @@ fun SettingsRoute?.allowedFor(role: com.aeriotv.android.core.profiles.ProfileRol
     if (role != com.aeriotv.android.core.profiles.ProfileRole.Child) return true
     return when (this) {
         null, SettingsRoute.Root, SettingsRoute.About, SettingsRoute.Licenses,
-        SettingsRoute.ManageProfiles, SettingsRoute.AddMoreCategories -> true
+        SettingsRoute.ManageProfiles, SettingsRoute.AddMoreCategories,
+        // Results are filtered by the same rule, so a Child finds only its pages.
+        SettingsRoute.Search -> true
         is SettingsRoute.Section -> com.aeriotv.android.core.profiles.RoleRules.sectionVisible(role, section.name)
         else -> false
     }
@@ -106,7 +114,8 @@ val SettingsRoute.isPaneBaseline: Boolean
     get() = this is SettingsRoute.Playlists ||
         this is SettingsRoute.Section ||
         this is SettingsRoute.About ||
-        this is SettingsRoute.ManageProfiles
+        this is SettingsRoute.ManageProfiles ||
+        this is SettingsRoute.Search
 
 // MARK: - Frozen section canon
 //
@@ -156,6 +165,8 @@ private fun allSettingsSections(
         sections = buildList {
             add(SettingsSection.Appearance)
             add(SettingsSection.General)
+            // Suggestions for this device's own (never synced) settings.
+            add(SettingsSection.RecommendedSettings)
             // Remote Control initiative: TV form factors only.
             if (isTv) add(SettingsSection.RemoteControl)
             add(SettingsSection.Sync)
@@ -192,6 +203,8 @@ fun settingsRouteForDeepLinkPage(
     "dvr" -> SettingsRoute.Section(SettingsSection.DvrSettings)
     "appearance" -> SettingsRoute.Section(SettingsSection.Appearance)
     "general" -> SettingsRoute.Section(SettingsSection.General)
+    "recommended" -> SettingsRoute.Section(SettingsSection.RecommendedSettings)
+    "search" -> SettingsRoute.Search
     "remote" -> SettingsRoute.Section(SettingsSection.RemoteControl)
     "sync" -> SettingsRoute.Section(SettingsSection.Sync)
     "updates" -> SettingsRoute.Section(SettingsSection.AppUpdates)
@@ -303,6 +316,7 @@ class SettingsNavState(initial: List<SettingsRoute> = emptyList()) {
             is SettingsRoute.Licenses -> "licenses"
             is SettingsRoute.SyncCategories -> "synccategories"
             is SettingsRoute.ManageProfiles -> "manageprofiles"
+            is SettingsRoute.Search -> "search"
         }
 }
 
@@ -330,6 +344,7 @@ internal fun encodeSettingsRoute(route: SettingsRoute): String = when (route) {
     is SettingsRoute.Licenses -> "licenses"
     is SettingsRoute.SyncCategories -> "synccategories"
     is SettingsRoute.ManageProfiles -> "manageprofiles"
+    is SettingsRoute.Search -> "search"
 }
 
 internal fun decodeSettingsRoute(raw: String): SettingsRoute? = when {
@@ -338,6 +353,7 @@ internal fun decodeSettingsRoute(raw: String): SettingsRoute? = when {
     raw == "licenses" -> SettingsRoute.Licenses
     raw == "synccategories" -> SettingsRoute.SyncCategories
     raw == "manageprofiles" -> SettingsRoute.ManageProfiles
+    raw == "search" -> SettingsRoute.Search
     raw == "playlists" -> SettingsRoute.Playlists
     raw == "log" -> SettingsRoute.LogViewer
     raw == "addmore" -> SettingsRoute.AddMoreCategories

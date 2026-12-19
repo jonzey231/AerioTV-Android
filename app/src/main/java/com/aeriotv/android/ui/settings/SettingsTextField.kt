@@ -63,6 +63,7 @@ fun SettingsTextField(
     secureLabel: String = "value",
     enabled: Boolean = true,
     keyboardOptions: KeyboardOptions = aerioTextFieldKeyboardOptions(),
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default,
 ) {
     // Owned here rather than by the caller: every secure field in Settings
     // wants exactly this behavior, and the reveal state must never outlive the
@@ -102,6 +103,7 @@ fun SettingsTextField(
                 null
             },
             keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
             colors = settingsTextFieldColors(),
             modifier = Modifier
                 .fillMaxWidth()
