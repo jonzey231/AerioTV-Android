@@ -98,6 +98,17 @@ class AerioMediaPlaybackService : MediaLibraryService() {
         // ExoPlayer's own increments are fixed when it is built).
         mediaSession = MediaLibrarySession.Builder(this, sessionPlayerFor(player), LibraryCallback())
             .setSessionActivity(launchPi)
+            .apply {
+                // TV: Cast Connect rereads the session metadata every few
+                // seconds, artwork Bitmap included; keep that Bitmap small.
+                if (isTvDevice()) {
+                    setBitmapLoader(
+                        androidx.media3.session.CacheBitmapLoader(
+                            CappedArtworkLoader(androidx.media3.datasource.DataSourceBitmapLoader(this@AerioMediaPlaybackService)),
+                        ),
+                    )
+                }
+            }
             .build()
 
         // GH #178 (Z Fold 5, 2026-12-09): the holder builds a NEW ExoPlayer on
@@ -555,6 +566,11 @@ class AerioMediaPlaybackService : MediaLibraryService() {
         }
         return f
     }
+
+    /** Android TV, where the Cast Connect receiver watches this session. */
+    private fun isTvDevice(): Boolean =
+        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) ||
+            packageManager.hasSystemFeature("android.software.leanback")
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
