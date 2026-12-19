@@ -825,7 +825,11 @@ class PlaylistViewModel @Inject constructor(
     }
 
     private fun bootstrap() {
-        viewModelScope.launch {
+        // Dispatched, not immediate: bootstrap() is called from init, before the fields declared
+        // below it (playlistTasks, repaintMutex, ...) exist. When the IO steps at the top finished
+        // before withContext checked back, the body ran on inside the constructor and
+        // trackPlaylistTask hit a null playlistTasks (seen on a slow emulator).
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main) {
             // Reclaim download temps orphaned by a process death mid fetch,
             // before anything else. Cheap (one cacheDir listing) and it is the
             // only thing that recovers space a force-stopped download leaves
