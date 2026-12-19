@@ -680,13 +680,13 @@ private fun TimeHeader(
                 .background(cornerFill)
                 .padding(4.dp)
                 // tvOS: the clock draws its own accent ring when focused.
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(if (broadcast) 12.dp else 6.dp))
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(if (broadcast) GUIDE_BROADCAST_CORNER else 6.dp))
                 .then(
                     if (focused) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
                     else if (broadcast) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
                     else Modifier,
                 )
-                .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(if (broadcast) 12.dp else 6.dp))
+                .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(if (broadcast) GUIDE_BROADCAST_CORNER else 6.dp))
                 // Touch only. combinedClickable() is focusable, so on TV the
                 // clock cell became a REAL focus target sitting above row 0
                 // with no D-pad handling of its own: focus could land on it
@@ -891,7 +891,9 @@ private fun GridRow(
     val stripCatchupPainter = androidx.compose.ui.graphics.vector.rememberVectorPainter(androidx.compose.material.icons.Icons.Outlined.History)
     val fmt = remember(clockMode) { ClockFormat.guideLabel(clockMode) }
     // tvOS: a 1 pt hairline gap between cells and rows, nothing wider.
-    val seam = if (broadcast) 3f else 1f
+    // Broadcast: an even gutter on every side of a tile, in dp so it looks the
+    // same on a 2x TV and a 3x phone (3 px was 1 dp on a phone).
+    val seam = if (broadcast) with(LocalDensity.current) { GUIDE_BROADCAST_GUTTER.toPx() } else 1f
     val padH = if (broadcast) 10f else 8f
     val appTextScale = com.aeriotv.android.ui.scale.LocalAppTextScale.current
     // Same growth GuideScreen applies to the phone row height.
@@ -1373,9 +1375,11 @@ private fun GridRow(
                 val radius = if (broadcast) CornerRadius(GUIDE_BROADCAST_CORNER.toPx())
                     else if (roundedCells) CornerRadius(GUIDE_RAIL_CORNER.toPx()) else CornerRadius.Zero
                 // Broadcast leaves a thin gutter around every cell so the rows
-                // read as separate rounded tiles, not one striped table.
-                val cellTop = if (broadcast) 3f else 0f
-                val cellH = if (broadcast) size.height - 6f else size.height - 1f
+                // read as separate rounded tiles, not one striped table. Half a
+                // gutter above and below makes the gap between rows the same as
+                // the [seam] between cells.
+                val cellTop = if (broadcast) seam / 2f else 0f
+                val cellH = if (broadcast) size.height - seam else size.height - 1f
                 drawRoundRect(fill, topLeft = Offset(x0, cellTop), size = Size(w, cellH), cornerRadius = radius)
                 if (focused) {
                     // Apple TV draws a 4pt ring at 1080p (about 4px); Android TV
@@ -1737,8 +1741,12 @@ internal val GUIDE_PHONE_ROW_BAND_GROWTH = 4.dp
  * so a rail logo and a list row logo round the same way (Logan 2026-09-16).
  */
 private val GUIDE_RAIL_CORNER = 6.dp
-/** Cell corner radius in the Broadcast guide style. */
-private val GUIDE_BROADCAST_CORNER = 10.dp
+/**
+ * Broadcast guide style: one corner radius for the clock cell, the channel
+ * tiles and the program tiles, and the gutter between tiles.
+ */
+private val GUIDE_BROADCAST_CORNER = 8.dp
+private val GUIDE_BROADCAST_GUTTER = 2.dp
 private val NOW_RED = Color(0xFFFF4757)
 
 private class CellText(
