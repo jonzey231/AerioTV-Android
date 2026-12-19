@@ -428,19 +428,13 @@ class AppPreferences @Inject constructor(
     suspend fun setGuideColors(value: String) {
         store.edit { it[KEY_GUIDE_COLORS.s()] = GuideColors.normalize(value) }
     }
+    /**
+     * Guide Style is device-local, so it never touches the theme: the theme
+     * syncs, and switching it here changed every device the user owns.
+     * Primetime stays a theme the user can pick in Appearance.
+     */
     suspend fun setGuideStyle(value: String) {
-        val style = GuideStyle.normalize(value)
-        store.edit {
-            it[KEY_GUIDE_STYLE.s()] = style
-            // Broadcast defaults to the Primetime theme, but never overrides a
-            // theme the user picked: only the untouched AerioTV default moves.
-            if (style == GuideStyle.BROADCAST) {
-                val current = it[KEY_SELECTED_THEME.s()]
-                if (current == null || current == AppTheme.Aerio.name) {
-                    it[KEY_SELECTED_THEME.s()] = AppTheme.Primetime.name
-                }
-            }
-        }
+        store.edit { it[KEY_GUIDE_STYLE.s()] = GuideStyle.normalize(value) }
     }
     suspend fun setRoundedProgramCells(value: Boolean) {
         store.edit { it[KEY_ROUNDED_PROGRAM_CELLS.s()] = value }
@@ -3400,12 +3394,7 @@ const val PLAYER_EDGE_LEFT = "left"
 /** Brightness slides on the right edge of the player; volume on the left. */
 const val PLAYER_EDGE_RIGHT = "right"
 
-/**
- * Settings > Live TV > Guide Style: the look of the guide grid.
- * [CLASSIC] is the original flat grid (the default, unchanged on upgrade);
- * [BROADCAST] is the traditional TV-listings look: rounded, gapped, glossy
- * cells with a lit "on now" cell and a now-line.
- */
+/** Settings > Live TV > Guide Colors: which palette the guide grid uses. */
 object GuideColors {
     /** Studio with the Broadcast style, the app theme with Classic. */
     const val AUTO = "auto"
@@ -3417,6 +3406,12 @@ object GuideColors {
     fun normalize(raw: String?): String = if (raw in VALUES) raw!! else AUTO
 }
 
+/**
+ * Settings > Live TV > Guide Style: the look of the guide grid.
+ * [CLASSIC] is the original flat grid (the default, unchanged on upgrade);
+ * [BROADCAST] is the traditional TV-listings look: flat rounded tiles with a
+ * gutter, one line per cell, and the focused cell as the only highlight.
+ */
 object GuideStyle {
     const val CLASSIC = "classic"
     const val BROADCAST = "broadcast"
