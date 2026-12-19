@@ -1398,6 +1398,19 @@ private fun GridRow(
                 val cellTop = if (broadcast) seam / 2f else 0f
                 val cellH = if (broadcast) size.height - seam else size.height - 1f
                 drawRoundRect(fill, topLeft = Offset(x0, cellTop), size = Size(w, cellH), cornerRadius = radius)
+                // Broadcast: the part of the airing program already gone is
+                // shaded up to the now line, so what is on and how far in it is
+                // reads at a glance without tinting the whole cell. Clipped to
+                // the elapsed span, so the tile keeps its rounded left corners
+                // and the shade ends square at the now line.
+                if (broadcast && airing && !focused && !cell.isPlaceholder) {
+                    val nowX = ((nowMs - vs) * pxPerMs).coerceIn(x0, x0 + w)
+                    if (nowX > x0) {
+                        clipRect(x0, cellTop, nowX, cellTop + cellH) {
+                            drawRoundRect(GUIDE_BROADCAST_ELAPSED, topLeft = Offset(x0, cellTop), size = Size(w, cellH), cornerRadius = radius)
+                        }
+                    }
+                }
                 if (focused) {
                     // Apple TV draws a 4pt ring at 1080p (about 4px); Android TV
                     // density is 2x, so 2dp is the same visual weight (Logan 2026-09-01).
@@ -1532,9 +1545,13 @@ private fun GridRow(
                         val focusInk = studio != null && focused && catBase == null
                         val inkMain = if (focusInk) studio!!.ink else Color.Unspecified
                         val inkSub = if (focusInk) studio!!.inkSecondary else Color.Unspecified
-                        drawText(text.title, color = inkMain, topLeft = Offset(titleX, y)); y += text.title.size.height - 1.dp.toPx()
-                        text.sub?.let { drawText(it, color = inkSub, topLeft = Offset(x, y)); y += it.size.height - 1.dp.toPx() }
-                        text.desc?.let { drawText(it, color = inkSub, topLeft = Offset(x, y)); y += it.size.height - 1.dp.toPx() }
+                        // Broadcast: programs that have ended step back so the
+                        // eye goes to now and later. The focused cell keeps full ink.
+                        val past = broadcast && !focused && !cell.isPlaceholder && cell.endMillis <= nowMs
+                        val textAlpha = if (past) GUIDE_BROADCAST_PAST_ALPHA else Float.NaN
+                        drawText(text.title, color = inkMain, topLeft = Offset(titleX, y), alpha = textAlpha); y += text.title.size.height - 1.dp.toPx()
+                        text.sub?.let { drawText(it, color = inkSub, topLeft = Offset(x, y), alpha = textAlpha); y += it.size.height - 1.dp.toPx() }
+                        text.desc?.let { drawText(it, color = inkSub, topLeft = Offset(x, y), alpha = textAlpha); y += it.size.height - 1.dp.toPx() }
                         if (broadcast && text.badges.isNotEmpty()) {
                             // Broadcast: NEW / LIVE chips right-aligned and vertically centered.
                             var bx = x0 + w - padH
@@ -1542,8 +1559,8 @@ private fun GridRow(
                                 val cw = badge.size.width + 12.dp.toPx()
                                 val ch = badge.size.height + 4.dp.toPx()
                                 bx -= cw
-                                drawRoundRect(color, topLeft = Offset(bx, (size.height - ch) / 2f), size = Size(cw, ch), cornerRadius = CornerRadius(ch / 2f))
-                                drawText(badge, topLeft = Offset(bx + 6.dp.toPx(), (size.height - badge.size.height) / 2f))
+                                drawRoundRect(color, topLeft = Offset(bx, (size.height - ch) / 2f), size = Size(cw, ch), cornerRadius = CornerRadius(ch / 2f), alpha = if (past) GUIDE_BROADCAST_PAST_ALPHA else 1f)
+                                drawText(badge, topLeft = Offset(bx + 6.dp.toPx(), (size.height - badge.size.height) / 2f), alpha = textAlpha)
                                 bx -= 4.dp.toPx()
                             }
                         }
@@ -1766,6 +1783,10 @@ private val GUIDE_RAIL_CORNER = 6.dp
  */
 private val GUIDE_BROADCAST_CORNER = 8.dp
 private val GUIDE_BROADCAST_GUTTER = 2.dp
+/** Broadcast: the shade over the elapsed part of the airing program. */
+private val GUIDE_BROADCAST_ELAPSED = Color.Black.copy(alpha = 0.22f)
+/** Broadcast: text opacity of programs that have already ended. */
+private const val GUIDE_BROADCAST_PAST_ALPHA = 0.55f
 private val NOW_RED = Color(0xFFFF4757)
 
 private class CellText(
