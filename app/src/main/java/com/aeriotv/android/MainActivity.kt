@@ -1423,7 +1423,7 @@ class MainActivity : ComponentActivity() {
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (!castLaunch && !replayed) captureDeepLinkFrom(intent, coldLaunch = true)
         setContent {
-            val theme by appPreferences.selectedTheme.collectAsState(initial = AppTheme.Aerio)
+            val theme by appPreferences.displayedTheme.collectAsState(initial = AppTheme.Aerio)
             // DEFAULT MUST be Dark: the initial (pre-first-emission) value AND
             // the persisted-absence value both resolve to Dark, so an existing
             // install sees zero visual change on upgrade.

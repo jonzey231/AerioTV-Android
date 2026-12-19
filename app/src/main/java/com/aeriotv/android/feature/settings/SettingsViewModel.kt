@@ -38,7 +38,7 @@ class SettingsViewModel @Inject constructor(
 ) : ViewModel() {
 
     // Appearance
-    val selectedTheme: Flow<AppTheme> = prefs.selectedTheme
+    val selectedTheme: Flow<AppTheme> = prefs.displayedTheme
     fun setSelectedTheme(theme: AppTheme) {
         viewModelScope.launch { prefs.setSelectedTheme(theme) }
     }
