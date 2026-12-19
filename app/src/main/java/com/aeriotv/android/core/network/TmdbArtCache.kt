@@ -264,8 +264,10 @@ class TmdbArtCache @Inject constructor(
             if (todo.isEmpty()) return@launch
             Log.i(TAG, "[TMDB-ART] enrich $kind: ${todo.size} of ${ordered.size} titles to resolve")
             var resolved = 0
+            val priorityKeys = priority.mapTo(HashSet()) { it.first }
             for ((key, title) in todo) {
                 if (!isActive) return@launch
+                holdForPlayback(kind, isPriority = key in priorityKeys)
                 com.aeriotv.android.core.app.LaunchWorkHold.checkpointVod("TMDB art pass ($kind)")
                 val entry = tmdbService.lookupArt(title, isMovie, apiKey)
                 if (entry != null) {
@@ -310,6 +312,7 @@ class TmdbArtCache @Inject constructor(
             var resolved = 0
             var cursor = 0L
             var page: List<Pair<String, String>>? = priority
+            var onPriorityPage = true
             while (page != null) {
                 val todo = page.filter { (key, _) ->
                     val cached = entries[key]
@@ -319,6 +322,7 @@ class TmdbArtCache @Inject constructor(
                     if (!isActive) return@launch
                     // A duplicate title in a later page resolved meanwhile.
                     if (entries[key]?.let { it.poster.isNotEmpty() || it.at >= cutoff } == true) continue
+                    holdForPlayback(kind, isPriority = onPriorityPage)
                     com.aeriotv.android.core.app.LaunchWorkHold.checkpointVod("TMDB art pass ($kind)")
                     val entry = tmdbService.lookupArt(title, isMovie, apiKey)
                     if (entry != null) {
@@ -332,10 +336,24 @@ class TmdbArtCache @Inject constructor(
                 val next = nextPage(cursor) ?: break
                 cursor = next.first
                 page = next.second
+                onPriorityPage = false
             }
             Log.i(TAG, "[TMDB-ART] enrich $kind (paged): done, $resolved resolved")
             finalSave()
         }
+    }
+
+    /**
+     * The library walk waits while anything plays (see [TmdbArtPlaybackHold]);
+     * priority titles, the rows on screen, go straight through.
+     */
+    private suspend fun holdForPlayback(kind: String, isPriority: Boolean) {
+        TmdbArtPlaybackHold.awaitIdle(
+            isPriority = isPriority,
+            playbackActive = { com.aeriotv.android.core.playback.PlaybackActivityTracker.isPlaybackActive },
+            sleep = { delay(it) },
+            onHold = { Log.i(TAG, "[TMDB-ART] enrich $kind: holding while playback runs") },
+        )
     }
 
     /** Final debounced save once a pass ends (the throttle no longer applies). */
