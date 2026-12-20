@@ -92,6 +92,41 @@ class BlackoutAutoWatchTest {
         assertTrue(w.observe(slate, null, 70_000) is AutoStep.Walk)
     }
 
+    @Test fun anUnchangedPictureWithNoNoticeIsReadOncePerMinute() {
+        val w = BlackoutAutoWatch()
+        assertTrue(w.shouldRead(slate, 0))
+        w.noteRead(slate, null, 0)
+        assertFalse(w.shouldRead(slate, 10_000))
+        assertFalse(w.shouldRead(slate, 59_999))
+        assertTrue(w.shouldRead(slate, 60_000))
+    }
+
+    @Test fun aChangedPictureIsReadAtOnce() {
+        val w = BlackoutAutoWatch()
+        w.noteRead(slate, null, 0)
+        assertTrue(w.shouldRead(otherCard, 10_000))
+    }
+
+    @Test fun aPictureThatShowedANoticeIsReadEveryTime() {
+        val w = BlackoutAutoWatch()
+        w.noteRead(slate, "Not available in your region", 0)
+        assertTrue(w.shouldRead(slate, 10_000))
+    }
+
+    @Test fun movingPicturesAndCooldownsAreNeverRead() {
+        val w = BlackoutAutoWatch()
+        assertFalse(w.shouldRead(moving(), 0))
+        w.onWalkDone(found = true, nowMs = 0)
+        assertFalse(w.shouldRead(slate, 30_000))
+    }
+
+    @Test fun aNewFeedForgetsTheLastRead() {
+        val w = BlackoutAutoWatch()
+        w.noteRead(slate, null, 0)
+        w.reset()
+        assertTrue(w.shouldRead(slate, 10_000))
+    }
+
     @Test fun neverCooledDownBeforeAnyWalk() {
         assertFalse(BlackoutAutoWatch().isCoolingDown(0))
         assertFalse(BlackoutAutoWatch().isCoolingDown(Long.MIN_VALUE))

@@ -39,12 +39,40 @@ class BlackoutAutoWatch(
     /** First frame of the still picture seen on the previous sample, if any. */
     private var stillBefore: LumaFrame? = null
 
+    /** The picture last read for words, when, and whether it carried a notice. */
+    private var lastRead: LumaFrame? = null
+    private var lastReadAtMs = 0L
+    private var lastReadHadNotice = false
+
     /** True while a walk ran recently; reading the words is skipped meanwhile. */
     fun isCoolingDown(nowMs: Long): Boolean = coolUntilMs?.let { nowMs < it } == true
 
     /** The source changed (a new feed started): forget the earlier still picture. */
     fun reset() {
         stillBefore = null
+        lastRead = null
+    }
+
+    /**
+     * Whether to read the words off this sample. Only a nearly still picture,
+     * never while cooling down, and not the same picture again within
+     * [REREAD_SAME_PICTURE_MS] when it showed no notice last time: text
+     * recognition is the costly step, and a slow studio shot would otherwise
+     * be read every [SAMPLE_INTERVAL_MS].
+     */
+    fun shouldRead(frames: List<LumaFrame>, nowMs: Long): Boolean {
+        if (!BlackoutJudge.isNearlyStill(frames) || isCoolingDown(nowMs)) return false
+        val before = lastRead ?: return true
+        if (lastReadHadNotice) return true
+        val same = BlackoutJudge.meanAbsDiff(before, frames.first()) <= BlackoutJudge.SAME_SLATE_MAX_DIFF
+        return !(same && nowMs - lastReadAtMs < REREAD_SAME_PICTURE_MS)
+    }
+
+    /** Records a read made because [shouldRead] said so. */
+    fun noteRead(frames: List<LumaFrame>, text: String?, nowMs: Long) {
+        lastRead = frames.firstOrNull()
+        lastReadAtMs = nowMs
+        lastReadHadNotice = BlackoutText.looksLikeBlackout(text)
     }
 
     fun observe(frames: List<LumaFrame>, noticeText: String?, nowMs: Long): AutoStep {
@@ -89,6 +117,9 @@ class BlackoutAutoWatch(
     companion object {
         /** Time between picture samples while watching. */
         const val SAMPLE_INTERVAL_MS = 10_000L
+
+        /** An unchanged picture with no notice is read again only after this. */
+        const val REREAD_SAME_PICTURE_MS = 60_000L
 
         /** After a walk that found a feed: let it play before judging again. */
         const val FOUND_COOLDOWN_MS = 60_000L

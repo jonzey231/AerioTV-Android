@@ -23,6 +23,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  */
 object PlayerFrameGrabber {
     private var ref: WeakReference<SurfaceView>? = null
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     fun attach(view: SurfaceView) {
         ref = WeakReference(view)
@@ -58,13 +59,14 @@ object PlayerFrameGrabber {
                         bitmap.recycle()
                         if (cont.isActive) cont.resume(null)
                     }
-                }, Handler(Looper.getMainLooper()))
+                }, mainHandler)
             } catch (t: Throwable) {
                 // IllegalArgumentException when the surface dies mid-request.
                 bitmap.recycle()
                 if (cont.isActive) cont.resume(null)
             }
-            cont.invokeOnCancellation { runCatching { bitmap.recycle() } }
+            // No recycle on cancellation: a copy into the bitmap may still be in
+            // flight. The callback above recycles it when the caller is gone.
         }
     }
 

@@ -125,8 +125,11 @@ internal class BlackoutRunner(
         for (i in 0 until FRAME_COUNT) {
             if (i > 0) delay(FRAME_GAP_MS)
             val bmp = PlayerFrameGrabber.grab(GRAB_WIDTH) ?: return null
-            frames += PlayerFrameGrabber.toLuma(bmp)
-            bmp.recycle()
+            // Shrinking and grey conversion off the main thread (the watch
+            // loop runs on the composition scope).
+            frames += withContext(Dispatchers.Default) {
+                try { PlayerFrameGrabber.toLuma(bmp) } finally { bmp.recycle() }
+            }
         }
         return FrameSample(frames) {
             val bmp = PlayerFrameGrabber.grab(OCR_WIDTH)
@@ -313,9 +316,10 @@ internal class BlackoutRunner(
             }
             val now = SystemClock.elapsedRealtime()
             // Words are read only off a (nearly) still picture, not while cooling down.
-            val read = BlackoutJudge.isNearlyStill(sample.frames) && !w.isCoolingDown(now)
+            val read = withContext(Dispatchers.Default) { w.shouldRead(sample.frames, now) }
             val text = if (read) sample.readText() else null
-            when (val step = w.observe(sample.frames, text, now)) {
+            if (read) w.noteRead(sample.frames, text, now)
+            when (val step = withContext(Dispatchers.Default) { w.observe(sample.frames, text, now) }) {
                 is AutoStep.Keep -> note(
                     if (read) "${step.note}; text read: ${quoteForLog(text)}" else step.note,
                 )
@@ -391,7 +395,7 @@ internal class BlackoutRunner(
     }
 
     private fun quoteForLog(text: String?): String =
-        text?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotEmpty() }
+        text?.replace(WHITESPACE, " ")?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { "\"${it.take(60)}\"" } ?: "none"
 
     private companion object {
@@ -405,6 +409,7 @@ internal class BlackoutRunner(
         const val START_TIMEOUT_MS = 15_000L
         const val AUTO_SETTLE_MS = 4_000L
         const val WAIT_RECHECK_MS = 5_000L
+        val WHITESPACE = Regex("\\s+")
     }
 }
 
