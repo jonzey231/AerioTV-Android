@@ -139,6 +139,45 @@ class BlackoutWalkerTest {
         assertEquals(listOf(3, 1), ports.played)
     }
 
+    // --- moving picture only (frozen start, no readable notice) ----------
+
+    @Test fun motionOnlyPassesAStillCardForAMovingFeed() = runBlocking {
+        val tracker = BlackoutFeedTracker()
+        val ports = Fake(mapOf(2 to Shows.STILL_CARD, 3 to Shows.GAME))
+        val result = BlackoutWalker(tracker, ports)
+            .walk("ch", listOf(a, b, c), 1, slateRef, requireMotion = true)
+        assertEquals(c, (result as BlackoutWalkResult.Found).feed)
+        assertEquals(listOf(2, 3), ports.played)
+        assertFalse("a still card is not proof of a blackout", tracker.isBlackedOut("ch", 2))
+        assertFalse("the frozen start is not proof either", tracker.isBlackedOut("ch", 1))
+    }
+
+    @Test fun motionOnlyWithNothingMovingSaysSoAndMarksNothing() = runBlocking {
+        val tracker = BlackoutFeedTracker()
+        val ports = Fake(mapOf(2 to Shows.STILL_CARD, 3 to Shows.STILL_CARD))
+        val result = BlackoutWalker(tracker, ports)
+            .walk("ch", listOf(a, b, c), 1, slateRef, requireMotion = true)
+        assertEquals(BlackoutWalkResult.NoneMoving(listOf(b, c)), result)
+        assertEquals(emptySet<Int>(), tracker.blackedOut("ch"))
+    }
+
+    @Test fun motionOnlyStillMarksAFeedShowingTheSameSlate() = runBlocking {
+        val tracker = BlackoutFeedTracker()
+        val ports = Fake(mapOf(2 to Shows.SLATE, 3 to Shows.GAME))
+        val result = BlackoutWalker(tracker, ports)
+            .walk("ch", listOf(a, b, c), 1, slateRef, requireMotion = true)
+        assertEquals(c, (result as BlackoutWalkResult.Found).feed)
+        assertTrue(tracker.isBlackedOut("ch", 2))
+    }
+
+    @Test fun knownBlackoutStillAcceptsAStillCard() = runBlocking {
+        // Unchanged default: once the start is a known blackout, a pre-game card is programming.
+        val tracker = BlackoutFeedTracker()
+        val ports = Fake(mapOf(2 to Shows.STILL_CARD, 3 to Shows.GAME))
+        val result = BlackoutWalker(tracker, ports).walk("ch", listOf(a, b, c), 1, slateRef)
+        assertEquals(b, (result as BlackoutWalkResult.Found).feed)
+    }
+
     // --- the words are only ever read off a STILL picture ---------------
 
     @Test fun movingPictureIsNeverReadForTextEvenIfItSaysUnavailable() = runBlocking {

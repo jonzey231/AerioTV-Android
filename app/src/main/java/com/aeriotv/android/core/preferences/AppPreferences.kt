@@ -961,10 +961,11 @@ class AppPreferences @Inject constructor(
         store.data.first()[KEY_AUTO_RECOVER_FROZEN_STREAMS.s()] ?: true
 
     /**
-     * Auto-detect blackouts: on a channel with two or more feeds, look at the
-     * picture a few seconds after a tune and, only if it is frozen and reads as a
-     * blackout / unavailable notice, walk the other feeds on its own. Off by
-     * default: it adds one small feed-list request per tune and a few frame grabs.
+     * Auto-detect blackouts: on a channel with two or more feeds, watch the
+     * picture while it plays and walk the other feeds on its own when it freezes
+     * on a blackout notice (or stays frozen with none, then only onto a moving
+     * feed); see BlackoutAutoWatch. Off by default: it adds one small feed-list
+     * request per tune and a few small frame grabs every 10 seconds.
      * The player menu's "Blackout detected" button works whatever this says.
      * Device-local, NOT synced.
      */

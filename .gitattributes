@@ -1,0 +1,2 @@
+# Raw greyscale test frames (blackout fixtures): never touch their bytes.
+*.luma binary

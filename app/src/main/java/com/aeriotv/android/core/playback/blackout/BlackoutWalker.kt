@@ -26,6 +26,10 @@ sealed interface BlackoutWalkResult {
 
     /** The picture could not be read (no surface, capture refused). */
     data class NotCheckable(val reason: String) : BlackoutWalkResult
+
+    /** A motion-only walk ([BlackoutWalker.walk] requireMotion) found no feed
+     *  with a moving picture. Nothing was marked: the start feed may be fine. */
+    data class NoneMoving(val tried: List<BlackoutFeed>) : BlackoutWalkResult
 }
 
 /** What the walk needs from the player; the app implements it, tests fake it. */
@@ -47,6 +51,11 @@ interface BlackoutWalkPorts {
  * button, or the automatic check saw it) and hands over [reference], a frame of
  * that screen. Each candidate is switched to, sampled, and judged by
  * [BlackoutJudge]; a blackout is marked in the [tracker] and the walk moves on.
+ *
+ * With requireMotion the caller is NOT sure: the picture is frozen but nothing on
+ * it says "blackout" (the words could not be read, or it is blank). Then only a
+ * feed whose picture moves counts as found, a still candidate is passed over
+ * without a mark, and the start feed is not marked either.
  */
 class BlackoutWalker(
     private val tracker: BlackoutFeedTracker,
@@ -57,10 +66,14 @@ class BlackoutWalker(
         feeds: List<BlackoutFeed>,
         currentFeedId: Int?,
         reference: LumaFrame?,
+        requireMotion: Boolean = false,
     ): BlackoutWalkResult {
         if (feeds.size < 2) return BlackoutWalkResult.NotCheckable("only one feed")
         val startIndex = feeds.indexOfFirst { it.id == currentFeedId }.takeIf { it >= 0 } ?: 0
-        feeds.getOrNull(startIndex)?.let { tracker.markBlackedOut(channelId, it.id) }
+        fun markStart() {
+            if (!requireMotion) feeds.getOrNull(startIndex)?.let { tracker.markBlackedOut(channelId, it.id) }
+        }
+        markStart()
 
         // Start after the playing feed and wrap, so a channel whose second feed
         // is good is reached in one step.
@@ -70,13 +83,15 @@ class BlackoutWalker(
             // Everything was marked on an earlier press. Marks expire, but a
             // press should always look again rather than answer from memory.
             tracker.reset(channelId)
-            feeds.getOrNull(startIndex)?.let { tracker.markBlackedOut(channelId, it.id) }
+            markStart()
             candidates = order
         }
 
         val skipped = mutableListOf<BlackoutFeed>()
         feeds.getOrNull(startIndex)?.let { skipped += it }
+        val tried = mutableListOf<BlackoutFeed>()
         for ((i, feed) in candidates.withIndex()) {
+            tried += feed
             ports.progress(i + 1, candidates.size, feed)
             if (!ports.play(feed)) {
                 tracker.markBlackedOut(channelId, feed.id)
@@ -85,7 +100,7 @@ class BlackoutWalker(
             }
             val sample = ports.sample()
                 ?: return BlackoutWalkResult.NotCheckable("could not read the picture")
-            val text = if (BlackoutJudge.isStill(sample.frames)) sample.readText() else null
+            val text = if (BlackoutJudge.isNearlyStill(sample.frames)) sample.readText() else null
             when (BlackoutJudge.judge(sample.frames, text, reference)) {
                 is FrameVerdict.Blackout -> {
                     tracker.markBlackedOut(channelId, feed.id)
@@ -94,13 +109,21 @@ class BlackoutWalker(
                 FrameVerdict.Unreadable -> {
                     return BlackoutWalkResult.NotCheckable("could not read the picture")
                 }
-                FrameVerdict.Live, FrameVerdict.StillUnknown -> {
+                FrameVerdict.StillUnknown -> {
+                    // A still picture with no notice (a pre-game card) is real
+                    // programming once the start was a known blackout; when the
+                    // start was only frozen, it proves nothing either way.
+                    if (requireMotion) continue
+                    tracker.markGood(channelId, feed.id)
+                    return BlackoutWalkResult.Found(feed, skipped)
+                }
+                FrameVerdict.Live -> {
                     tracker.markGood(channelId, feed.id)
                     return BlackoutWalkResult.Found(feed, skipped)
                 }
             }
         }
-        return BlackoutWalkResult.AllBlackedOut(skipped)
+        return if (requireMotion) BlackoutWalkResult.NoneMoving(tried) else BlackoutWalkResult.AllBlackedOut(skipped)
     }
 }
 

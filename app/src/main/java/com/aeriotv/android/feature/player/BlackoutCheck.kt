@@ -25,6 +25,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import com.aeriotv.android.core.data.M3UChannel
 import com.aeriotv.android.core.playback.AerioExoPlayerHolder
+import com.aeriotv.android.core.playback.blackout.AutoStep
+import com.aeriotv.android.core.playback.blackout.BlackoutAutoWatch
 import com.aeriotv.android.core.playback.blackout.BlackoutFeed
 import com.aeriotv.android.core.playback.blackout.BlackoutFeedTracker
 import com.aeriotv.android.core.playback.blackout.BlackoutFeedUrl
@@ -34,7 +36,6 @@ import com.aeriotv.android.core.playback.blackout.BlackoutWalkPorts
 import com.aeriotv.android.core.playback.blackout.BlackoutWalkResult
 import com.aeriotv.android.core.playback.blackout.BlackoutWalker
 import com.aeriotv.android.core.playback.blackout.FrameSample
-import com.aeriotv.android.core.playback.blackout.FrameVerdict
 import com.aeriotv.android.core.playback.blackout.NoticeTextReader
 import com.aeriotv.android.core.playback.blackout.PlayerFrameGrabber
 import com.aeriotv.android.feature.settings.SettingsViewModel
@@ -157,12 +158,6 @@ internal class BlackoutRunner(
         return false
     }
 
-    /** True once playback of the current source is up (used before the auto check). */
-    private suspend fun isPlayingNow(): Boolean = withContext(Dispatchers.Main.immediate) {
-        exoHolder.player?.let { it.playbackState == Player.STATE_READY && it.playWhenReady } == true &&
-            !exoHolder.streamUnavailable.value
-    }
-
     private inner class Ports(
         private val channel: M3UChannel,
         private val meta: BlackoutPlayMeta,
@@ -213,28 +208,48 @@ internal class BlackoutRunner(
      * blackout (the automatic check); the manual button passes null and one is
      * taken here, as the picture to compare every other feed against.
      */
-    suspend fun run(channel: M3UChannel, meta: BlackoutPlayMeta, preSample: FrameSample?, auto: Boolean) {
+    /** Paces the automatic check; a walk from either path tells it when it ended. */
+    private var watch = BlackoutAutoWatch()
+
+    suspend fun run(
+        channel: M3UChannel,
+        meta: BlackoutPlayMeta,
+        preSample: FrameSample?,
+        auto: Boolean,
+        requireMotion: Boolean = false,
+    ) {
         if (running) return
         val list = feeds
         if (list.size < 2) return
         running = true
         BlackoutCheck.setBusy(true)
+        var found = false
         try {
-            say(if (auto) "Blackout detected. Trying another feed..." else "Checking the picture...")
+            say(
+                when {
+                    !auto -> "Checking the picture..."
+                    requireMotion -> "Picture frozen. Checking the other feeds..."
+                    else -> "Blackout detected. Trying another feed..."
+                },
+            )
             val reference = preSample ?: sampleNow()
             if (reference == null) {
+                Log.i(TAG, "[BLACKOUT] ${channel.name}: can't read the picture to compare against")
                 say("Can't read the picture right now. Try again in a moment.", 6_000L)
                 return
             }
-            val walker = BlackoutWalker(tracker, Ports(channel, meta))
-            val result = walker.walk(
+            val startFeedId = BlackoutPin.feedFor(channel.id)
+            val ports = Ports(channel, meta)
+            val result = BlackoutWalker(tracker, ports).walk(
                 channelId = channel.id,
                 feeds = list,
-                currentFeedId = BlackoutPin.feedFor(channel.id),
+                currentFeedId = startFeedId,
                 reference = reference.frames.first(),
+                requireMotion = requireMotion,
             )
             when (result) {
                 is BlackoutWalkResult.Found -> {
+                    found = true
                     Log.i(TAG, "[BLACKOUT] ${channel.name}: playing ${result.feed.name} after skipping ${result.skipped.size}")
                     say("Playing ${result.feed.name}", 5_000L)
                 }
@@ -243,39 +258,141 @@ internal class BlackoutRunner(
                     restoreDefault(channel, meta)
                     say("All streams are blacked out for this channel.", 10_000L)
                 }
+                is BlackoutWalkResult.NoneMoving -> {
+                    // Only frozen, never known to be a blackout: go back to the
+                    // feed the viewer was on rather than leave a random one.
+                    Log.i(TAG, "[BLACKOUT] ${channel.name}: no other feed is moving (${result.tried.size} tried); back to the start feed")
+                    val start = startFeedId?.let { id -> list.firstOrNull { it.id == id } }
+                    if (start == null || !ports.play(start)) restoreDefault(channel, meta)
+                    say("No other feed is playing either.", 6_000L)
+                }
                 is BlackoutWalkResult.NotCheckable -> {
                     Log.i(TAG, "[BLACKOUT] ${channel.name}: not checkable (${result.reason})")
                     say("Can't read the picture right now. Try again in a moment.", 6_000L)
                 }
             }
         } finally {
+            watch.onWalkDone(found, SystemClock.elapsedRealtime())
             running = false
             BlackoutCheck.setBusy(false)
         }
     }
 
     /**
-     * Automatic check after a fresh tune: once playback is up, look at the picture;
-     * only a picture that does NOT move is read for words, and only a blackout
-     * notice (or a blank screen) starts the walk. A game or a movie in motion ends
-     * the check at the first comparison.
+     * Automatic check: watches the picture for as long as this channel plays and
+     * hands each sample to [BlackoutAutoWatch], which decides when to walk. It
+     * waits through buffering, pauses, rewinds and Radio Mode (no time limit) and
+     * logs every reason it holds off, once per change, as `[BLACKOUT] auto:`.
+     * Ends when the host cancels it (another channel, setting off, player gone).
      */
-    suspend fun autoCheck(channel: M3UChannel, meta: BlackoutPlayMeta) {
-        if (running || feeds.size < 2) return
-        val deadline = SystemClock.elapsedRealtime() + AUTO_PLAYING_TIMEOUT_MS
-        while (!isPlayingNow()) {
-            if (SystemClock.elapsedRealtime() > deadline) return
-            delay(500)
+    suspend fun watch(channel: M3UChannel, meta: () -> BlackoutPlayMeta) {
+        val w = BlackoutAutoWatch().also { watch = it }
+        var lastNote: String? = null
+        fun note(text: String) {
+            if (text == lastNote) return
+            lastNote = text
+            Log.i(TAG, "[BLACKOUT] auto: ${channel.name}: $text")
         }
-        delay(AUTO_SETTLE_MS)
-        val sample = sampleNow() ?: return
-        if (!BlackoutJudge.isStill(sample.frames)) return
-        val verdict = BlackoutJudge.judge(sample.frames, sample.readText(), reference = null)
-        if (verdict is FrameVerdict.Blackout) {
-            Log.i(TAG, "[BLACKOUT] ${channel.name}: auto-detected (${verdict.reason})")
-            run(channel, meta, preSample = sample, auto = true)
+        note("watching (${feeds.size} feeds)")
+        var source: String? = null
+        while (true) {
+            val wasWaiting = awaitWatchable(::note)
+            val url = exoHolder.currentPlayUrl
+            if (wasWaiting || url != source) {
+                // A fresh start or a new feed: give the picture time to settle.
+                source = url
+                w.reset()
+                delay(AUTO_SETTLE_MS)
+                continue
+            }
+            val sample = sampleNow()
+            if (sample == null) {
+                note("can't read the picture (no surface, or the copy was refused)")
+                delay(BlackoutAutoWatch.SAMPLE_INTERVAL_MS)
+                continue
+            }
+            val now = SystemClock.elapsedRealtime()
+            // Words are read only off a (nearly) still picture, not while cooling down.
+            val read = BlackoutJudge.isNearlyStill(sample.frames) && !w.isCoolingDown(now)
+            val text = if (read) sample.readText() else null
+            when (val step = w.observe(sample.frames, text, now)) {
+                is AutoStep.Keep -> note(
+                    if (read) "${step.note}; text read: ${quoteForLog(text)}" else step.note,
+                )
+                is AutoStep.Walk -> {
+                    Log.i(
+                        TAG,
+                        "[BLACKOUT] auto: ${channel.name}: ${step.reason} (text read: ${quoteForLog(text)}); " +
+                            "walking feeds${if (step.requireMotion) ", moving picture only" else ""}",
+                    )
+                    lastNote = null
+                    run(channel, meta(), preSample = sample, auto = true, requireMotion = step.requireMotion)
+                    source = null
+                    continue
+                }
+            }
+            delay(BlackoutAutoWatch.SAMPLE_INTERVAL_MS)
         }
     }
+
+    /**
+     * Suspends until the player is showing live picture worth judging, through a
+     * [Player.Listener] rather than polling. Returns true when it had to wait.
+     */
+    private suspend fun awaitWatchable(note: (String) -> Unit): Boolean {
+        var waited = false
+        while (true) {
+            val why = withContext(Dispatchers.Main.immediate) { notWatchableReason() } ?: return waited
+            note(why)
+            waited = true
+            withContext(Dispatchers.Main.immediate) { awaitPlayerChange() }
+        }
+    }
+
+    /** Null when the picture can be judged now, else why not (for the log). */
+    private fun notWatchableReason(): String? {
+        val p = exoHolder.player
+        return when {
+            running -> "a check is running"
+            p == null -> "no player"
+            exoHolder.streamUnavailable.value -> "stream unavailable"
+            exoHolder.isTimeshifting -> "rewound, not live"
+            exoHolder.radioVideoOff -> "Radio Mode"
+            exoHolder.audioOnly.value -> "audio only"
+            p.playbackState != Player.STATE_READY -> "waiting for picture"
+            !p.playWhenReady -> "paused"
+            else -> null
+        }
+    }
+
+    /**
+     * Resumes on the next player event, or after [WAIT_RECHECK_MS] at most: some
+     * holds (rewind, Radio Mode, a running check, a player swap) raise no event
+     * on the current player. Main thread.
+     */
+    private suspend fun awaitPlayerChange() {
+        val p = exoHolder.player
+        if (p == null) {
+            delay(WAIT_RECHECK_MS)
+            return
+        }
+        kotlinx.coroutines.withTimeoutOrNull(WAIT_RECHECK_MS) {
+            kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+                val listener = object : Player.Listener {
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        player.removeListener(this)
+                        if (cont.isActive) cont.resumeWith(Result.success(Unit))
+                    }
+                }
+                p.addListener(listener)
+                cont.invokeOnCancellation { p.removeListener(listener) }
+            }
+        }
+    }
+
+    private fun quoteForLog(text: String?): String =
+        text?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { "\"${it.take(60)}\"" } ?: "none"
 
     private companion object {
         const val TAG = "AerioTrace"
@@ -286,8 +403,8 @@ internal class BlackoutRunner(
         const val PRIME_GRACE_MS = 600L
         const val SETTLE_MS = 2_500L
         const val START_TIMEOUT_MS = 15_000L
-        const val AUTO_PLAYING_TIMEOUT_MS = 30_000L
         const val AUTO_SETTLE_MS = 4_000L
+        const val WAIT_RECHECK_MS = 5_000L
     }
 }
 
@@ -357,11 +474,12 @@ fun BlackoutCheckHost(
         }
     }
 
-    // Automatic check, once per tune, only when the setting is on.
+    // Automatic check: watches the whole time this channel plays, only when the
+    // setting is on and the channel has two or more feeds.
     LaunchedEffect(channel?.id, autoEnabled, offered) {
         val ch = channelNow.value ?: return@LaunchedEffect
         if (!autoEnabled || offered != ch.id) return@LaunchedEffect
-        runner.autoCheck(ch, metaFor(ch))
+        runner.watch(ch) { metaFor(ch) }
     }
 
     message?.let { text ->
