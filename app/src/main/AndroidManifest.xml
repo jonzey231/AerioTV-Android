@@ -118,6 +118,8 @@
                 <data android:host="vod" />
                 <!-- Audit #47 Watch Next: resume VOD playback directly. -->
                 <data android:host="vodplay" />
+                <!-- A request that arrived: aeriotv://request/<movie|tv>/<tmdbId>. -->
+                <data android:host="request" />
                 <!-- Set up a TV: a TV's setup QR code scanned with the system camera (docs/DeviceSetupHandoff.md). -->
                 <data android:host="setup" />
                 <!--

@@ -267,6 +267,7 @@ private fun SettingsSidebar(
 ) {
     val sidebarRole by com.aeriotv.android.core.profiles.ProfileRoles.active.collectAsState()
     val sidebarChild = sidebarRole == com.aeriotv.android.core.profiles.ProfileRole.Child
+    val mediaServers = com.aeriotv.android.feature.mediaserver.rememberMediaServerSubtitle()
     LazyColumn(
         modifier = modifier.fillMaxHeight(),
         // Status bar inset: on the unfolded Fold the "Settings" title sat under
@@ -318,7 +319,7 @@ private fun SettingsSidebar(
             items(items = group.sections, key = { "row-${it.name}" }) { section ->
                 SettingsNavRow(
                     title = section.title,
-                    subtitle = settingsSectionSubtitle(section, syncEnabled),
+                    subtitle = settingsSectionSubtitle(section, syncEnabled, mediaServers),
                     icon = section.icon,
                     onClick = { onSelect(SettingsRoute.Section(section)) },
                     selected = selection is SettingsRoute.Section &&
@@ -651,7 +652,8 @@ private fun SettingsTvRail(
     // the closing section group like any other row.
     val railRole by com.aeriotv.android.core.profiles.ProfileRoles.active.collectAsState()
     val railChild = railRole == com.aeriotv.android.core.profiles.ProfileRole.Child
-    val rows = remember(sections, activePlaylistName, syncEnabled, railChild) {
+    val mediaServers = com.aeriotv.android.feature.mediaserver.rememberMediaServerSubtitle()
+    val rows = remember(sections, activePlaylistName, syncEnabled, railChild, mediaServers) {
         buildList {
             // Phase 2b: a Child has no Playlists row; Manage Profiles closes the rail.
             if (!railChild) add(Triple(SettingsRoute.Playlists as SettingsRoute, "Playlists", activePlaylistName))
@@ -661,7 +663,7 @@ private fun SettingsTvRail(
                         Triple(
                             SettingsRoute.Section(section),
                             section.title,
-                            settingsSectionSubtitle(section, syncEnabled),
+                            settingsSectionSubtitle(section, syncEnabled, mediaServers),
                         ),
                     )
                 }

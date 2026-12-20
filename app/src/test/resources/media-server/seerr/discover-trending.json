@@ -1,0 +1,21 @@
+{"page": 1, "totalPages": 4, "totalResults": 73, "results": [
+  {"id": 900101, "mediaType": "movie", "title": "The Harbour Light", "releaseDate": "2021-03-15",
+   "posterPath": "/poster-900101.png", "backdropPath": "/backdrop-900101.png",
+   "overview": "The Harbour Light is made-up test data for simulator screenshots.", "voteAverage": 7.6, "popularity": 99,
+   "mediaInfo": {"id": 100101, "tmdbId": 900101, "mediaType": "movie", "status": 5}},
+  {"id": 900201, "mediaType": "tv", "name": "Prairie Doctors", "firstAirDate": "2019-01-01",
+   "posterPath": "/poster-900201.png", "overview": "Prairie Doctors is made-up test data.", "voteAverage": 0,
+   "mediaInfo": {"id": 100201, "tmdbId": 900201, "mediaType": "tv", "status": 5,
+     "seasons": [{"seasonNumber": 1, "status": 5}, {"seasonNumber": 2, "status": 5}]}},
+  {"id": 900111, "mediaType": "movie", "title": "Orbit Below", "releaseDate": "2026-03-15", "voteAverage": "6.2",
+   "mediaInfo": {"id": 100111, "tmdbId": 900111, "mediaType": "movie", "status": 3,
+     "downloadStatus": [{"size": 4000000000, "sizeLeft": 1500000000, "estimatedCompletionTime": "2026-12-19T12:00:00.000Z",
+       "status": "downloading", "title": "Orbit Below"}]}},
+  {"id": 900109, "mediaType": "movie", "title": "Copper Canyon", "releaseDate": "2017-06-15"},
+  {"id": 77, "mediaType": "person", "name": "A Person", "profilePath": "/p.jpg"},
+  {"id": 88, "mediaType": "collection", "title": "A Collection"},
+  {"id": "900205", "mediaType": "tv", "name": "Frontier Radio", "firstAirDate": "2025-05-01",
+   "mediaInfo": {"tmdbId": 900205, "mediaType": "tv", "status": 2}},
+  {"mediaType": "movie", "title": "No id"},
+  {"id": 900113, "mediaType": "movie"}
+]}

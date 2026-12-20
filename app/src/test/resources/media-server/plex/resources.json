@@ -1,0 +1,26 @@
+[
+  {"name": "Living Room TV", "product": "Plex for Android (TV)", "provides": "client,player", "clientIdentifier": "mock-player",
+   "owned": true, "accessToken": "mock-player-token",
+   "connections": [{"uri": "http://10.0.0.20:32500", "local": true, "relay": false}]},
+  {"name": "Test Plex", "product": "Plex Media Server", "provides": "server", "clientIdentifier": "mock-server",
+   "owned": true, "accessToken": "mock-server-token", "publicAddressMatches": true, "httpsRequired": false,
+   "connections": [
+     {"protocol": "https", "address": "203.0.113.9", "port": 8443, "uri": "https://203-0-113-9.mockhash.plex.direct:8443", "local": false, "relay": true},
+     {"protocol": "https", "address": "203.0.113.9", "port": 32400, "uri": "https://203-0-113-9.mockhash.plex.direct:32400", "local": false, "relay": false},
+     {"protocol": "http", "address": "192.168.1.5", "port": 32400, "uri": "http://192.168.1.5:32400", "local": true, "relay": false},
+     {"protocol": "https", "address": "192.168.1.5", "port": 32400, "uri": "https://192-168-1-5.mockhash.plex.direct:32400", "local": true, "relay": false}
+   ]},
+  {"name": "Friend's Plex", "provides": "server,client", "clientIdentifier": "mock-shared", "owned": 0,
+   "accessToken": "mock-shared-token",
+   "connections": [{"uri": "https://198-51-100-4.otherhash.plex.direct:32400", "local": 0, "relay": 0}]},
+  {"provides": "server", "clientIdentifier": "mock-unnamed", "owned": "1", "accessToken": "mock-unnamed-token",
+   "connections": [{"uri": "https://unnamed.test:32400", "local": "1", "relay": "0"}, {"local": true}]},
+  {"name": "No token", "provides": "server", "clientIdentifier": "mock-no-token",
+   "connections": [{"uri": "https://no-token.test:32400", "local": true, "relay": false}]},
+  {"name": "No id", "provides": "server", "accessToken": "t",
+   "connections": [{"uri": "https://no-id.test:32400", "local": true, "relay": false}]},
+  {"name": "No addresses", "provides": "server", "clientIdentifier": "mock-gone", "accessToken": "t", "connections": []},
+  "not an object",
+  {"name": "Nothing provided", "clientIdentifier": "mock-none", "accessToken": "t",
+   "connections": [{"uri": "https://none.test", "local": true, "relay": false}]}
+]

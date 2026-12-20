@@ -66,6 +66,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var castSender: com.aeriotv.android.core.cast.AerioCastSender
     @Inject lateinit var companionHost: com.aeriotv.android.core.cast.companion.CompanionHostController
     @Inject lateinit var homeChannelsPublisher: com.aeriotv.android.core.tv.HomeChannelsPublisher
+    @Inject lateinit var requestWatcher: com.aeriotv.android.core.media.requests.RequestWatcher
+    @Inject lateinit var mediaServerWatch: com.aeriotv.android.core.media.MediaServerWatch
     @Inject lateinit var timeshiftController: com.aeriotv.android.core.timeshift.TimeshiftController
 
     /**
@@ -652,28 +654,7 @@ class MainActivity : ComponentActivity() {
             deepLinkTarget.value = DeepLinkTarget.DeviceSetup(link)
             return
         }
-        val path = data.pathSegments?.firstOrNull()?.takeIf { it.isNotBlank() }
-            // Screenshot deep link: a bare aeriotv://settings means the root.
-            ?: (if (host == "settings") "root" else return)
-        val target = when (host) {
-            "channel" -> DeepLinkTarget.Channel(path)
-            "vod" -> DeepLinkTarget.Vod(path)
-            // Audit #47 Watch Next: resume playback directly (the launcher's
-            // continue-watching row semantics), not the detail page.
-            "vodplay" -> DeepLinkTarget.VodPlay(
-                videoId = path,
-                isEpisode = data.getQueryParameter("episode") == "1",
-            )
-            // Screenshot automation: open Settings on one page. Harmless in
-            // release -- it only opens a page the user can already reach.
-            "settings" -> DeepLinkTarget.Settings(path)
-            "guide" -> {
-                val start = data.getQueryParameter("start")?.toLongOrNull()
-                    ?: return // no start time => cannot anchor; ignore
-                DeepLinkTarget.GuideProgram(path, start)
-            }
-            else -> null
-        } ?: return
+        val target = deepLinkTargetOf(data) ?: return
         deepLinkTarget.value = target
     }
 
@@ -1189,6 +1170,8 @@ class MainActivity : ComponentActivity() {
         // Audit #47: keep the Android TV launcher's channel row + Watch Next
         // in sync. No-op on phones/tablets (FEATURE_LEANBACK gate inside).
         homeChannelsPublisher.start(lifecycleScope)
+        requestWatcher.start()
+        mediaServerWatch.start()
         // Auto-Rotate (Logan 2026-08-07): phones/tablets follow the sensor
         // by default; when disabled, freeze the activity in its current
         // orientation. TVs never rotate - skip entirely. The player's
@@ -1540,6 +1523,7 @@ class MainActivity : ComponentActivity() {
                                 deepLinkTarget = deepLinkTarget.value,
                                 onDeepLinkConsumed = { deepLinkTarget.value = null },
                             )
+                            com.aeriotv.android.feature.mediaserver.ReadyBanner(requestWatcher)
                             // Profiles: while a switch is in flight nothing may
                             // start playback. A non-dismissable dialog eats every
                             // touch and key until the new profile has loaded.

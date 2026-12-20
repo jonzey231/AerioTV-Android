@@ -29,6 +29,7 @@ import com.aeriotv.android.core.network.DispatcharrUserSummary
 import com.aeriotv.android.core.preferences.AppPreferences
 import com.aeriotv.android.core.preferences.HiddenTitlesStore
 import com.aeriotv.android.core.preferences.WatchlistStore
+import com.aeriotv.android.core.sync.SyncableMarks
 import com.aeriotv.android.core.profiles.PinRules
 import com.aeriotv.android.core.profiles.ProfileManager
 import com.aeriotv.android.core.profiles.effectiveRole
@@ -96,6 +97,7 @@ class DispatcharrSyncManager @Inject constructor(
     private val vodIds: VodIdResolver,
     private val held: DsyncHeldStore,
     private val providersStore: com.aeriotv.android.core.sync.SyncProvidersStore,
+    private val mediaShare: javax.inject.Provider<com.aeriotv.android.core.media.share.MediaServerShare>,
     /** Rule 5: Drive follows and converges with Dispatcharr Sync (Provider: the two reference each other). */
     private val drive: Provider<com.aeriotv.android.core.sync.DriveSyncManager>,
     private val tmdb: com.aeriotv.android.core.network.TMDBService,
@@ -1018,7 +1020,7 @@ class DispatcharrSyncManager @Inject constructor(
         // Per-item choices (Sync Categories): data keys follow their item's
         // on/off; `settings` is gated per name by scope (lanes), so it is
         // always considered and an all-Off device simply writes nothing.
-        if (key == DsyncKey.Settings) return true
+        if (key == DsyncKey.Settings || key == DsyncKey.MediaServers) return true
         val item = com.aeriotv.android.core.sync.SyncItemCatalog.itemForDsync(key.suffix)
         val on = item == null || prefs.syncScopesOnce()[item.id] != com.aeriotv.android.core.sync.SyncScope.Off
         if (!on) return false
@@ -1130,7 +1132,7 @@ class DispatcharrSyncManager @Inject constructor(
     private fun k(name: String, s: Session, key: DsyncKey? = null) =
         "$name|${s.playlistId}|${s.profileKey}" + (key?.let { "|${it.suffix}" } ?: "")
 
-    // ---- the saved server copy at rest (section 4.13: the TMDB key is sealed) ----
+    // ---- the saved server copy at rest (section 4.13: the TMDB key and Plex token are sealed) ----
 
     /** Seals a TMDB key for the state file; null when it cannot be (never the plain key). */
     private val sealTmdb: (String) -> String? = { v ->
@@ -1145,18 +1147,18 @@ class DispatcharrSyncManager @Inject constructor(
 
     private fun rawOf(s: Session, key: DsyncKey): JsonObject? {
         val raw = parseObj(state.getString(k("raw", s, key), null)) ?: return null
-        return if (key == DsyncKey.TmdbKey) DsyncAtRest.openCategory(raw, openTmdb) else raw
+        return if (key in DsyncAtRest.SECRET) DsyncAtRest.openCategory(raw, openTmdb, key) else raw
     }
 
     private fun lastDataOf(s: Session, key: DsyncKey): String? {
         val stored = state.getString(k("data", s, key), null) ?: return null
-        if (key != DsyncKey.TmdbKey) return stored
-        return parseObj(stored)?.let { DsyncAtRest.openData(it, openTmdb) }?.toString()
+        if (key !in DsyncAtRest.SECRET) return stored
+        return parseObj(stored)?.let { DsyncAtRest.openData(it, openTmdb, key) }?.toString()
     }
 
     /** The category's saved server copy; the tmdbKey copy is sealed, or not kept when it cannot be. */
     private fun putRaw(e: android.content.SharedPreferences.Editor, s: Session, key: DsyncKey, raw: JsonObject) {
-        val stored = if (key == DsyncKey.TmdbKey) DsyncAtRest.sealCategory(raw, sealTmdb) else raw
+        val stored = if (key in DsyncAtRest.SECRET) DsyncAtRest.sealCategory(raw, sealTmdb, key) else raw
         if (stored == null) e.remove(k("raw", s, key)) else e.putString(k("raw", s, key), stored.toString())
     }
 
@@ -1171,7 +1173,7 @@ class DispatcharrSyncManager @Inject constructor(
         putRaw(e, s, key, raw)
         e.putLong(k("at", s, key), at)
         e.putString(k("dev", s, key), dev)
-        val storedData = if (key == DsyncKey.TmdbKey) DsyncAtRest.sealData(data, sealTmdb) else data
+        val storedData = if (key in DsyncAtRest.SECRET) DsyncAtRest.sealData(data, sealTmdb, key) else data
         if (storedData == null) e.remove(k("data", s, key)) else e.putString(k("data", s, key), storedData.toString())
         e.apply()
     }
@@ -2103,6 +2105,7 @@ class DispatcharrSyncManager @Inject constructor(
         DsyncKey.Collections -> prefs.channelCollections
         DsyncKey.Profiles -> combine(profileStore.profiles, pinStore.changes) { p, v -> p.map { listOf(it.username, it.displayName) } to v }
         DsyncKey.TmdbKey -> tmdbEdits()
+        DsyncKey.MediaServers -> mediaShare.get().syncSource
         DsyncKey.RecProgress -> watchProgressDao.observeRecent(1000).map { rows ->
             rows.filter { it.vodType == "recording" }.map { listOf(it.videoId, it.positionMs, it.updatedAt, it.isFinished) }
         }
@@ -2253,9 +2256,9 @@ class DispatcharrSyncManager @Inject constructor(
             DsyncKey.Watchlist, DsyncKey.HiddenTitles -> {
                 val host = scopeHost(s)
                 val keys = if (key == DsyncKey.Watchlist) {
-                    watchlistStore.allOnce().filter { it.isLive && (it.playlistId == host || it.playlistId == null) }.map { it.key }
+                    SyncableMarks.outgoing(watchlistStore.allOnce()).filter { it.isLive && (it.playlistId == host || it.playlistId == null) }.map { it.key }
                 } else {
-                    hiddenTitlesStore.allOnce().filter { it.isLive && (it.playlistId == host || it.playlistId == null) }.map { it.key }
+                    SyncableMarks.outgoing(hiddenTitlesStore.allOnce()).filter { it.isLive && (it.playlistId == host || it.playlistId == null) }.map { it.key }
                 }
                 keys.filter { it.startsWith("m:") }.map { it.substring(2) }
             }
@@ -2339,7 +2342,7 @@ class DispatcharrSyncManager @Inject constructor(
         }
         DsyncKey.Watchlist -> {
             val host = scopeHost(s)
-            val live = watchlistStore.allOnce().filter { it.isLive && (it.playlistId == host || it.playlistId == null) }
+            val live = SyncableMarks.outgoing(watchlistStore.allOnce()).filter { it.isLive && (it.playlistId == host || it.playlistId == null) }
             val local = live.mapNotNull { e -> markRow(s, "watchlist", e.key, e.addedAt / 1000) }
             if (deferForCache(s, key, live.size, live.size - local.size)) return null
             val remote = base?.let(DsyncPayloads::decodeVodMarks).orEmpty()
@@ -2348,7 +2351,7 @@ class DispatcharrSyncManager @Inject constructor(
         }
         DsyncKey.HiddenTitles -> {
             val host = scopeHost(s)
-            val live = hiddenTitlesStore.allOnce().filter { it.isLive && (it.playlistId == host || it.playlistId == null) }
+            val live = SyncableMarks.outgoing(hiddenTitlesStore.allOnce()).filter { it.isLive && (it.playlistId == host || it.playlistId == null) }
             val local = live.mapNotNull { e -> markRow(s, "hiddenTitles", e.key, e.hiddenAt / 1000) }
             if (deferForCache(s, key, live.size, live.size - local.size)) return null
             val remote = base?.let(DsyncPayloads::decodeVodMarks).orEmpty()
@@ -2398,6 +2401,9 @@ class DispatcharrSyncManager @Inject constructor(
             }
         }
         DsyncKey.RadioDefault -> DsyncPayloads.encodeRadioDefault(base, prefs.radioModeByDefaultIn(s.token))
+        // Each profile's own Plex sign-in; the default profile's also carries the shared setup.
+        // With nothing set up and nothing on the server, nothing is written.
+        DsyncKey.MediaServers -> mediaShare.get().outgoing(base, isBase(s))
         DsyncKey.TmdbKey -> {
             // A device with no key never starts the category: a fresh "" would
             // read as a clear newer than every other device's key.
@@ -2749,6 +2755,9 @@ class DispatcharrSyncManager @Inject constructor(
     private suspend fun markRow(s: Session, what: String, key: String, at: Long): VodMarkRow? {
         val c = conn(s) ?: return null
         return when {
+            // A title only a media server has never goes into a row: apps without the feature
+            // would show it as a blank tile. It stays on this device (and on the Plex watchlist).
+            SyncableMarks.staysLocal(key) -> null
             key.startsWith("s:") -> key.substring(2).toIntOrNull()?.let { VodMarkRow(it, "s", at) }
             key.startsWith("m:") -> vodIds.movieId(c.row, key.substring(2))?.let { VodMarkRow(it, "m", at) }
                 ?: run { unresolvedOnce(s, what, key); null }
@@ -2856,13 +2865,16 @@ class DispatcharrSyncManager @Inject constructor(
     private suspend fun localMarkKeys(s: Session, rows: List<VodMarkRow>): List<Pair<String, VodMarkRow>> {
         val c = conn(s) ?: return emptyList()
         val uuids = vodIds.movieUuids(c.row, rows.filter { it.type == "m" }.map { it.vodId }.toSet())
-        return rows.mapNotNull { r ->
-            when (r.type) {
-                "s" -> "s:${r.vodId}" to r
-                "m" -> uuids[r.vodId]?.let { "m:$it" to r }
-                else -> null
-            }
-        }
+        // A key naming a server-only title (an earlier build's row) is never taken in as a sync mark.
+        return SyncableMarks.incomingKeyed(
+            rows.mapNotNull { r ->
+                when (r.type) {
+                    "s" -> "s:${r.vodId}" to r
+                    "m" -> uuids[r.vodId]?.let { "m:$it" to r }
+                    else -> null
+                }
+            },
+        )
     }
 
     /**
@@ -2871,6 +2883,8 @@ class DispatcharrSyncManager @Inject constructor(
      * already merge per row inside [apply]; profiles merge per row there too.
      */
     private suspend fun mergedEnvelope(s: Session, key: DsyncKey, env: DsyncEnvelope): DsyncEnvelope? = when (key) {
+        DsyncKey.MediaServers ->
+            env.copy(data = mediaShare.get().outgoing(env.data, isBase(s)) ?: env.data)
         DsyncKey.Favorites -> {
             val m = channelMap(s)
             if (m.toInt.isEmpty()) null else {
@@ -2972,9 +2986,9 @@ class DispatcharrSyncManager @Inject constructor(
                 val rows = DsyncPayloads.decodeVodMarks(d) ?: return ApplyResult.Malformed
                 val host = scopeHost(s)
                 val keyed = localMarkKeys(s, rows)
-                // Local rows that have no server id yet are kept as they are.
+                // Local rows that have no server id yet, and titles only a media server has, are kept as they are.
                 val keepLocal = watchlistStore.allOnce()
-                    .filter { it.isLive && it.playlistId == host && it.key.startsWith("m:") && markRow(s, "watchlist", it.key, 0) == null }
+                    .filter { it.isLive && it.playlistId == host && (SyncableMarks.staysLocal(it.key) || it.key.startsWith("m:") && markRow(s, "watchlist", it.key, 0) == null) }
                 watchlistStore.replaceScope(
                     host,
                     keyed.map { (key, r) ->
@@ -2986,7 +3000,7 @@ class DispatcharrSyncManager @Inject constructor(
                 val rows = DsyncPayloads.decodeVodMarks(d) ?: return ApplyResult.Malformed
                 val host = scopeHost(s)
                 val keepLocal = hiddenTitlesStore.allOnce()
-                    .filter { it.isLive && it.playlistId == host && it.key.startsWith("m:") && markRow(s, "hiddenTitles", it.key, 0) == null }
+                    .filter { it.isLive && it.playlistId == host && (SyncableMarks.staysLocal(it.key) || it.key.startsWith("m:") && markRow(s, "hiddenTitles", it.key, 0) == null) }
                     .associate { it.key to it.hiddenAt }
                 hiddenTitlesStore.replaceScope(host, localMarkKeys(s, rows).associate { (key, r) -> key to r.at * 1000 } + keepLocal)
             }
@@ -3020,6 +3034,14 @@ class DispatcharrSyncManager @Inject constructor(
             DsyncKey.RadioDefault -> {
                 val on = DsyncPayloads.decodeRadioDefault(d) ?: return ApplyResult.Malformed
                 prefs.setRadioModeByDefaultIn(on, s.token)
+            }
+            DsyncKey.MediaServers -> {
+                // Applying is not a change made here. A newer change held here is sent back.
+                s.suppressUntil[key] = System.currentTimeMillis() + SUPPRESS_MS
+                if (mediaShare.get().receiveSync(d, isBase(s))) {
+                    setDirty(s, key, true)
+                    schedule(s, key, 0L)
+                }
             }
             DsyncKey.TmdbKey -> {
                 // Never logs the key, only whether it is set.

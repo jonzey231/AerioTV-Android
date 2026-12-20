@@ -1,5 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 plugins {
     alias(libs.plugins.android.application)
@@ -68,6 +69,9 @@ android {
             "CAST_RECEIVER_APP_ID",
             "\"$castReceiverAppId\"",
         )
+        // Plex account services. A build can point them at a local fake for testing.
+        buildConfigField("String", "PLEX_ACCOUNT_URL", "\"https://plex.tv\"")
+        buildConfigField("String", "PLEX_RESOURCES_URL", "\"https://clients.plex.tv\"")
     }
 
     if (hasReleaseSigning) {
@@ -82,6 +86,11 @@ android {
     }
 
     buildTypes {
+        // Unit-test coverage (JaCoCo) only when asked: ./gradlew -Pcoverage
+        // :app:createGithubDebugUnitTestCoverageReport. CI gates the media server code on it.
+        debug {
+            enableUnitTestCoverage = project.hasProperty("coverage")
+        }
         // LOCAL PERF BUILD (not for distribution): release settings but signed
         // with the DEBUG key, so it installs over an existing debug install
         // without wiping app data. Debug builds run non-optimized with Compose
@@ -107,6 +116,27 @@ android {
             )
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
+    lint {
+        // Lint issues that were already in the app are recorded here, so CI fails only on new ones.
+        // Regenerate with ./gradlew :app:updateLintBaseline after fixing some of them.
+        baseline = file("lint-baseline.xml")
+    }
+
+    testOptions {
+        // android.util.Log / android.os stubs return defaults instead of
+        // throwing, so JVM tests can run code that logs.
+        unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        // Robolectric loads app classes through its own class loader; without this the coverage
+        // report counts every Robolectric test's lines as missed.
+        unitTests.all { test ->
+            test.extensions.findByType(JacocoTaskExtension::class.java)?.apply {
+                isIncludeNoLocationClasses = true
+                excludes = listOf("jdk.internal.*")
             }
         }
     }
@@ -229,6 +259,15 @@ dependencies {
 
     // Pure-JVM unit tests for the cast HLS proxy remuxer (test scope only).
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.mockk)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.ktor.client.mock)
+    // Compose screens driven under Robolectric (versions from the Compose BOM).
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.ktor.client.core)

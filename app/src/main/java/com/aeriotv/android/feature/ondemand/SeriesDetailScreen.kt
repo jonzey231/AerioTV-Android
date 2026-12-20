@@ -1,5 +1,14 @@
 package com.aeriotv.android.feature.ondemand
 
+import com.aeriotv.android.feature.mediaserver.LocalOpenServerRoute
+import com.aeriotv.android.feature.mediaserver.ServerRoutes
+import com.aeriotv.android.feature.mediaserver.PlayFrom
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.aeriotv.android.feature.mediaserver.PlayLabels
+import com.aeriotv.android.feature.movies.toMediaItem
+import com.aeriotv.android.feature.detail.DetailPhoneHeader
+import com.aeriotv.android.feature.detail.TvDetailButtons
 import com.aeriotv.android.ui.scale.subtext
 import com.aeriotv.android.ui.theme.textAccent
 import android.content.Intent
@@ -34,6 +43,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode
@@ -130,8 +141,11 @@ fun SeriesDetailScreen(
     onOpenMovie: (String) -> Unit = {},
     onOpenSeries: (Int) -> Unit = {},
     viewModel: OnDemandViewModel = hiltViewModel(),
+    /** Set when "Play from Playlist" was pressed on another page: the next episode starts by itself. */
+    autoPlay: Boolean = false,
     watchVm: WatchProgressViewModel = hiltViewModel(),
     watchlistVm: com.aeriotv.android.feature.movies.WatchlistViewModel = hiltViewModel(),
+    plexContinue: com.aeriotv.android.feature.mediaserver.ServerContinueViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val series = viewModel.seriesById(seriesId)
@@ -289,7 +303,9 @@ fun SeriesDetailScreen(
     var selectedSeason by remember(seasons.keys) {
         mutableStateOf(seasons.keys.firstOrNull { it != 0 } ?: seasons.keys.firstOrNull() ?: 0)
     }
-    var seasonSeated by remember(seriesId) { mutableStateOf(false) }
+    // Reset together with selectedSeason: when the season list changes (episodes arriving in
+    // more than one pass) the tab falls back to the first season and must be seated again.
+    var seasonSeated by remember(seriesId, seasons.keys) { mutableStateOf(false) }
     LaunchedEffect(target?.episode?.uuid, seasons.keys) {
         val season = target?.episode?.seasonNumber ?: return@LaunchedEffect
         if (!seasonSeated && seasons.containsKey(season)) {
@@ -391,6 +407,32 @@ fun SeriesDetailScreen(
         onEpisodeClick(ep, fromStart)
     }
 
+    // Saved, so coming back from the player leaves the page rather than playing again.
+    var autoPlayed by rememberSaveable(seriesId) { mutableStateOf(false) }
+    LaunchedEffect(autoPlay, episodes.isNotEmpty(), isLoading) {
+        if (!autoPlay || autoPlayed || isLoading || episodes.isEmpty()) return@LaunchedEffect
+        // Read the positions rather than the state above, which starts out empty.
+        val progress = watchVm.observeSeriesEpisodes(seriesId.toString()).first()
+        seriesTarget(episodes, progress)?.let {
+            autoPlayed = true
+            playEpisode(it.episode, false)
+        }
+    }
+
+    // With a media server connected, its positions for these episodes are read ahead of a play.
+    val serverTmdbId = info?.tmdbId ?: series?.tmdbId
+    LaunchedEffect(seriesId, episodes.size, serverTmdbId) {
+        watchVm.showOpened(
+            seriesId.toString(),
+            episodes.map {
+                com.aeriotv.android.core.media.MediaServerWatch.EpisodeRef(
+                    it.uuid, it.seasonNumber ?: 0, it.episodeNumber ?: 0,
+                )
+            },
+            serverTmdbId,
+        )
+    }
+
     val toggleWatched: (DispatcharrVODEpisode) -> Unit = { ep ->
         watchVm.setEpisodeWatched(
             videoId = ep.uuid,
@@ -477,7 +519,8 @@ fun SeriesDetailScreen(
     // Mirrors SeriesInfoSection's own chip-visibility logic; keep in sync.
     // On TV the chips moved into the hero action row, so the info block never
     // holds a focusable there.
-    val hasInfoChips = !isTv && (trailerUrl != null || tmdbUrl != null)
+    // The chips moved into the action row, so the info block holds none.
+    val hasInfoChips = false
 
     // TV: focus the primary Play button the moment it exists (Apple makes it
     // prefersDefaultFocus and re-asserts it with a retry loop, 427-445).
@@ -528,85 +571,85 @@ fun SeriesDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 item {
+                    val pageTitle = displayTitle(series.displayName, null)
+                    val displayRating = tmdb?.voteAverage ?: (info?.rating?.takeIf { it.isNotBlank() } ?: series.rating)
+                        ?.let { runCatching { String.format("%.1f", it.toDouble()) }.getOrDefault(it) }
+                        ?.takeIf { it.isNotBlank() && it != "0.0" }
+                    val genreToken = (tmdb?.genres ?: info?.effectiveGenre ?: series.genre)
+                        ?.split(',', '/', '|')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                    val yearText = tmdb?.year ?: info?.year?.toString() ?: series.year?.toString()
+                    val parts = rememberSeriesDetailParts(
+                        seriesId = series.id.toString(),
+                        tmdbId = info?.tmdbId ?: series.tmdbId,
+                        title = series.displayName,
+                        year = series.year,
+                        // TV keeps a button to stand on while the episodes load.
+                        nextLabel = target?.label ?: if (isTv) "Play" else null,
+                        resuming = target?.resuming == true,
+                        inWatchlist = "s:${series.id}" in watchlistKeys,
+                        onPlayNext = { fromStart -> target?.let { playEpisode(it.episode, fromStart) } },
+                        callbacks = TitleDetailCallbacks(
+                            onToggleWatchlist = { watchlistVm.toggle(series.toMediaItem()) },
+                            onTrailer = trailerUrl?.let { url -> { openLink("Trailer", url) } },
+                            onTmdb = tmdbUrl?.let { url -> { openLink("View on TMDB", url) } },
+                            onVersion = if (versionOptions.size > 1) (selectedVersion?.label ?: "Auto") to { showVersionPicker = true } else null,
+                            onRemoveContinue = if (episodeProgress.any { !it.isFinished }) {
+                                {
+                                    episodeProgress.forEach { row ->
+                                        watchVm.delete(row.videoId)
+                                        plexContinue.hide(row.videoId)
+                                    }
+                                    if (isTv) runCatching { firstActionFocus.requestFocus() }
+                                }
+                            } else null,
+                        ),
+                    )
                     if (isTv) {
                         val plot = tmdbDetails?.overview?.takeIf { it.isNotBlank() } ?: cachedOverview
                             ?: info?.effectivePlot?.takeIf { it.isNotBlank() }
                             ?: series.plot?.takeIf { it.isNotBlank() }
-                        val genreToken = (tmdb?.genres ?: info?.effectiveGenre ?: series.genre)
-                            ?.split(',', '/', '|')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
                         TvDetailHero(
                             artUrl = tmdbHeroArt ?: info?.backdropUrl ?: tmdbPosterArt ?: series.posterUrl ?: tmdbPosterUrl,
                             // tvOS shows VODDisplayItem.displayName, which
                             // drops every trailing "(YYYY)" group
                             // (VODModels.swift:1284).
-                            title = displayTitle(series.displayName, null),
+                            title = pageTitle,
                             // tvOS series meta: year, first genre token (a
                             // series carries no runtime), then the rating.
-                            metaParts = listOfNotNull(
-                                tmdb?.year ?: info?.year?.toString() ?: series.year?.toString(),
-                                genreToken,
-                            ),
-                            rating = tmdb?.voteAverage ?: (info?.rating?.takeIf { it.isNotBlank() } ?: series.rating)
-                                ?.let { runCatching { String.format("%.1f", it.toDouble()) }.getOrDefault(it) }
-                                ?.takeIf { it.isNotBlank() && it != "0.0" },
+                            metaParts = listOfNotNull(yearText, genreToken),
+                            rating = displayRating,
                             plot = plot,
+                            badges = parts.badges,
                         ) {
-                            TvHeroActionButton(
-                                title = when {
-                                    isLoading && episodes.isEmpty() -> "Loading…"
-                                    else -> target?.label ?: "Play"
-                                },
-                                icon = Icons.Filled.PlayArrow,
-                                primary = true,
-                                modifier = Modifier
-                                    .focusRequester(firstActionFocus)
-                                    .onFocusChanged { if (it.isFocused) maybeScrollHeroIntoView() },
-                                onClick = { target?.let { playEpisode(it.episode, false) } },
+                            TvDetailButtons(
+                                plays = parts.plays,
+                                request = null,
+                                status = parts.status,
+                                actions = parts.actions,
+                                menuTitle = pageTitle,
+                                firstFocus = firstActionFocus,
+                                firstModifier = Modifier.onFocusChanged { if (it.isFocused) maybeScrollHeroIntoView() },
                             )
-                            if (target?.resuming == true) {
-                                TvHeroActionButton(
-                                    title = "Play from Beginning",
-                                    icon = Icons.Filled.Replay,
-                                    onClick = { playEpisode(target.episode, true) },
-                                )
-                            }
-                            if (versionOptions.size > 1) {
-                                TvHeroActionButton(
-                                    title = "Version: ${selectedVersion?.label ?: "Auto"}",
-                                    icon = Icons.Outlined.Tune,
-                                    onClick = { showVersionPicker = true },
-                                )
-                            }
-                            trailerUrl?.let { url ->
-                                TvHeroActionButton(
-                                    title = "Trailer",
-                                    icon = Icons.Outlined.PlayCircle,
-                                    onClick = { openLink("Trailer", url) },
-                                )
-                            }
-                            tmdbUrl?.let { url ->
-                                TvHeroActionButton(
-                                    title = "TMDB",
-                                    icon = Icons.Outlined.Info,
-                                    onClick = { openLink("View on TMDB", url) },
-                                )
-                            }
                         }
                     } else {
-                        SeriesHeroSection(
-                            series = series,
-                            info = info,
-                            tmdbPosterUrl = tmdbPosterUrl,
-                            tmdbDetails = tmdb,
-                            tmdbBackdropUrl = tmdbHeroArt,
-                            tmdbPosterArt = tmdbPosterArt,
-                            isTv = false,
+                        DetailPhoneHeader(
+                            backdrop = tmdbHeroArt ?: info?.backdropUrl ?: series.posterUrl ?: tmdbPosterUrl,
+                            poster = tmdbPosterArt ?: series.posterUrl ?: info?.posterUrl ?: tmdbPosterUrl,
+                            title = pageTitle,
+                            meta = listOfNotNull(yearText, genreToken),
+                            rating = displayRating,
+                            ratingLabel = if (tmdb?.voteAverage != null) "TMDB" else null,
+                            badges = parts.badges,
+                            plays = parts.plays,
+                            status = parts.status,
+                            actions = parts.actions,
                         )
                     }
                 }
                 if (!isTv) {
                     item {
                         SeriesInfoSection(
+                            watching = episodeProgress.isNotEmpty(),
                             series = series,
                             info = info,
                             tmdbDetails = tmdb,
@@ -615,11 +658,9 @@ fun SeriesDetailScreen(
                             castPhotosVisible = castCrewPeople.isNotEmpty(),
                             // Only offered when there is an actual choice (> 1
                             // provider copy on a Dispatcharr Direct Connect source).
-                            versionLabel = if (versionOptions.size > 1) {
-                                selectedVersion?.label ?: "Auto"
-                            } else {
-                                null
-                            },
+                            // Version, Trailer and TMDB are in the action row above.
+                            versionLabel = null,
+                            links = false,
                             onVersionClick = { showVersionPicker = true },
                             versionOptions = versionOptions,
                             selectedVersion = selectedVersion,
@@ -926,158 +967,6 @@ fun SeriesDetailScreen(
 }
 
 @Composable
-private fun SeriesHeroSection(
-    series: DispatcharrVODSeries,
-    info: DispatcharrVODProviderInfo?,
-    /** Cached TMDB backdrop for this title; wins over the provider's art. */
-    tmdbBackdropUrl: String? = null,
-    tmdbPosterUrl: String?,
-    tmdbDetails: TmdbDetails?,
-    /** TMDB poster (matched record, then the art cache); wins over the server's. */
-    tmdbPosterArt: String? = null,
-    isTv: Boolean,
-) {
-    val heroUrl = tmdbBackdropUrl ?: info?.backdropUrl ?: series.posterUrl ?: tmdbPosterUrl
-    val posterUrl = tmdbPosterArt ?: series.posterUrl ?: info?.posterUrl ?: tmdbPosterUrl
-    // TMDB is the source of truth once matched (Logan 2026-11-03); the
-    // server fills what TMDB lacks. tmdbDetails is null with TMDB off.
-    val displayYear = tmdbDetails?.year ?: info?.year?.toString() ?: series.year?.toString()
-    val displayRating = tmdbDetails?.voteAverage ?: (info?.rating?.takeIf { it.isNotBlank() } ?: series.rating)
-        ?.let { runCatching { String.format("%.1f", it.toDouble()) }.getOrDefault(it) }
-        ?.takeIf { it.isNotBlank() && it != "0.0" }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            // Phone: iOS keeps an inline nav bar in the app background so the
-            // hero never runs under the status bar; inset the hero the same
-            // way (the floating back circle still overlays the artwork).
-            .then(if (isTv) Modifier else Modifier.statusBarsPadding())
-            // 16:11 of the 960dp TV canvas is 660dp, taller than the whole
-            // 540dp screen: the title block sat below the fold and the screen
-            // read as a full-screen poster. Fixed 300dp hero on TV; phones
-            // use the iPhone's fixed 280dp hero (VODDetailView 1181).
-            .then(if (isTv) Modifier.height(300.dp) else Modifier.height(280.dp)),
-    ) {
-        if (!heroUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = heroUrl,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
-            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
-        }
-        // Phone: iOS heroOverlay is two stops, clear at 50% height to the
-        // app background at the bottom (Colors.swift 137-141).
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    if (isTv) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.5f),
-                                MaterialTheme.colorScheme.background,
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0.5f to Color.Transparent,
-                            1f to MaterialTheme.colorScheme.background,
-                        )
-                    },
-                ),
-        )
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(
-                    horizontal = if (isTv) TV_DETAIL_INSET else 16.dp,
-                    vertical = 16.dp,
-                ),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(80.dp)
-                    .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (!posterUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = posterUrl,
-                        contentDescription = series.displayName,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                } else if (isTv) {
-                    // Phone matches iOS: no placeholder glyph, just the tile.
-                    Icon(
-                        imageVector = Icons.Outlined.Tv,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(32.dp),
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                // iOS VODDetailView heroSection (line 1231) renders
-                // `item.displayName` = cleanDisplayName, which strips every
-                // trailing "(YYYY)" group (VODModels.swift:1278); the year
-                // already shows on the meta strip below. Same cleaned name
-                // the TV hero uses.
-                Text(
-                    text = displayTitle(series.displayName, null).ifBlank { "Untitled" },
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(6.dp))
-                MetaStripCompact(year = displayYear, rating = displayRating)
-            }
-        }
-    }
-}
-
-@Composable
-private fun MetaStripCompact(year: String?, rating: String?) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!year.isNullOrBlank()) {
-            Text(
-                text = year,
-                style = MaterialTheme.typography.labelMedium.subtext(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (!rating.isNullOrBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = null,
-                    tint = Color(0xFFFFA502),
-                    modifier = Modifier.size(12.dp),
-                )
-                Text(
-                    text = rating,
-                    style = MaterialTheme.typography.labelMedium.subtext(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun SeriesInfoSection(
     series: DispatcharrVODSeries,
     info: DispatcharrVODProviderInfo?,
@@ -1086,6 +975,8 @@ private fun SeriesInfoSection(
     cachedOverview: String? = null,
     isTv: Boolean,
     castPhotosVisible: Boolean,
+    /** The viewer has started this show; only then is its next episode date worth a line. */
+    watching: Boolean = false,
     // Non-null only when there is more than one provider copy to pick from
     // (Dispatcharr Direct Connect); renders the "Version: {label}" pill.
     versionLabel: String? = null,
@@ -1101,6 +992,8 @@ private fun SeriesInfoSection(
     tmdbConfigured: Boolean = false,
     tmdbLookupDone: Boolean = false,
     chipRowModifier: Modifier,
+    /** False once the page's action row offers Trailer and TMDB. */
+    links: Boolean = true,
     onOpenUrl: (label: String, url: String) -> Unit,
 ) {
     // Server-provided values always win; TMDB backfills only the holes. The
@@ -1128,6 +1021,11 @@ private fun SeriesInfoSection(
             .padding(horizontal = if (isTv) TV_DETAIL_INSET else 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (watching) {
+            com.aeriotv.android.feature.mediaserver.NextEpisodeNote(
+                info?.tmdbId ?: series.tmdbId, series.displayName, series.year,
+            )
+        }
         if (!plot.isNullOrBlank()) {
             if (isTv) {
                 // No cap on TV: series plots can run long with episode
@@ -1153,7 +1051,7 @@ private fun SeriesInfoSection(
                 onSelect = onVersionSelect,
             )
         }
-        if (trailerUrl != null || tmdbUrl != null || (isTv && versionLabel != null)) {
+        if (links && (trailerUrl != null || tmdbUrl != null || (isTv && versionLabel != null))) {
             Row(
                 modifier = chipRowModifier,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -1,0 +1,13 @@
+{"MediaContainer": {"size": 3, "totalSize": 8, "offset": 0, "Metadata": [
+  {"ratingKey": "103", "key": "/library/metadata/103", "type": "movie", "title": "A Very Snowy Holiday", "year": 2019,
+   "summary": "A Very Snowy Holiday is made-up test data (Holiday).", "thumb": "/library/metadata/103/thumb/1",
+   "duration": 7030000, "addedAt": 1766000000, "Guid": [{"id": "imdb://tt0000103"}, {"id": "tmdb://900103"}],
+   "Genre": [{"tag": "Holiday"}], "Media": [{"Part": [{"key": "/library/parts/103/file.mp4"}]}]},
+  {"ratingKey": "107", "key": "/library/metadata/107", "type": "movie", "title": "The Long Weekend", "year": "2020",
+   "thumb": "/library/metadata/107/thumb/1", "duration": "7070000", "addedAt": 1765000000,
+   "viewCount": 1, "lastViewedAt": 1765900000, "Guid": [{"id": "tmdb://900107"}],
+   "Media": [{"Part": []}, {"Part": [{"id": 1}, {"key": "/library/parts/107/file.mp4"}]}]},
+  {"ratingKey": "102", "key": "/library/metadata/102", "type": "movie", "title": "Northern Static", "year": 2023,
+   "thumb": "/library/metadata/102/thumb/1", "duration": 7020000, "viewOffset": 1800000, "lastViewedAt": 1766100000,
+   "addedAt": 1765500000, "Guid": [{"id": "tmdb://900102"}], "Media": [{"Part": [{"key": "/library/parts/102/file.mp4"}]}]}
+]}}

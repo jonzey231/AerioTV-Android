@@ -147,6 +147,7 @@ private fun allSettingsSections(
             SettingsSection.LiveTV,
             SettingsSection.Player,
             SettingsSection.MoviesAndTvShows,
+            SettingsSection.MediaServer,
             SettingsSection.DvrSettings,
         ),
     ),
@@ -190,6 +191,7 @@ fun settingsRouteForDeepLinkPage(
     "player" -> SettingsRoute.Section(SettingsSection.Player)
     "movies" -> SettingsRoute.Section(SettingsSection.MoviesAndTvShows)
     "dvr" -> SettingsRoute.Section(SettingsSection.DvrSettings)
+    "mediaserver" -> SettingsRoute.Section(SettingsSection.MediaServer)
     "appearance" -> SettingsRoute.Section(SettingsSection.Appearance)
     "general" -> SettingsRoute.Section(SettingsSection.General)
     "remote" -> SettingsRoute.Section(SettingsSection.RemoteControl)

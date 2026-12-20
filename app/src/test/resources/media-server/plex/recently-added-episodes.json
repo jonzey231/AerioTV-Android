@@ -1,0 +1,6 @@
+{"MediaContainer": {"size": 2, "totalSize": 32, "offset": 0, "Metadata": [
+  {"ratingKey": "20406", "type": "episode", "title": "Episode 6", "index": 6, "parentIndex": 1, "addedAt": 1766200000,
+   "grandparentRatingKey": "204", "grandparentTitle": "The Lighthouse Files", "Media": [{"Part": [{"key": "/library/parts/20406/file.mp4"}]}]},
+  {"ratingKey": "20405", "type": "episode", "title": "Episode 5", "index": 5, "parentIndex": 1, "addedAt": 1765600000,
+   "grandparentRatingKey": "204", "grandparentTitle": "The Lighthouse Files", "Media": [{"Part": [{"key": "/library/parts/20405/file.mp4"}]}]}
+]}}

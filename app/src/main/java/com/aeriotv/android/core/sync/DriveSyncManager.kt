@@ -72,6 +72,7 @@ class DriveSyncManager @Inject constructor(
     private val profileManager: javax.inject.Provider<com.aeriotv.android.core.profiles.ProfileManager>,
     /** A TMDB key applied from the Credentials file drops lookups made with the old one. */
     private val tmdb: com.aeriotv.android.core.network.TMDBService,
+    private val mediaServers: com.aeriotv.android.core.media.share.DriveMediaServers,
 ) {
     /** The record every file of the current push carries (envelope.syncProviders). */
     @Volatile private var pushProviders: SyncProvidersRecord? = null
@@ -331,6 +332,9 @@ class DriveSyncManager @Inject constructor(
             runCatching { pushTmdbOnly(token) }
                 .onFailure { if (it !is kotlinx.coroutines.CancellationException) Log.w(TAG, "[DRIVE] push tmdbKey failed: ${it.javaClass.simpleName}") }
         }
+        if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            mediaServers.sync(driveClient, token, credentials = SyncCategory.Credentials in enabled, mayWrite = true)
+        }
         if (result.values.any { it }) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             appPreferences.setSyncLastPushAt(System.currentTimeMillis())
         }
@@ -359,6 +363,7 @@ class DriveSyncManager @Inject constructor(
             result[category] = ok
         }
         if (SyncCategory.Credentials !in enabled) pullTmdbOnlySafely(token)
+        mediaServers.sync(driveClient, token, credentials = SyncCategory.Credentials in enabled, mayWrite = false)
         appPreferences.setSyncLastPullAt(System.currentTimeMillis())
         // This install has seen the remote state; automatic pushes are now
         // safe (see AppPreferences.syncInitialPullDone).
@@ -381,6 +386,7 @@ class DriveSyncManager @Inject constructor(
             result[category] = outcome != PullOutcome.Failed
         }
         if (SyncCategory.Credentials !in enabled) pullTmdbOnlySafely(token)
+        mediaServers.sync(driveClient, token, credentials = SyncCategory.Credentials in enabled, mayWrite = false)
         appPreferences.setSyncLastPullAt(System.currentTimeMillis())
         if (result.values.all { it }) appPreferences.setSyncInitialPullDone(true)
         // One server account is one playlist (Logan 2026-11-10): duplicates
@@ -424,6 +430,7 @@ class DriveSyncManager @Inject constructor(
             }
         }
         if (SyncCategory.Credentials !in enabled) pullTmdbOnlySafely(token)
+        mediaServers.sync(driveClient, token, credentials = SyncCategory.Credentials in enabled, mayWrite = false)
         appPreferences.setSyncLastPullAt(System.currentTimeMillis())
         appPreferences.setSyncInitialPullDone(true)
         return result
@@ -684,7 +691,11 @@ class DriveSyncManager @Inject constructor(
                 val (ok, remote) = decodeRemote<WatchlistSnapshot>(category, remoteBody)
                 if (!ok) return null
                 val local = withCanonicalIds(buildWatchlistSnapshot())
-                val (entries, hidden) = DriveMerge.mergeWatchlist(remote, local)
+                // Rows for titles only a media server has are dropped, also ones an earlier build
+                // wrote: apps without the feature would show them as blank tiles.
+                val (entries, hidden) = DriveMerge.mergeWatchlist(remote, local).let { (e, h) ->
+                    SyncableMarks.outgoing(e) to SyncableMarks.outgoing(h)
+                }
                 if (remote != null && entries == remote.entries && hidden == remote.hidden) return null
                 val times = entries.map { maxOf(it.addedAt, it.removedAt ?: 0L) } + hidden.map { maxOf(it.hiddenAt, it.unhiddenAt ?: 0L) }
                 json.encodeToString(local.copy(envelope = mergedEnvelope(remote?.envelope, times), entries = entries, hidden = hidden)) to done
@@ -1624,7 +1635,7 @@ class DriveSyncManager @Inject constructor(
     private suspend fun buildWatchlistSnapshot(): WatchlistSnapshot =
         WatchlistSnapshot(
             envelope = envelope(),
-            entries = watchlistStore.allOnce().map { e ->
+            entries = SyncableMarks.outgoing(watchlistStore.allOnce()).map { e ->
                 WatchlistSnapshotEntry(
                     vodId = e.key.substringAfter(':'),
                     vodType = if (e.isMovie) "movie" else "series",
@@ -1639,7 +1650,7 @@ class DriveSyncManager @Inject constructor(
             },
             // Hidden Titles off in Sync Categories: send none (readers treat an
             // empty list as "nothing to merge", so other devices keep theirs).
-            hidden = if (!appPreferences.syncItemOnOnce("hiddenTitles")) emptyList() else hiddenTitlesStore.allOnce().map { e ->
+            hidden = if (!appPreferences.syncItemOnOnce("hiddenTitles")) emptyList() else SyncableMarks.outgoing(hiddenTitlesStore.allOnce()).map { e ->
                 HiddenTitleSnapshotEntry(
                     vodId = e.key.substringAfter(':'),
                     vodType = if (e.key.startsWith("s:")) "series" else "movie",
@@ -1653,7 +1664,7 @@ class DriveSyncManager @Inject constructor(
     /** Tombstone-aware merge; see WatchlistStore.mergeRemote. */
     private suspend fun applyWatchlistSnapshot(snapshot: WatchlistSnapshot) {
         watchlistStore.mergeRemote(
-            snapshot.entries.map { r ->
+            SyncableMarks.incoming(snapshot.entries).map { r ->
                 val movie = r.vodType != "series"
                 com.aeriotv.android.core.preferences.WatchlistStore.Entry(
                     key = (if (movie) "m:" else "s:") + r.vodId,
@@ -1671,7 +1682,7 @@ class DriveSyncManager @Inject constructor(
         // Absent in payloads written before hidden titles shipped, in which
         // case this is an empty list and the local rows are left alone.
         if (appPreferences.syncItemOnOnce("hiddenTitles")) hiddenTitlesStore.mergeRemote(
-            snapshot.hidden.map { r ->
+            SyncableMarks.incoming(snapshot.hidden).map { r ->
                 com.aeriotv.android.core.preferences.HiddenTitlesStore.Entry(
                     key = (if (r.vodType == "series") "s:" else "m:") + r.vodId,
                     playlistId = r.serverId,
@@ -2142,7 +2153,7 @@ class DriveSyncManager @Inject constructor(
     private suspend fun replaceWatchlist(s: WatchlistSnapshot) {
         val host = playlistDao.allOnce().firstOrNull { it.isActive }?.let { com.aeriotv.android.core.preferences.WatchlistStore.scopeFor(it) }
         val now = System.currentTimeMillis()
-        val remote = s.entries.map { r ->
+        val remote = SyncableMarks.incoming(s.entries).map { r ->
             val movie = r.vodType != "series"
             com.aeriotv.android.core.preferences.WatchlistStore.Entry(
                 key = (if (movie) "m:" else "s:") + r.vodId, title = r.title, posterUrl = r.posterUrl,
@@ -2153,7 +2164,10 @@ class DriveSyncManager @Inject constructor(
         var localLive = 0
         var removed = 0
         watchlistStore.rewrite { cur ->
-            val inScope = { e: com.aeriotv.android.core.preferences.WatchlistStore.Entry -> e.playlistId == null || e.playlistId == host }
+            // A title only a media server has never travels in this file, so it is not removed here.
+            val inScope = { e: com.aeriotv.android.core.preferences.WatchlistStore.Entry ->
+                (e.playlistId == null || e.playlistId == host) && SyncableMarks.shares(e.key)
+            }
             localLive = DriveCanon.liveInScope(cur, { it.isLive }, inScope)
             val ids = remote.map { it.key to it.playlistId }.toSet()
             removed = cur.count { it.isLive && inScope(it) && (it.key to it.playlistId) !in ids }
@@ -2161,7 +2175,7 @@ class DriveSyncManager @Inject constructor(
         }
         Log.i(TAG, DriveCanon.replaceLine("watchlist", localLive, DriveCanon.watchlist(s, DriveCanon.Ids(), host).rows, removed))
         if (!appPreferences.syncItemOnOnce("hiddenTitles")) return
-        val hidden = s.hidden.map { r ->
+        val hidden = SyncableMarks.incoming(s.hidden).map { r ->
             com.aeriotv.android.core.preferences.HiddenTitlesStore.Entry(
                 key = (if (r.vodType == "series") "s:" else "m:") + r.vodId, playlistId = r.serverId,
                 hiddenAt = r.hiddenAt, unhiddenAt = r.unhiddenAt,
@@ -2170,7 +2184,9 @@ class DriveSyncManager @Inject constructor(
         var hLocal = 0
         var hRemoved = 0
         hiddenTitlesStore.rewrite { cur ->
-            val inScope = { e: com.aeriotv.android.core.preferences.HiddenTitlesStore.Entry -> e.playlistId == null || e.playlistId == host }
+            val inScope = { e: com.aeriotv.android.core.preferences.HiddenTitlesStore.Entry ->
+                (e.playlistId == null || e.playlistId == host) && SyncableMarks.shares(e.key)
+            }
             hLocal = DriveCanon.liveInScope(cur, { it.isLive }, inScope)
             val ids = hidden.map { it.key to it.playlistId }.toSet()
             hRemoved = cur.count { it.isLive && inScope(it) && (it.key to it.playlistId) !in ids }

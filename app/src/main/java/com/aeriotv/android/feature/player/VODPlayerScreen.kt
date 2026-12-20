@@ -395,6 +395,7 @@ fun VODPlayerScreen(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showSubtitlesSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showQualitySheet by remember { mutableStateOf(false) }
 
     // The copy has a video track this device has no decoder for, so ExoPlayer
     // dropped it and is playing audio only. AerioMediaCodecVideoRenderer
@@ -653,6 +654,10 @@ fun VODPlayerScreen(
     // segment has minute granularity, so the window starts at the floored
     // minute and a residual in-stream seek lands the exact second. Targets
     // inside what's already buffered use a normal (instant) player seek.
+    // Read from the player, which is current even while the controls are hidden.
+    val introPlayer by androidx.compose.runtime.rememberUpdatedState(exoPlayer)
+    val introEnd = rememberIntroEnd(videoId, positionMs = { introPlayer?.currentPosition ?: -1L })
+    val serverQuality = rememberServerQuality(videoId, introPlayer)
     val seekPlayer: (Long) -> Unit = seek@{ rawTarget ->
         val player = exoPlayer ?: return@seek
         userSeeked = true
@@ -992,6 +997,13 @@ fun VODPlayerScreen(
                     else -> false
                 }
                 if (!handledKey) return@onPreviewKeyEvent false
+                val skipTo = introEnd
+                if (skipTo != null && !chromeVisible &&
+                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                ) {
+                    if (event.type == KeyEventType.KeyDown) seekPlayer(skipTo)
+                    return@onPreviewKeyEvent true
+                }
                 // Swallow the matching KeyUp too so the focused clickable
                 // underneath never sees a half-delivered press.
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
@@ -1295,6 +1307,15 @@ fun VODPlayerScreen(
                                 VodStreamRefusal.onError(error, streamUrl)?.let { line ->
                                     playbackErrorMessage = line
                                     errorReconnecting = false
+                                    return
+                                }
+                                // The screen that owns the stream may have its own fix
+                                // (Plex: ask the server for a playable copy, or explain).
+                                StreamFixes.handle(streamUrl, error, this@apply)?.let { line ->
+                                    if (line.isNotEmpty()) {
+                                        playbackErrorMessage = line
+                                        errorReconnecting = false
+                                    }
                                     return
                                 }
                                 // Catch-up (task #136): a provider that flags
@@ -1806,6 +1827,7 @@ fun VODPlayerScreen(
                 ) {
                     saveVodProgress(watchVm, videoId, latestTitle, latestPosterUrl, pos, dur, progressMeta)
                 }
+                watchVm.playbackStopped(videoId, pos, dur)
                 com.aeriotv.android.core.sync.DriveSyncWorker
                     .enqueueOneShotPush(flushContext.applicationContext)
             }
@@ -1889,6 +1911,13 @@ fun VODPlayerScreen(
                 isPaused = !player.playWhenReady
             }
         }
+
+        // Skip Intro, for the media server's copies. On TV it shows with the controls hidden.
+        if (!inPip && !(isTvForm && chromeVisible)) {
+            introEnd?.let { end -> SkipIntroButton(onSkip = { seekPlayer(end) }) }
+        }
+
+        serverQuality.note?.takeIf { !inPip }?.let { QualityNote(it) }
 
         // Tap-to-toggle chrome layer. On TV it doubles as the D-pad focus
         // anchor so the root onPreviewKeyEvent above sees every remote press.
@@ -2446,6 +2475,13 @@ fun VODPlayerScreen(
                         showOptionsSheet = false
                         showSpeedSheet = true
                     }
+                    // Server titles only: the server can convert them to a lower quality.
+                    if (serverQuality.available) {
+                        PlayerOptionRow("Quality") {
+                            showOptionsSheet = false
+                            showQualitySheet = true
+                        }
+                    }
                     // Fit / Fill, cycled in place (all state in VideoScale.kt:
                     // this composable is at the JVM verifier register limit).
                     VideoScaleOptionRow(settingsVm)
@@ -2494,6 +2530,7 @@ fun VODPlayerScreen(
                 )
             }
         }
+        if (showQualitySheet) ServerQualitySheet(serverQuality) { showQualitySheet = false }
         // Sheet body lives in VodPlaybackSpeed.kt (register limit, see above).
         if (showSpeedSheet) {
             VodPlaybackSpeedSheetHost(exoPlayer) { showSpeedSheet = false }
@@ -2512,7 +2549,7 @@ fun VODPlayerScreen(
     // visible, and it stands down while a sheet is open, while the scrubber
     // holds a pending target, and while a drag or a pause holds the chrome.
     val vodInteractionLocked = showOptionsSheet || showVersionSheet ||
-        showAudioSheet || showSubtitlesSheet || showSpeedSheet
+        showAudioSheet || showSubtitlesSheet || showSpeedSheet || showQualitySheet
     LaunchedEffect(
         chromeVisible, isDragging, lastInteractionAt, scrubTargetMs, tvHoldChrome,
         vodInteractionLocked,

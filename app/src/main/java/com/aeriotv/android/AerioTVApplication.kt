@@ -62,6 +62,7 @@ class AerioTVApplication : Application(), Configuration.Provider, SingletonImage
     @Inject lateinit var multiviewStore: MultiviewStore
     @Inject lateinit var memoryPressureBus: MemoryPressureBus
     @Inject lateinit var activeCredentials: ActivePlaylistCredentials
+    @Inject lateinit var mediaServerRepository: dagger.Lazy<com.aeriotv.android.core.media.MediaServerRepository>
     /** Built at launch so a held Dispatcharr key re-checks itself while the app is in the foreground. */
     @Inject lateinit var keyRecheck: com.aeriotv.android.core.network.DispatcharrKeyRecheck
     @Inject lateinit var castReceiver: com.aeriotv.android.core.cast.AerioCastReceiverController
@@ -144,6 +145,8 @@ class AerioTVApplication : Application(), Configuration.Provider, SingletonImage
                 // / etc. Playlist providers can put anything in `tvg-logo`
                 // and a few other text fields; this keeps Coil from
                 // honouring a hostile value.
+                // Before the gate below: it rewrites a media server poster to its https address.
+                add(com.aeriotv.android.core.media.MediaServerImageInterceptor { mediaServerRepository.get() })
                 add(SafeUrlInterceptor(activeCredentials))
             }
             .crossfade(true)

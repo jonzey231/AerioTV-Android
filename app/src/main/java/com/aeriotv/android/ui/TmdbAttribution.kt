@@ -24,6 +24,8 @@ fun TmdbAttribution(
     isTv: Boolean = false,
     /** Settings: caption-size lines (the Settings footnote style). */
     caption: Boolean = false,
+    /** Our line asking for a key; left out once one is set. TMDB's own line always shows. */
+    keyHint: Boolean = true,
 ) {
     val logoHeight = when {
         long && isTv -> 20.dp
@@ -53,10 +55,12 @@ fun TmdbAttribution(
             style = style.subtext(),
             color = lineColor,
         )
-        Text(
-            text = "TMDB data is used only after configuring a TMDB API key in Settings > Movies & TV Shows.",
-            style = style.subtext(),
-            color = lineColor,
-        )
+        if (keyHint) {
+            Text(
+                text = "TMDB data is used only after configuring a TMDB API key in Settings > Movies & TV Shows.",
+                style = style.subtext(),
+                color = lineColor,
+            )
+        }
     }
 }

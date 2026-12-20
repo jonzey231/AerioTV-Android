@@ -1,0 +1,6 @@
+{"id": 900111, "title": "Orbit Below", "releaseDate": "2026-03-15", "posterPath": "/poster-900111.png",
+ "overview": "Orbit Below is made-up test data.", "voteAverage": 6.2, "runtime": 118,
+ "genres": [{"id": 878, "name": "Science Fiction"}],
+ "mediaInfo": {"id": 100111, "tmdbId": 900111, "mediaType": "movie", "status": 3,
+   "downloadStatus": [{"size": 4000000000, "sizeLeft": 1000000000, "timeLeft": "01:30:00", "status": "downloading"}],
+   "requests": [{"id": 2, "status": 2}]}}

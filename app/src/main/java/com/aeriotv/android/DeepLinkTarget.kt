@@ -60,4 +60,41 @@ sealed interface DeepLinkTarget {
 
     /** A receiver's "Set up from another device" QR code, scanned with the system camera (`aeriotv://setup?...`). */
     data class DeviceSetup(val link: String) : DeepLinkTarget
+
+    /** A request that arrived, opened from its notification or home screen entry. */
+    data class RequestedTitle(val tmdbId: Int, val isMovie: Boolean) : DeepLinkTarget
+}
+
+/**
+ * The target of an `aeriotv://` link, or null for one this app does not open. [data] has the
+ * aeriotv scheme; the `setup` host is MainActivity's own, since it checks the link's age first.
+ */
+internal fun deepLinkTargetOf(data: android.net.Uri): DeepLinkTarget? {
+    val host = data.host?.lowercase() ?: return null
+    val path = data.pathSegments?.firstOrNull()?.takeIf { it.isNotBlank() }
+        // Screenshot deep link: a bare aeriotv://settings means the root.
+        ?: (if (host == "settings") "root" else return null)
+    return when (host) {
+        "channel" -> DeepLinkTarget.Channel(path)
+        "vod" -> DeepLinkTarget.Vod(path)
+        "request" -> {
+            val tmdbId = data.pathSegments?.getOrNull(1)?.toIntOrNull() ?: return null
+            DeepLinkTarget.RequestedTitle(tmdbId, isMovie = path == "movie")
+        }
+        // Audit #47 Watch Next: resume playback directly (the launcher's
+        // continue-watching row semantics), not the detail page.
+        "vodplay" -> DeepLinkTarget.VodPlay(
+            videoId = path,
+            isEpisode = data.getQueryParameter("episode") == "1",
+        )
+        // Screenshot automation: open Settings on one page. Harmless in
+        // release -- it only opens a page the user can already reach.
+        "settings" -> DeepLinkTarget.Settings(path)
+        "guide" -> {
+            val start = data.getQueryParameter("start")?.toLongOrNull()
+                ?: return null // no start time => cannot anchor; ignore
+            DeepLinkTarget.GuideProgram(path, start)
+        }
+        else -> null
+    }
 }

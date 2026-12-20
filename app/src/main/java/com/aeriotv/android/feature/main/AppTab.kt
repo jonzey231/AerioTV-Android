@@ -1,6 +1,7 @@
 package com.aeriotv.android.feature.main
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
@@ -10,6 +11,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.OndemandVideo
@@ -85,6 +87,16 @@ enum class AppTab(
         label = "TV Shows",
         iconSelected = Icons.Filled.Tv,
         iconUnselected = Icons.Outlined.Tv,
+    ),
+    /**
+     * What the request server suggests: trending, popular and upcoming. Only shown once a request
+     * server is set up, and never as a launch tab.
+     */
+    Discover(
+        id = "discover",
+        label = "Discover",
+        iconSelected = Icons.Filled.Explore,
+        iconUnselected = Icons.Outlined.Explore,
     ),
     Settings(
         id = "settings",

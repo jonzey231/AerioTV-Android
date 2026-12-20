@@ -275,6 +275,8 @@ class TvShelf<T>(
     val items: List<T>,
     val key: (T) -> Any,
     val cardWidth: Dp,
+    /** No title and tight padding: the View tabs, which are a control rather than a row of titles. */
+    val compact: Boolean = false,
     val card: @Composable (item: T, modifier: Modifier) -> Unit,
 )
 
@@ -292,6 +294,15 @@ fun <T> TvMediaPage(
     shelves: List<TvShelf<*>>,
     headerTitle: String,
     headerCount: Int,
+    /** In place of the header's title and count, such as the chip of a picked collection. */
+    headerLead: (@Composable () -> Unit)? = null,
+    /**
+     * Changes when focus should move to [headerLead]: a Browse tile was picked, its shelf is gone,
+     * and the pick's chip is where the remote belongs (it otherwise fell to the top bar).
+     */
+    focusLeadOn: Any? = null,
+    /** After Sort and Filter, such as "Browse by". */
+    headerActions: @Composable () -> Unit = {},
     columns: Int,
     gridRowSpacing: Dp,
     sortActions: List<TvMenuAction>,
@@ -358,6 +369,8 @@ fun <T> TvMediaPage(
      *  so the row's measured height carries it and every rest top below the
      *  hero shifts down by itself: no scroll target needs a new constant. */
     heroSectionTitle: String? = null,
+    /** False draws the hero and shelves alone, with no library header, pills or grid. */
+    showLibrary: Boolean = true,
     /** Full-width content appended as the LAST row of the grid (the TMDB
      *  attribution on the pages that render TMDB art and metadata). It carries
      *  no focusable and is placed after the cells, so it reports no leading
@@ -376,7 +389,8 @@ fun <T> TvMediaPage(
     // (search extras), (pills).
     val headerIndex = 1 + (if (hasHero) 1 else 0) + visibleShelves.size
     val pillRow = !isSearching && pills.isNotEmpty()
-    val leadingCount = headerIndex + 1 + (if (isSearching) searchExtras.size else 0) + (if (pillRow) 1 else 0)
+    val leadingCount = if (!showLibrary) headerIndex else
+        headerIndex + 1 + (if (isSearching) searchExtras.size else 0) + (if (pillRow) 1 else 0)
 
     /** Does anything inside this page's root Box hold focus? Read by the Back
      *  ladder and by the focus watchdog below. */
@@ -492,15 +506,17 @@ fun <T> TvMediaPage(
     val shelfUpGapPx = with(density) { 86.dp.roundToPx() }
     val edgeMarginPx = with(density) { 100.dp.roundToPx() }
     /** Emission order of the full-span rows (must match the grid below exactly). */
-    val leadingKeys: List<Any> = remember(hasHero, visibleShelves.map { it.title }, isSearching, searchExtras.size, pillRow, gridItems.isEmpty()) {
+    val leadingKeys: List<Any> = remember(hasHero, visibleShelves.map { it.title }, isSearching, searchExtras.size, pillRow, gridItems.isEmpty(), showLibrary) {
         buildList {
             add("catcher")
             if (hasHero) add("hero")
             visibleShelves.forEach { add("shelf:" + it.title) }
-            add("header")
-            if (isSearching) repeat(searchExtras.size) { add("extra:$it") }
-            if (pillRow) add("pills")
-            if (gridItems.isEmpty()) add("empty")
+            if (showLibrary) {
+                add("header")
+                if (isSearching) repeat(searchExtras.size) { add("extra:$it") }
+                if (pillRow) add("pills")
+                if (gridItems.isEmpty()) add("empty")
+            }
         }
     }
     /** Design-height fallbacks for leading rows that can be INSERTED while the
@@ -947,6 +963,15 @@ fun <T> TvMediaPage(
     // MoviesView.swift:2452-2464): removing the field while it held focus
     // parked focus on the hero, whose scroll-to-top rule then fired.
     val searchCircle = remember { FocusRequester() }
+    val leadRequester = remember { FocusRequester() }
+    LaunchedEffect(focusLeadOn) {
+        if (focusLeadOn == null) return@LaunchedEffect
+        // The chip composes a few frames after the view switches to Library.
+        repeat(LEAD_FOCUS_FRAMES) {
+            withFrameNanos { }
+            if (runCatching { leadRequester.requestFocus() }.getOrNull() == true) return@LaunchedEffect
+        }
+    }
     val closeOrToggleSearch: () -> Unit = {
         if (searchActive) runCatching { searchCircle.requestFocus() }
         onSearchToggle()
@@ -1337,7 +1362,7 @@ fun <T> TvMediaPage(
                     )
                 }
             }
-            fullSpan("header", onMeasured = recordLeadingHeight) {
+            if (showLibrary) fullSpan("header", onMeasured = recordLeadingHeight) {
                 Column(
                     modifier = Modifier
                         // No hero and no shelves: the header is the first row.
@@ -1346,14 +1371,18 @@ fun <T> TvMediaPage(
                         .onFocusChanged { if (it.hasFocus) sendAnchor(TvPageAnchor.Header, "header") },
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Text(
-                            headerTitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground, maxLines = 1,
-                        )
-                        Text(
-                            headerCount.toString(), fontSize = 10.sp.subtext(), fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(end = 5.dp),
-                        )
+                        if (headerLead != null) {
+                            Box(Modifier.focusRequester(leadRequester)) { headerLead() }
+                        } else {
+                            Text(
+                                headerTitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground, maxLines = 1,
+                            )
+                            Text(
+                                headerCount.toString(), fontSize = 10.sp.subtext(), fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(end = 5.dp),
+                            )
+                        }
                         if (searchEnabled && searchActive) {
                             val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
                             TvSearchCapsule(
@@ -1376,7 +1405,8 @@ fun <T> TvMediaPage(
                                     .focusRequester(searchCircle)
                                     .onFocusChanged { if (it.isFocused) TvFocusTrace.focus("header:Search") },
                             )
-                            if (isSearching) {
+                            // Only with typed words: a collection or studio alone has its own chip with its x.
+                            if (isSearching && query.isNotBlank()) {
                                 TvActionCircle(
                                     icon = Icons.Filled.Close, contentDescription = "Clear search", onClick = onClearSearch,
                                     modifier = Modifier.onFocusChanged { if (it.isFocused) TvFocusTrace.focus("header:Clear") },
@@ -1398,6 +1428,7 @@ fun <T> TvMediaPage(
                                     .onFocusChanged { if (it.isFocused) TvFocusTrace.focus("header:Filter") },
                             )
                         }
+                        headerActions()
                     }
                     // The row's space is RESERVED whether or not the spinner
                     // is showing: the header changing height mid-walk moved
@@ -1432,14 +1463,14 @@ fun <T> TvMediaPage(
                     }
                 }
             }
-            if (isSearching) {
+            if (isSearching && showLibrary) {
                 searchExtras.forEachIndexed { i, extra ->
                     fullSpan("extra:$i", onMeasured = recordLeadingHeight) {
                         Box(modifier = Modifier.padding(start = TvPage.overscan + TvPage.contentInset, top = 6.dp)) { extra() }
                     }
                 }
             }
-            if (pillRow) {
+            if (pillRow && showLibrary) {
                 fullSpan("pills", onMeasured = recordLeadingHeight) {
                     // Its own HORIZONTAL spec: inheriting the page's vertical
                     // one made an off-screen pill unreachable (report C 4.3).
@@ -1481,12 +1512,13 @@ fun <T> TvMediaPage(
                     }
                 }
             }
-            if (gridItems.isEmpty()) {
+            if (gridItems.isEmpty() && showLibrary) {
                 fullSpan("empty", onMeasured = recordLeadingHeight) {
                     Box(modifier = Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { emptyContent() }
                 }
             }
-            itemsIndexed(items = gridItems, key = { _, it -> gridKey(it) }) { index, item ->
+            // For You is shelves only; the full list belongs to the Library view.
+            itemsIndexed(items = if (showLibrary) gridItems else emptyList(), key = { _, it -> gridKey(it) }) { index, item ->
                 val k = gridKey(item)
                 val requester = remember(k) { cellRequesters.getOrPut(k) { FocusRequester() } }
                 val cellModifier = Modifier
@@ -2041,7 +2073,7 @@ private fun <T> TvShelfRow(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
-        Text(
+        if (!shelf.compact) Text(
             shelf.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(start = TvPage.overscan + TvPage.contentInset, bottom = 4.dp),
@@ -2062,8 +2094,13 @@ private fun <T> TvShelfRow(
         CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
         LazyRow(
             state = rowState,
-            horizontalArrangement = Arrangement.spacedBy(TvPage.columnSpacing),
-            contentPadding = PaddingValues(start = TvPage.overscan + TvPage.contentInset, end = TvPage.overscan + TvPage.heroInset, top = 6.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (shelf.compact) 4.dp else TvPage.columnSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+            contentPadding = PaddingValues(
+                start = TvPage.overscan + TvPage.contentInset - if (shelf.compact) 12.dp else 0.dp,
+                end = TvPage.overscan + TvPage.heroInset,
+                top = if (shelf.compact) 2.dp else 6.dp, bottom = if (shelf.compact) 2.dp else 6.dp,
+            ),
         ) {
             items(shelf.items.size, key = { shelf.key(shelf.items[it]) }) { i ->
                 val cardRequester = cardRequesters?.getOrPut("$shelfIndex|$i") { FocusRequester() }
@@ -2510,3 +2547,6 @@ internal class TvPageGeometry(
 internal object TvNoBringIntoViewSpec : androidx.compose.foundation.gestures.BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
 }
+
+/** Frames to keep trying to focus the header chip after a Browse pick (about a second). */
+private const val LEAD_FOCUS_FRAMES = 60

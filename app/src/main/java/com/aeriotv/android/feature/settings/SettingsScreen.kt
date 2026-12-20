@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RadioButtonChecked
@@ -877,12 +878,13 @@ private fun SectionNavRow(
     subtitleOverride: String? = null,
     syncEnabled: String = "Off",
 ) {
+    val mediaServers = com.aeriotv.android.feature.mediaserver.rememberMediaServerSubtitle()
     // Phase B1: delegates to the shared row so the root gets the same
     // border+scale+wash focus treatment as every subpage (the old
     // groupRowFocus was noticeably weaker on TV).
     SettingsNavRow(
         title = section.title,
-        subtitle = subtitleOverride ?: settingsSectionSubtitle(section, syncEnabled),
+        subtitle = subtitleOverride ?: settingsSectionSubtitle(section, syncEnabled, mediaServers),
         icon = section.icon,
         onClick = onClick,
     )
@@ -1313,6 +1315,12 @@ enum class SettingsSection(
         subtitle = "Library refresh, posters",
         icon = Icons.Filled.Movie,
     ),
+    MediaServer(
+        // Short: the full page title does not fit the TV rail.
+        title = "Media Server",
+        subtitle = "Plex",
+        icon = Icons.Filled.Dns,
+    ),
     DvrSettings(
         title = "DVR",
         subtitle = "Recordings, buffers, storage",
@@ -1364,10 +1372,11 @@ enum class SettingsSection(
  * rail. Everything but Sync uses its static enum subtitle; Sync reports whether
  * Drive sync is currently on.
  */
-fun settingsSectionSubtitle(section: SettingsSection, syncEnabled: String): String? =
+fun settingsSectionSubtitle(section: SettingsSection, syncEnabled: String, mediaServers: String = "Plex"): String? =
     when (section) {
         // The provider label: Off, Google Drive, or Dispatcharr.
         SettingsSection.Sync -> syncEnabled
+        SettingsSection.MediaServer -> mediaServers
         // Apple shows AboutInfo.version, "1.8.40 (123)", under About on every
         // platform; same shape here so the rails read identically.
         SettingsSection.About ->

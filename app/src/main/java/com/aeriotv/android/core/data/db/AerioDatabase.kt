@@ -39,8 +39,10 @@ import com.aeriotv.android.core.data.db.entity.WatchProgressEntity
         VodTitleEntity::class,
         VodSweepStateEntity::class,
         VodSweepLaneEntity::class,
+        com.aeriotv.android.core.data.db.entity.MediaServerItemEntity::class,
+        com.aeriotv.android.core.data.db.entity.MediaServerLinkEntity::class,
     ],
-    version = 41,
+    version = 42,
     exportSchema = false,
 )
 abstract class AerioDatabase : RoomDatabase() {
@@ -54,4 +56,5 @@ abstract class AerioDatabase : RoomDatabase() {
     abstract fun channelSnapshotDao(): ChannelSnapshotDao
     abstract fun tmdbArtDao(): TmdbArtDao
     abstract fun vodCatalogDao(): VodCatalogDao
+    abstract fun mediaServerDao(): com.aeriotv.android.core.data.db.dao.MediaServerDao
 }

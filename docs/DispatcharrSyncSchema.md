@@ -118,6 +118,7 @@ Categories (the "Key" column below is the v1 key name; in v2 the category name i
 | `app.molinete.aerio.collections` | Channel Collections (named channel sets shown as Live TV filter pills) | Yes | On | Exists on both platforms (Apple ChannelCollectionsStore in Features/Home/FavoritesStore.swift, Android `channel_collections` in AppPreferences); device-local today on both |
 | `app.molinete.aerio.profiles` | Profile roster (written by Admin and Standard profiles, section 4.12) | Yes | On | Device pickers (section 5) |
 | `tmdbKey` (v3 only, no v1 key) | TMDB API key (section 4.13) | Yes | On, no Sync Categories row | Owner exception (2026-11-13): the one secret synced here, so a user's key reaches all their devices |
+| `mediaServers` (v3 only, no v1 key) | Plex and Seerr setup (section 4.14) | Yes | On, no Sync Categories row | Base user only; no sign-ins |
 
 Device-local, never synced here (nor through iCloud or Drive), and why:
 - Kept Live / background Radio auto-start: tied to one device's power and network.
@@ -705,6 +706,30 @@ Row: `[userId:int, username:string, displayName:string(max 40 B), pinType:"none"
 - Devices never keep the key in plain text in their saved server copies (section 6.2); change
   detection uses a SHA-256 digest. A write sends only the key itself or `""`, never a digest or an
   encrypted form.
+
+### 4.14 mediaServers (Media Server Integration)
+```json
+{"plex":{"serverId":"0a1b2c","serverName":"Home","libraries":["1","2"],"changedAt":1761700000},
+ "seerr":{"url":"https://requests.example.com","changedAt":1761700100}}
+```
+- "Notify Me When Ready" and playlist reporting are per device and are not part of this category. A
+  copy written by an earlier build may still hold them as `notifyReady` and `playlistWatch`; they
+  are kept like any unknown part and not applied.
+- For any platform that adds the feature. A client without it keeps the category as it keeps any
+  category it does not know.
+- No tokens, passwords or sessions. A second device shows "Sign in to finish" and takes one Plex
+  sign-in of its own.
+- Every part is optional. `libraries` absent = all of the server's libraries. `changedAt` is Unix
+  seconds; 0 = set up before the client recorded changes.
+- A disconnect is written as `{"removed":true,"changedAt":N}` and stays, so an older copy cannot
+  bring the server back. A client that receives it signs out of that server.
+- Merge: part by part, the later `changedAt` wins. This replaces section 6.1 for this category. A
+  writer keeps the parts and fields it does not know.
+- Written and read by the BASE (signed-in) profile's session only. A device with nothing set up
+  never creates the category, and receiving it causes no call to a media server before a sign-in.
+- Google Drive (Android): the same object is `data` in its own file, `media_servers.v1.json`, which
+  older apps never open. With the Credentials item on, that file also carries the Plex sign-in as
+  `plexSignIn`.
 
 ## 5. Profiles flow
 

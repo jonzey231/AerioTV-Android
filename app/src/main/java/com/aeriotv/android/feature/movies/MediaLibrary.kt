@@ -33,6 +33,10 @@ data class MediaItem(
     val category: String?,
     val movieUuid: String? = null,
     val seriesId: Int? = null,
+    /** A short note on the poster, for a title that can only be requested. */
+    val note: String? = null,
+    /** Where a library title can be watched from. Unlike [note], it changes nothing else. */
+    val badge: String? = null,
 ) {
     /** Sort/bucket key: quality prefix stripped, case and diacritics folded. */
     val sortKey: String by lazy { foldTitle(stripQualityPrefix(title)) }
@@ -96,6 +100,13 @@ fun cleanArtTitle(raw: String): String {
 fun tmdbArtKey(title: String, isMovie: Boolean): String =
     (if (isMovie) "m:" else "t:") + cleanArtTitle(title)
 
+/** The year a title carries in its name, "Name (2026)", for a row whose year field is empty. */
+fun yearInTitle(raw: String): Int? =
+    yearInName.find(raw)?.value?.filter(Char::isDigit)?.toIntOrNull()
+
+/** The first "(YYYY)" anywhere in a name, as Apple and Roku read it: "Title (1982) (2049)" is 1982. */
+private val yearInName = Regex("""\((?:19|20)\d{2}\)""")
+
 private val artTrailingYear = Regex("""\s*\((?:19|20)\d{2}\)\s*$""")
 
 /** Title for a TMDB search: display cleanup plus any remaining trailing year. */
@@ -147,13 +158,17 @@ private fun bucketFor(sortKey: String): Char {
     return if (u in 'A'..'Z') u else '#'
 }
 
-fun List<MediaItem>.sortedBy(order: MediaSortOrder): List<MediaItem> = when (order) {
-    MediaSortOrder.TitleAZ -> sortedWith(compareBy({ it.sortKey }, { it.title }))
-    MediaSortOrder.TitleZA -> sortedWith(compareByDescending<MediaItem> { it.sortKey }.thenBy { it.title })
-    MediaSortOrder.YearNewest -> sortedWith(compareByDescending<MediaItem> { it.year ?: Int.MIN_VALUE }.thenBy { it.sortKey })
-    MediaSortOrder.YearOldest -> sortedWith(compareBy<MediaItem> { it.year ?: Int.MAX_VALUE }.thenBy { it.sortKey })
-    MediaSortOrder.RatingHighest -> sortedWith(compareByDescending<MediaItem> { it.ratingValue ?: -1.0 }.thenBy { it.sortKey })
-}
+fun List<MediaItem>.sortedBy(order: MediaSortOrder): List<MediaItem> = sortedWith(order.comparator)
+
+/** The order [sortedBy] gives, for merging into a list already in that order. */
+val MediaSortOrder.comparator: Comparator<MediaItem>
+    get() = when (this) {
+        MediaSortOrder.TitleAZ -> compareBy({ it.sortKey }, { it.title })
+        MediaSortOrder.TitleZA -> compareByDescending<MediaItem> { it.sortKey }.thenBy { it.title }
+        MediaSortOrder.YearNewest -> compareByDescending<MediaItem> { it.year ?: Int.MIN_VALUE }.thenBy { it.sortKey }
+        MediaSortOrder.YearOldest -> compareBy<MediaItem> { it.year ?: Int.MAX_VALUE }.thenBy { it.sortKey }
+        MediaSortOrder.RatingHighest -> compareByDescending<MediaItem> { it.ratingValue ?: -1.0 }.thenBy { it.sortKey }
+    }
 
 /** The rail letters: "#" then A to Z. */
 val railLetters: List<Char> = listOf('#') + ('A'..'Z')

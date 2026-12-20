@@ -1,0 +1,23 @@
+{"id": 900202, "name": "Rink Rats", "firstAirDate": "2022-06-01", "posterPath": "/poster-900202.png",
+ "overview": "Rink Rats is a made-up test show.", "voteAverage": 7.1,
+ "seasons": [
+   {"seasonNumber": 0, "name": "Specials", "episodeCount": 2},
+   {"seasonNumber": 3, "name": "Season 3", "episodeCount": 6},
+   {"seasonNumber": 1, "name": "Season 1", "episodeCount": 6},
+   {"seasonNumber": 2, "name": "Season 2", "episodeCount": 6},
+   {"seasonNumber": 4, "name": "Season 4", "episodeCount": 6},
+   {"seasonNumber": 5, "name": "Season 5", "episodeCount": 6},
+   {"name": "No number"}
+ ],
+ "nextEpisodeToAir": {"airDate": "2026-12-23", "seasonNumber": 5, "episodeNumber": 3},
+ "mediaInfo": {"id": 100202, "tmdbId": 900202, "mediaType": "tv", "status": 4,
+   "seasons": [
+     {"seasonNumber": 1, "status": 5},
+     {"seasonNumber": 2, "status": 3},
+     {"seasonNumber": 3, "status": 7},
+     {"seasonNumber": 4, "status": 1}
+   ],
+   "requests": [
+     {"id": 4, "status": 2, "seasons": [{"seasonNumber": 2}, {"seasonNumber": 3}]},
+     {"id": 5, "status": 3, "seasons": [{"seasonNumber": 4}]}
+   ]}}

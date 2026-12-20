@@ -1,5 +1,9 @@
 package com.aeriotv.android.feature.ondemand
 
+import com.aeriotv.android.feature.mediaserver.LocalOpenServerRoute
+import com.aeriotv.android.feature.mediaserver.ServerRoutes
+import com.aeriotv.android.feature.mediaserver.PlayFrom
+import com.aeriotv.android.feature.mediaserver.PlayLabels
 import com.aeriotv.android.ui.scale.subtext
 import com.aeriotv.android.ui.theme.textAccent
 import android.content.Intent
@@ -32,6 +36,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.QrCode
@@ -81,6 +87,9 @@ import com.aeriotv.android.core.tv.rememberTvMenuGuard
 import com.aeriotv.android.feature.livetv.rememberLiveTvFormFactor
 import com.aeriotv.android.feature.movies.displayTitle
 import com.aeriotv.android.feature.movies.MediaItem
+import com.aeriotv.android.feature.movies.toMediaItem
+import com.aeriotv.android.feature.detail.DetailPhoneHeader
+import com.aeriotv.android.feature.detail.TvDetailButtons
 import com.aeriotv.android.feature.movies.tmdbArtKey
 import com.aeriotv.android.feature.movies.tmdbSearchTitle
 import com.aeriotv.android.feature.movies.MediaPosterCard
@@ -122,6 +131,7 @@ fun MovieDetailScreen(
     viewModel: OnDemandViewModel = hiltViewModel(),
     watchVm: WatchProgressViewModel = hiltViewModel(),
     watchlistVm: com.aeriotv.android.feature.movies.WatchlistViewModel = hiltViewModel(),
+    plexContinue: com.aeriotv.android.feature.mediaserver.ServerContinueViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val movie = viewModel.movieByUuid(movieUuid)
@@ -142,7 +152,12 @@ fun MovieDetailScreen(
         !it.isFinished && it.positionMs > 0L &&
             (it.durationMs <= 0L || it.positionMs < it.durationMs - 5 * 60_000L)
     } == true
+    val plexEntryIds by plexContinue.entryIds.collectAsStateWithLifecycle()
+    val onContinueRow = hasResume || movieUuid in plexEntryIds
     val info = movie?.id?.let { state.movieProviderInfo[it] }
+    LaunchedEffect(movieUuid, info?.tmdbId ?: movie?.tmdbId) {
+        watchVm.movieOpened(movieUuid, info?.tmdbId ?: movie?.tmdbId)
+    }
 
     LaunchedEffect(movie?.id) {
         movie?.id?.let {
@@ -334,6 +349,7 @@ fun MovieDetailScreen(
             ) {
             val detailListState = androidx.compose.foundation.lazy.rememberLazyListState()
             val detailScope = androidx.compose.runtime.rememberCoroutineScope()
+            val playFocus = remember { FocusRequester() }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = detailListState,
@@ -344,16 +360,59 @@ fun MovieDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 item {
+                    val pageTitle = displayTitle(movie.displayName, null)
+                    val displayRating = tmdb?.voteAverage ?: (info?.rating?.takeIf { it.isNotBlank() } ?: movie.rating)
+                        ?.let { runCatching { String.format("%.1f", it.toDouble()) }.getOrDefault(it) }
+                        ?.takeIf { it.isNotBlank() && it != "0.0" }
+                    val runtimeSecs = tmdb?.runtimeMinutes?.times(60)
+                        ?: info?.durationSeconds?.takeIf { it > 0 }
+                        ?: movie.durationSeconds?.takeIf { it > 0 }
+                    val genreToken = (tmdb?.genres ?: info?.effectiveGenre ?: movie.genre)
+                        ?.split(',', '/', '|')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                    val yearText = tmdb?.year ?: info?.year?.toString() ?: movie.year?.toString()
+                    // Trailer and TMDB: a QR code on TV (no browser there), the browser on a phone.
+                    val openLink: (String, String) -> Unit = { label, url ->
+                        when {
+                            isTv && label == "Trailer" && youtubeResolvable -> trailerMenuUrl = url
+                            isTv -> qrLink = TvQrLink(
+                                title = label,
+                                caption = if (label == "Trailer") "Scan with your phone to watch the trailer on YouTube."
+                                else "Scan with your phone to view this title on TMDB.",
+                                url = url,
+                            )
+                            else -> runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }
+                    }
+                    val parts = rememberMovieDetailParts(
+                        uuid = movie.uuid,
+                        tmdbId = info?.tmdbId ?: movie.tmdbId,
+                        title = movie.displayName,
+                        year = movie.year,
+                        resuming = hasResume,
+                        positionMs = progress?.positionMs ?: 0L,
+                        durationMs = progress?.durationMs ?: 0L,
+                        inWatchlist = "m:${movie.uuid}" in watchlistKeys,
+                        onPlay = onPlay,
+                        callbacks = TitleDetailCallbacks(
+                            onToggleWatchlist = { watchlistVm.toggle(movie.toMediaItem()) },
+                            onTrailer = heroTrailerUrl?.let { url -> { openLink("Trailer", url) } },
+                            onTmdb = heroTmdbUrl?.let { url -> { openLink("View on TMDB", url) } },
+                            onVersion = if (versionOptions.size > 1) (selectedVersion?.label ?: "Auto") to { showVersionPicker = true } else null,
+                            onRemoveContinue = if (onContinueRow) {
+                                {
+                                    watchVm.delete(movieUuid)
+                                    plexContinue.hide(movieUuid)
+                                    if (isTv) runCatching { playFocus.requestFocus() }
+                                }
+                            } else null,
+                        ),
+                    )
                     if (isTv) {
                         val heroPlot = tmdbDetails?.overview?.takeIf { it.isNotBlank() } ?: cachedOverview
                             ?: info?.effectivePlot?.takeIf { it.isNotBlank() }
                             ?: movie.plot?.takeIf { it.isNotBlank() }
-                        val genreToken = (tmdb?.genres ?: info?.effectiveGenre ?: movie.genre)
-                            ?.split(',', '/', '|')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-                        val runtimeSecs = tmdb?.runtimeMinutes?.times(60)
-                            ?: info?.durationSeconds?.takeIf { it > 0 }
-                            ?: movie.durationSeconds?.takeIf { it > 0 }
-                        val playFocus = remember { FocusRequester() }
                         LaunchedEffect(Unit) {
                             repeat(10) {
                                 if (runCatching { playFocus.requestFocus() }.isSuccess) return@LaunchedEffect
@@ -364,90 +423,40 @@ fun MovieDetailScreen(
                             artUrl = tmdbHeroArt ?: info?.backdropUrl ?: movie.logo?.url ?: tmdbPosterArt ?: tmdbPosterUrl,
                             // tvOS displayName drops every trailing
                             // "(YYYY)" group (VODModels.swift:1284).
-                            title = displayTitle(movie.displayName, null),
+                            title = pageTitle,
                             // tvOS movie meta: year, runtime, first genre token
                             // (no MOVIE chip on TV), then the rating.
-                            metaParts = listOfNotNull(
-                                tmdb?.year ?: info?.year?.toString() ?: movie.year?.toString(),
-                                runtimeSecs?.let { formatDuration(it) },
-                                genreToken,
-                            ),
-                            rating = tmdb?.voteAverage ?: (info?.rating?.takeIf { it.isNotBlank() } ?: movie.rating)
-                                ?.let { runCatching { String.format("%.1f", it.toDouble()) }.getOrDefault(it) }
-                                ?.takeIf { it.isNotBlank() && it != "0.0" },
+                            metaParts = listOfNotNull(yearText, runtimeSecs?.let { formatDuration(it) }, genreToken),
+                            rating = displayRating,
                             plot = heroPlot,
+                            badges = parts.badges,
                         ) {
-                            TvHeroActionButton(
-                                title = if (hasResume) "Resume" else "Play",
-                                icon = Icons.Filled.PlayArrow,
-                                primary = true,
-                                modifier = Modifier
-                                    .focusRequester(playFocus)
-                                    .onFocusChanged {
-                                        if (it.isFocused) {
-                                            detailScope.launch {
-                                                runCatching { detailListState.animateScrollToItem(0) }
-                                            }
-                                        }
-                                    },
-                                onClick = { onPlay(false) },
+                            TvDetailButtons(
+                                plays = parts.plays,
+                                request = null,
+                                status = parts.status,
+                                actions = parts.actions,
+                                menuTitle = pageTitle,
+                                firstFocus = playFocus,
+                                firstModifier = Modifier.onFocusChanged {
+                                    if (it.isFocused) {
+                                        detailScope.launch { runCatching { detailListState.animateScrollToItem(0) } }
+                                    }
+                                },
                             )
-                            if (hasResume) {
-                                TvHeroActionButton(
-                                    title = "Play from Beginning",
-                                    icon = Icons.Filled.Replay,
-                                    onClick = { onPlay(true) },
-                                )
-                            }
-                            if (versionOptions.size > 1) {
-                                TvHeroActionButton(
-                                    title = "Version: ${selectedVersion?.label ?: "Auto"}",
-                                    icon = Icons.Outlined.Tune,
-                                    onClick = { showVersionPicker = true },
-                                )
-                            }
-                            heroTrailerUrl?.let { url ->
-                                TvHeroActionButton(
-                                    title = "Trailer",
-                                    icon = Icons.Outlined.PlayCircle,
-                                    onClick = {
-                                        if (youtubeResolvable) {
-                                            trailerMenuUrl = url
-                                        } else {
-                                            qrLink = TvQrLink(
-                                                title = "Trailer",
-                                                caption = "Scan with your phone to watch the trailer on YouTube.",
-                                                url = url,
-                                            )
-                                        }
-                                    },
-                                )
-                            }
-                            heroTmdbUrl?.let { url ->
-                                TvHeroActionButton(
-                                    title = "TMDB",
-                                    icon = Icons.Outlined.Info,
-                                    onClick = {
-                                        qrLink = TvQrLink(
-                                            title = "View on TMDB",
-                                            caption = "Scan with your phone to view this title on TMDB.",
-                                            url = url,
-                                        )
-                                    },
-                                )
-                            }
                         }
                     } else {
-                        HeroSection(
-                            movie = movie,
-                            info = info,
-                            tmdbPosterUrl = tmdbPosterUrl,
-                            tmdbDetails = tmdb,
-                            tmdbBackdropUrl = tmdbHeroArt,
-                            tmdbPosterArt = tmdbPosterArt,
-                            hasResume = hasResume,
-                            isTv = false,
-                            onPlay = { onPlay(false) },
+                        DetailPhoneHeader(
+                            backdrop = tmdbHeroArt ?: info?.backdropUrl ?: movie.logo?.url ?: tmdbPosterUrl,
+                            poster = tmdbPosterArt ?: movie.logo?.url ?: info?.posterUrl ?: tmdbPosterUrl,
+                            title = pageTitle,
+                            meta = listOfNotNull(yearText, runtimeSecs?.let { formatDuration(it) }, genreToken),
+                            rating = displayRating,
+                            ratingLabel = if (tmdb?.voteAverage != null) "TMDB" else null,
+                            badges = parts.badges,
+                            plays = parts.plays,
+                            status = parts.status,
+                            actions = parts.actions,
                         )
                     }
                 }
@@ -462,11 +471,9 @@ fun MovieDetailScreen(
                         castPhotosVisible = castCrewPeople.isNotEmpty(),
                         // Only offered when there is an actual choice (> 1
                         // provider copy on a Dispatcharr Direct Connect source).
-                        versionLabel = if (versionOptions.size > 1) {
-                            selectedVersion?.label ?: "Auto"
-                        } else {
-                            null
-                        },
+                        // Version, Trailer and TMDB are in the action row above.
+                        versionLabel = null,
+                        links = false,
                         onVersionClick = { showVersionPicker = true },
                         versionOptions = versionOptions,
                         selectedVersion = selectedVersion,
@@ -665,266 +672,6 @@ fun MovieDetailScreen(
 }
 
 @Composable
-private fun HeroSection(
-    movie: DispatcharrVODMovie,
-    info: DispatcharrVODProviderInfo?,
-    tmdbPosterUrl: String?,
-    tmdbDetails: TmdbDetails?,
-    /** Cached TMDB backdrop for this title; wins over the provider's art. */
-    tmdbBackdropUrl: String? = null,
-    /** TMDB poster (matched record, then the art cache); wins over the server's. */
-    tmdbPosterArt: String? = null,
-    hasResume: Boolean,
-    isTv: Boolean,
-    onPlay: () -> Unit,
-    onPlayFocused: () -> Unit = {},
-) {
-    val heroUrl = tmdbBackdropUrl ?: info?.backdropUrl ?: movie.logo?.url ?: tmdbPosterUrl
-    val posterUrl = tmdbPosterArt ?: movie.logo?.url ?: info?.posterUrl ?: tmdbPosterUrl
-    // TMDB is the source of truth once matched (Logan 2026-11-03, Apple
-    // parity); the server fills what TMDB lacks. tmdbDetails is null with
-    // TMDB off, so the server values show.
-    val displayYear = tmdbDetails?.year ?: info?.year?.toString() ?: movie.year?.toString()
-    val displayRating = tmdbDetails?.voteAverage ?: (info?.rating?.takeIf { it.isNotBlank() } ?: movie.rating)
-        ?.let { runCatching { String.format("%.1f", it.toDouble()) }.getOrDefault(it) }
-        ?.takeIf { it.isNotBlank() && it != "0.0" }
-    val durationSecs = tmdbDetails?.runtimeMinutes?.times(60)
-        ?: info?.durationSeconds?.takeIf { it > 0 } ?: movie.durationSeconds?.takeIf { it > 0 }
-
-    // On TV land focus on Play the moment the screen opens; without this the
-    // screen had no focused control at all and the D-pad appeared dead.
-    val playFocus = remember { FocusRequester() }
-    if (isTv) {
-        LaunchedEffect(Unit) {
-            repeat(10) {
-                if (runCatching { playFocus.requestFocus() }.isSuccess) return@LaunchedEffect
-                delay(16L)
-            }
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            // Phone: iOS keeps an inline nav bar in the app background so the
-            // hero never runs under the status bar; inset the hero the same
-            // way (the floating back circle still overlays the artwork).
-            .then(if (isTv) Modifier else Modifier.statusBarsPadding())
-            // 16:11 of the 960dp-wide TV canvas is 660dp, taller than the
-            // whole 540dp screen: the title block and Play CTA sat below the
-            // fold, leaving nothing but raw artwork visible. A fixed 300dp
-            // hero (~56% of the canvas) keeps them on screen. Phones use the
-            // iPhone's fixed 280dp hero (VODDetailView 1181).
-            .then(if (isTv) Modifier.height(300.dp) else Modifier.height(280.dp)),
-    ) {
-        if (!heroUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = heroUrl,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            )
-        } else {
-            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
-        }
-        // Gradient overlay so the title block reads against any artwork.
-        // Phone: iOS heroOverlay is two stops, clear at 50% height to the
-        // app background at the bottom (Colors.swift 137-141).
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    if (isTv) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.5f),
-                                MaterialTheme.colorScheme.background,
-                            ),
-                            startY = 0f,
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0.5f to Color.Transparent,
-                            1f to MaterialTheme.colorScheme.background,
-                        )
-                    },
-                ),
-        )
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(
-                    horizontal = if (isTv) TV_DETAIL_INSET else 16.dp,
-                    vertical = 16.dp,
-                ),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // Small poster anchored to bottom-leading like iOS VODDetailView
-            // line 304-309.
-            Box(
-                modifier = Modifier
-                    .width(80.dp)
-                    .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)),
-            ) {
-                if (!posterUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = posterUrl,
-                        contentDescription = movie.displayName,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    )
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                // iOS VODDetailView heroSection (line 1231) renders
-                // `item.displayName`, i.e. VODDisplayItem.cleanDisplayName,
-                // which STRIPS every trailing "(YYYY)" group
-                // (VODModels.swift:1278). The year already shows on the meta
-                // strip below, so the phone hero uses the same cleaned name
-                // the TV hero does instead of the raw provider title.
-                Text(
-                    text = displayTitle(movie.displayName, null),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(6.dp))
-                MetaStrip(
-                    year = displayYear,
-                    rating = displayRating,
-                    durationSecs = durationSecs,
-                    typeLabel = "MOVIE",
-                )
-                Spacer(Modifier.height(10.dp))
-                PlayCta(
-                    hasResume = hasResume,
-                    onClick = onPlay,
-                    // Coming back UP the page, focus stopping on Play is not
-                    // enough: bring-into-view scrolls only far enough to show
-                    // the CTA, which sits low in the hero, so the artwork above
-                    // it stayed cut off and the hero never looked whole again
-                    // (Logan, 2026-08-15). Reaching Play means we are at the
-                    // top, so put the list back to a true zero offset.
-                    modifier = Modifier
-                        .focusRequester(playFocus)
-                        .onFocusChanged { if (it.isFocused) onPlayFocused() },
-                )
-            }
-        }
-    }
-}
-
-/**
- * Year · ★ rating · 1h 19m · MOVIE pill. Each piece independently optional -
- * a sparse movie row (e.g. only year known) shouldn't show a dangling " · ".
- * Mirrors iOS VODDetailView lines 317-353.
- */
-@Composable
-private fun MetaStrip(
-    year: String?,
-    rating: String?,
-    durationSecs: Int?,
-    typeLabel: String?,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (!year.isNullOrBlank()) {
-            Text(
-                text = year,
-                style = MaterialTheme.typography.labelMedium.subtext(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (!rating.isNullOrBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = null,
-                    tint = Color(0xFFFFA502),
-                    modifier = Modifier.size(12.dp),
-                )
-                Text(
-                    text = rating,
-                    style = MaterialTheme.typography.labelMedium.subtext(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (durationSecs != null && durationSecs > 0) {
-            Text(
-                text = formatDuration(durationSecs),
-                style = MaterialTheme.typography.labelMedium.subtext(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (!typeLabel.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = typeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-    }
-}
-
-/** Big rounded cyan Play / Resume button. */
-@Composable
-private fun PlayCta(
-    hasResume: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        modifier = modifier
-            .onFocusChanged { focused = it.isFocused }
-            .tvFocusScale(focused)
-            .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.primary)
-            .border(
-                width = 2.dp,
-                color = if (focused) Color.White else Color.Transparent,
-                shape = RoundedCornerShape(50),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.PlayArrow,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onPrimary,
-        )
-        Text(
-            text = if (hasResume) "Resume" else "Play",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onPrimary,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
 private fun InfoSection(
     movie: DispatcharrVODMovie,
     info: DispatcharrVODProviderInfo?,
@@ -948,6 +695,8 @@ private fun InfoSection(
     hasProviderArt: Boolean = true,
     tmdbConfigured: Boolean = false,
     tmdbLookupDone: Boolean = false,
+    /** False once the page's action row offers Trailer and TMDB. */
+    links: Boolean = true,
     onOpenUrl: (label: String, url: String) -> Unit,
 ) {
     // Server-provided values always win; TMDB backfills only the holes. The
@@ -1003,7 +752,7 @@ private fun InfoSection(
                 onSelect = onVersionSelect,
             )
         }
-        if (trailerUrl != null || tmdbUrl != null || (isTv && versionLabel != null)) {
+        if (links && (trailerUrl != null || tmdbUrl != null || (isTv && versionLabel != null))) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (trailerUrl != null) {
                     PillButton(

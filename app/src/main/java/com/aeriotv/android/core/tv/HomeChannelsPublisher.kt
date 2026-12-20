@@ -237,7 +237,8 @@ class HomeChannelsPublisher @Inject constructor(
         }
 
         for ((videoId, rowId) in existing) {
-            if (videoId !in wanted) {
+            // Request arrivals are published and removed by ReadyNotifier.
+            if (videoId !in wanted && !videoId.startsWith(com.aeriotv.android.core.media.requests.ReadyNotifier.HOME_PREFIX)) {
                 context.contentResolver.delete(
                     TvContractCompat.buildWatchNextProgramUri(rowId), null, null,
                 )

@@ -10,8 +10,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * spare cores, and any normal-priority download/gunzip/parse starves the
  * MediaCodec loops enough to judder every tile.
  *
- * Incremented when a player is built, decremented on release. Both the main
- * AerioExoPlayerHolder player and each multiview tile player count.
+ * Multiview tile players count while they exist (incremented when built,
+ * decremented on release). The main AerioExoPlayerHolder player counts only
+ * while it plays or buffers: see [mainPlayerPlaying].
  */
 object PlaybackActivityTracker {
     private val active = AtomicInteger(0)
@@ -26,6 +27,19 @@ object PlaybackActivityTracker {
         active.updateAndGet { if (it > 0) it - 1 else 0 }
     }
 
+    /**
+     * The main player is kept alive after the user stops watching (paused, for a quick return),
+     * so its existence says nothing. It counts only while it plays or buffers (2026-12-18: a
+     * paused player left from earlier held the catalog refresh and the holiday warm-up forever).
+     */
+    @Volatile
+    private var mainPlaying = false
+
+    fun mainPlayerPlaying(playing: Boolean) {
+        mainPlaying = playing
+    }
+
+    /** True while the main player plays or buffers, or any multiview tile player exists. */
     val isPlaybackActive: Boolean
-        get() = active.get() > 0
+        get() = mainPlaying || active.get() > 0
 }

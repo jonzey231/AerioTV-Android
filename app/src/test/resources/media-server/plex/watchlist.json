@@ -1,0 +1,10 @@
+{"MediaContainer": {"size": 5, "totalSize": 5, "Metadata": [
+  {"ratingKey": "d900110", "guid": "plex://movie/d900110", "type": "movie", "title": "Glass Orchard", "year": 2026,
+   "thumb": "/tmdb/t/p/w342/poster-900110.png", "Guid": [{"id": "tmdb://900110"}]},
+  {"ratingKey": "d900112", "guid": "plex://movie/d900112", "type": "movie", "title": "The Quiet Season", "year": 2025,
+   "Guid": [{"id": "imdb://tt0900112"}, {"id": "tmdb://900112"}]},
+  {"ratingKey": "d900206", "guid": "plex://show/d900206", "type": "show", "title": "Night Shift North", "year": "2023",
+   "Guid": [{"id": "tmdb://900206"}]},
+  {"guid": "plex://movie/d900103", "type": "movie", "title": "A Very Snowy Holiday", "year": 2019},
+  {"ratingKey": "d900999", "type": "season", "title": "Season 1"}
+]}}

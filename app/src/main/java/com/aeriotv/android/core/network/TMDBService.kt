@@ -13,6 +13,9 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -167,7 +170,9 @@ data class TmdbEpisodeInfo(
  * the key.
  */
 @Singleton
-class TMDBService @Inject constructor() {
+class TMDBService @Inject constructor(
+    private val keywordIdsCache: KeywordIdsCache,
+) {
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -205,6 +210,9 @@ class TMDBService @Inject constructor() {
     /** "season:<id>:<n>" -> episode number -> episode info. Successes only. */
     private val seasonCache = ConcurrentHashMap<String, Map<Int, TmdbEpisodeInfo>>()
 
+    /** keyword set (names joined by |) -> TMDB movie ids tagged with any of them. Successes only. */
+    private val keywordMoviesCache = ConcurrentHashMap<String, Set<String>>()
+
     /** Drop every cached lookup, including misses recorded under an old key.
      *  Called when the user saves a new key so prior 401-era state can't
      *  outlive the credential that produced it. */
@@ -214,6 +222,8 @@ class TMDBService @Inject constructor() {
         creditsCache.clear()
         personBioCache.clear()
         seasonCache.clear()
+        keywordMoviesCache.clear()
+        keywordIdsCache.clear()
     }
 
     /** v4 read-access token = a JWT: starts with "eyJ" and has exactly 2 dots. */
@@ -250,7 +260,7 @@ class TMDBService @Inject constructor() {
             .filter { it.isNotEmpty() }
             .distinct()
 
-    private suspend fun getJsonOrNull(path: String, query: String, key: String): String? =
+    internal suspend fun getJsonOrNull(path: String, query: String, key: String): String? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val bearer = isBearerToken(key)
@@ -643,6 +653,71 @@ class TMDBService @Inject constructor() {
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * TMDB ids of movies tagged with ANY of [keywordNames] ("christmas",
+     * "santa claus", ...), most popular first, for the holiday Collections row.
+     * Each name is resolved with `/search/keyword` by EXACT name only (a name
+     * TMDB does not have is skipped: a fuzzy first hit would be wrong, e.g.
+     * "easter" -> "easter island"). Then `/discover/movie?with_keywords=a|b|c`
+     * (OR) is paged [maxPages] deep, [PAGE_BATCH] pages at a time. Cached per
+     * keyword set for the session; a failed or empty lookup is not cached, so
+     * it retries. Empty when no key is set, no name resolves, or TMDB is
+     * unreachable.
+     */
+    suspend fun movieIdsForKeywords(keywordNames: List<String>, rawKey: String, maxPages: Int = 80): Set<String> {
+        val key = rawKey.trim()
+        val names = keywordNames.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        if (key.isEmpty() || names.isEmpty()) return emptySet()
+        val cacheKey = names.joinToString("|")
+        keywordMoviesCache[cacheKey]?.let { return it }
+        keywordIdsCache.get(cacheKey)?.let { saved ->
+            keywordMoviesCache[cacheKey] = saved
+            Log.d(TAG, "keywords from disk -> ${saved.size} movie ids")
+            return saved
+        }
+
+        val keywordIds = coroutineScope {
+            names.map { name ->
+                async {
+                    val body = getJsonOrNull("/search/keyword", "query=${name.encodeURLParameter()}", key) ?: return@async null
+                    runCatching {
+                        json.parseToJsonElement(body).jsonObject["results"]?.jsonArray.orEmpty()
+                            .firstOrNull { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull.equals(name, ignoreCase = true) }
+                            ?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    }.getOrNull()
+                }
+            }.awaitAll()
+        }.filterNotNull().distinct()
+        if (keywordIds.isEmpty()) return emptySet()
+
+        val withKeywords = keywordIds.joinToString("%7C") // "|" = OR
+        fun page(n: Int) = "with_keywords=$withKeywords&include_adult=false&sort_by=popularity.desc&page=$n"
+        fun ids(body: String): List<String> = runCatching {
+            json.parseToJsonElement(body).jsonObject["results"]?.jsonArray.orEmpty()
+                .mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull?.takeIf { id -> id.isNotBlank() } }
+        }.getOrDefault(emptyList())
+
+        val first = getJsonOrNull("/discover/movie", page(1), key) ?: return emptySet()
+        val totalPages = runCatching {
+            json.parseToJsonElement(first).jsonObject["total_pages"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+        }.getOrNull() ?: 1
+        val out = LinkedHashSet<String>(ids(first))
+        val last = minOf(totalPages, maxPages, 500)
+        var next = 2
+        while (next <= last) {
+            val batch = (next until minOf(next + PAGE_BATCH, last + 1)).toList()
+            val bodies = coroutineScope { batch.map { n -> async { getJsonOrNull("/discover/movie", page(n), key) } }.awaitAll() }
+            bodies.forEach { b -> if (b != null) out += ids(b) }
+            next += PAGE_BATCH
+        }
+        Log.d(TAG, "keywords ${keywordIds.size}/${names.size} resolved -> ${out.size} movie ids")
+        if (out.isNotEmpty()) {
+            keywordMoviesCache[cacheKey] = out
+            keywordIdsCache.put(cacheKey, out)
+        }
+        return out
+    }
+
     private suspend fun resolveIdForTitle(title: String, isMovie: Boolean, key: String): String? {
         val kind = if (isMovie) "movie" else "tv"
         val normalizedTitle = title.trim().lowercase()
@@ -868,6 +943,9 @@ class TMDBService @Inject constructor() {
 
     private companion object {
         const val TAG = "TMDBService"
+
+        /** Discover pages fetched at once for a keyword lookup. */
+        const val PAGE_BATCH = 8
     }
 }
 

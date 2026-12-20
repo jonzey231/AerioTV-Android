@@ -1,0 +1,9 @@
+{"MediaContainer": {"SearchResults": [
+  {"id": "external", "title": "More Ways To Watch", "SearchResult": [
+    {"score": 0.9, "Metadata": {"ratingKey": "d900104", "guid": "plex://movie/d900104", "type": "movie", "title": "Paper Planets", "year": 2024, "Guid": [{"id": "tmdb://900104"}]}},
+    {"score": 0.4, "Metadata": {"ratingKey": "d900204", "guid": "plex://show/d900204", "type": "show", "title": "The Lighthouse Files", "year": 2024}}
+  ], "Metadata": [
+    {"ratingKey": "d900105", "guid": "plex://movie/d900105", "type": "movie", "title": "Last Train to Lakeside", "year": 2018}
+  ]},
+  {"id": "people", "SearchResult": [{"Metadata": {"type": "person", "title": "Someone"}}]}
+]}}

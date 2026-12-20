@@ -1,0 +1,8 @@
+{"MediaContainer": {"size": 5, "Directory": [
+  {"key": "1", "type": "movie", "title": "Movies", "agent": "tv.plex.agents.movie"},
+  {"key": "2", "type": "show", "title": "TV Shows"},
+  {"key": "3", "type": "artist", "title": "Music"},
+  {"key": "4", "type": "photo", "title": "Photos"},
+  {"key": "5", "type": "movie"},
+  {"type": "show", "title": "No key"}
+]}}

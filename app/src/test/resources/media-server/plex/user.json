@@ -1,0 +1,3 @@
+{"id": 1, "uuid": "mock-user", "username": "testuser", "title": "Test Account", "friendlyName": "Test Account",
+ "email": "test@example.invalid", "subscription": {"active": true, "status": "Active", "plan": "lifetime"},
+ "roles": ["plexpass"], "unknownField": {"nested": [1, 2, 3]}}

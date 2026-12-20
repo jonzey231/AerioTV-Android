@@ -1,0 +1,10 @@
+{"MediaContainer": {"size": 3, "totalSize": 3, "offset": 0, "Metadata": [
+  {"ratingKey": "102", "type": "movie", "title": "Northern Static", "year": 2023, "viewOffset": 1800000,
+   "Media": [{"Part": [{"key": "/library/parts/102/file.mp4"}]}]},
+  {"ratingKey": "20201", "type": "episode", "title": "Episode 1", "index": 1, "parentIndex": 2, "year": 2020,
+   "duration": 2700000, "viewOffset": 900000, "lastViewedAt": 1766150000,
+   "grandparentRatingKey": "201", "grandparentTitle": "Prairie Doctors", "grandparentThumb": "/library/metadata/201/thumb/1",
+   "Media": [{"Part": [{"key": "/library/parts/20201/file.mp4"}]}]},
+  {"ratingKey": "105", "type": "movie", "title": "Last Train to Lakeside", "year": 2018, "viewOffset": 1800000,
+   "Media": [{"Part": [{"key": "/library/parts/105/file.mp4"}]}]}
+]}}

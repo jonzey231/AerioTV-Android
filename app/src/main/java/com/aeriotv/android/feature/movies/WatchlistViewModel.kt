@@ -3,9 +3,12 @@ package com.aeriotv.android.feature.movies
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aeriotv.android.core.data.repository.PlaylistRepository
+import com.aeriotv.android.core.media.PlexWatchlist
 import com.aeriotv.android.core.preferences.WatchlistStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -15,7 +18,18 @@ import javax.inject.Inject
 class WatchlistViewModel @Inject constructor(
     private val store: WatchlistStore,
     private val playlistRepository: PlaylistRepository,
+    private val plex: PlexWatchlist,
 ) : ViewModel() {
+    /** Titles on the account's Plex watchlist. */
+    val plexItems = plex.items
+
+    /** Item key to Plex catalog id, for the Plex watchlist titles the tab found in the library. */
+    private val viaPlex = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    fun refreshPlex() { viewModelScope.launch { plex.refresh() } }
+
+    fun setPlexResolved(keys: Map<String, String>) { viaPlex.value = keys }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val entries: Flow<List<WatchlistStore.Entry>> =
         playlistRepository.observeActiveId().flatMapLatest { _ ->
@@ -27,16 +41,33 @@ class WatchlistViewModel @Inject constructor(
     fun toggle(item: MediaItem) {
         viewModelScope.launch {
             val playlistId = scope()
+            val plexKey = viaPlex.value[item.key]
+            val isMovie = item.movieUuid != null
+            val live = store.observe(playlistId).first().any { it.key == item.key }
+            if (plexKey != null) {
+                // Listed because Plex has it: removing means taking it off Plex too.
+                if (live) store.remove(item.key, playlistId)
+                plex.set(false, item.title, item.year, isMovie, plexKey)
+                return@launch
+            }
             store.toggle(
                 WatchlistStore.Entry(
                     key = item.key, title = item.title, posterUrl = item.posterUrl, year = item.year,
-                    rating = item.rating, isMovie = item.movieUuid != null, playlistId = playlistId,
+                    rating = item.rating, isMovie = isMovie, playlistId = playlistId,
                 ),
             )
+            plex.set(!live, item.title, item.year, isMovie)
         }
     }
 
     fun remove(key: String) {
-        viewModelScope.launch { store.remove(key, scope()) }
+        viewModelScope.launch {
+            val playlistId = scope()
+            val entry = store.observe(playlistId).first().firstOrNull { it.key == key }
+            store.remove(key, playlistId)
+            val plexKey = viaPlex.value[key]
+            if (plexKey != null) plex.set(false, entry?.title.orEmpty(), entry?.year, entry?.isMovie ?: key.startsWith("m:"), plexKey)
+            else if (entry != null) plex.set(false, entry.title, entry.year, entry.isMovie)
+        }
     }
 }

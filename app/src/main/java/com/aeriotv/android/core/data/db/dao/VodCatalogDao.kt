@@ -40,7 +40,8 @@ interface VodCatalogDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(row: VodTitleEntity): Long
 
-    @Query("SELECT COUNT(*) FROM vod_title WHERE playlistKey = :playlistKey AND kind = :kind")
+    // Media server rows (MediaServerDao.SERVER_GENERATION) are not the playlist's.
+    @Query("SELECT COUNT(*) FROM vod_title WHERE playlistKey = :playlistKey AND kind = :kind AND generation <> 9223372036854775807")
     suspend fun count(playlistKey: String, kind: String): Int
 
     @Query("SELECT COUNT(*) FROM vod_title WHERE playlistKey = :playlistKey AND kind = :kind AND generation = :generation")
@@ -84,7 +85,7 @@ interface VodCatalogDao {
     /** Keyset page for the background TMDB art pass. */
     @Query(
         "SELECT id, artKey, title, year FROM vod_title WHERE playlistKey = :playlistKey AND kind = :kind " +
-            "AND id > :afterId ORDER BY id LIMIT :limit"
+            "AND id > :afterId AND generation <> 9223372036854775807 ORDER BY id LIMIT :limit"
     )
     suspend fun artPage(playlistKey: String, kind: String, afterId: Long, limit: Int): List<VodArtRow>
 

@@ -1,0 +1,17 @@
+{"pageInfo": {"pages": 1, "pageSize": 30, "results": 7, "page": 1}, "results": [
+  {"id": 1, "type": "movie", "status": 2, "createdAt": "2026-12-01T10:00:00.000Z",
+   "media": {"id": 100110, "tmdbId": 900110, "mediaType": "movie", "status": 2}, "seasons": []},
+  {"id": 2, "type": "movie", "status": 2,
+   "media": {"id": 100111, "tmdbId": 900111, "mediaType": "movie", "status": 3,
+     "downloadStatus": [{"size": 4000000000, "sizeLeft": 1500000000, "estimatedCompletionTime": "2026-12-19T12:00:00.000Z"}]},
+   "seasons": []},
+  {"id": 3, "type": "tv", "status": 2, "media": {"id": 100205, "tmdbId": 900205, "mediaType": "tv", "status": 2},
+   "seasons": [{"seasonNumber": 1, "status": 2}]},
+  {"id": 4, "type": "tv", "status": 2, "media": {"id": 100202, "tmdbId": 900202, "mediaType": "tv", "status": 4},
+   "seasons": [{"seasonNumber": 1, "status": 5}, {"seasonNumber": 2, "status": 5}]},
+  {"id": 5, "status": 3, "media": {"tmdbId": "900113", "mediaType": "movie", "status": 1}},
+  {"id": 6, "type": "music", "status": 2, "media": {"tmdbId": 1, "mediaType": "music", "status": 1}},
+  {"id": 7, "type": "movie", "media": {"tmdbId": 2, "mediaType": "movie", "status": 1}},
+  {"id": 8, "type": "movie", "status": 2},
+  {"id": 9, "type": "movie", "status": 2, "media": {"mediaType": "movie", "status": 1}}
+]}

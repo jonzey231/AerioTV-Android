@@ -49,6 +49,8 @@ enum class DsyncKey(
     TmdbKey("tmdbKey", null),
     /** DVR recording resume points: see [RecProgressRow]. Gated by the Watch Progress toggle. */
     RecProgress("recProgress", SyncCategory.WatchProgress),
+    /** Plex and Seerr setup, plus each profile's own Plex sign-in: see [com.aeriotv.android.core.media.share.SharedSetup]. */
+    MediaServers("mediaServers", null),
     ;
 
     val wire: String get() = PREFIX + suffix
@@ -879,6 +881,7 @@ object DsyncGate {
     /** Keys merged row by row with the server copy when this device has an unsent change. */
     val ROW_MERGE_KEYS = setOf(
         DsyncKey.Favorites, DsyncKey.Recents, DsyncKey.Progress, DsyncKey.Collections, DsyncKey.Reminders, DsyncKey.RecProgress,
+        DsyncKey.MediaServers,
     )
 
     /** Reminders union by identity (channelId, start); local row first. */
@@ -1122,7 +1125,7 @@ object DsyncCoexistence {
      * (DriveFileMappingTest), never falls through to a default.
      */
     fun driveFileFor(key: DsyncKey): SyncCategory? = when (key) {
-        DsyncKey.Profiles, DsyncKey.TmdbKey -> null
+        DsyncKey.Profiles, DsyncKey.TmdbKey, DsyncKey.MediaServers -> null
         DsyncKey.RemoteMap, DsyncKey.RadioDefault -> SyncCategory.Preferences
         // Recording rows already ride the Drive Watch Progress file.
         DsyncKey.RecProgress -> SyncCategory.WatchProgress

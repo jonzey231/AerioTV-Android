@@ -1,0 +1,11 @@
+{"MediaContainer": {"size": 5, "Metadata": [
+  {"ratingKey": "20202", "type": "episode", "title": "Episode 2", "index": 2, "parentIndex": 2,
+   "grandparentRatingKey": "201", "grandparentTitle": "Prairie Doctors", "Media": [{"Part": [{"key": "/library/parts/20202/file.mp4"}]}]},
+  {"ratingKey": "20101", "type": "episode", "title": "Episode 1", "index": 1, "parentIndex": 1, "viewCount": 1,
+   "grandparentRatingKey": "201", "grandparentTitle": "Prairie Doctors", "Media": [{"Part": [{"key": "/library/parts/20101/file.mp4"}]}]},
+  {"ratingKey": "201", "type": "show", "title": "Prairie Doctors"},
+  {"ratingKey": "20201", "type": "episode", "title": "Episode 1", "index": 1, "parentIndex": 2, "viewOffset": 900000,
+   "grandparentRatingKey": "201", "grandparentTitle": "Prairie Doctors", "Media": [{"Part": [{"key": "/library/parts/20201/file.mp4"}]}]},
+  {"ratingKey": "20102", "type": "episode", "title": "Episode 2", "index": "2", "parentIndex": "1", "viewCount": 1,
+   "grandparentRatingKey": "201", "grandparentTitle": "Prairie Doctors", "Media": [{"Part": [{"key": "/library/parts/20102/file.mp4"}]}]}
+]}}

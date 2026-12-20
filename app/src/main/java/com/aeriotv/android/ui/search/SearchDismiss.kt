@@ -52,12 +52,16 @@ object SearchDismissSignal {
  * from a search result returns to the same field, query, and results. Its
  * field has no auto-focus effect, so the keyboard does not come back.
  *
+ * [keepOnDispose] (Movies / TV Shows library): composition teardown (a
+ * detail route pushed on top) leaves the search state alone.
+ *
  * Safe to host unconditionally: it does nothing while [searchActive] is false.
  */
 @Composable
 fun CloseSearchOnLeave(
     searchActive: Boolean,
     keepOnPlayer: Boolean = false,
+    keepOnDispose: Boolean = false,
     onClose: () -> Unit,
 ) {
     val tabActive = LocalTabIsActive.current
@@ -97,6 +101,10 @@ fun CloseSearchOnLeave(
         onDispose {
             if (active) {
                 keyboard?.hide()
+                // keepOnDispose: a detail route pushed over this tab disposes
+                // it; the caller's rememberSaveable state must survive so BACK
+                // returns to the same query and results.
+                if (keepOnDispose) return@onDispose
                 // keepOnPlayer: a player route covering this surface keeps
                 // the search (the caller restores it with rememberSaveable).
                 val coveredByPlayer = keepOnPlayer && SearchDismissSignal.serial != baseSerial

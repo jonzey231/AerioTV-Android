@@ -425,11 +425,24 @@ fun MainScaffold(
     val moviesDenied = capsPlaylist?.dispatcharrCanViewVod() == false
     val seriesDenied = capsPlaylist?.dispatcharrCanViewSeries() == false
     val vodSourceOk = activePlaylistVodEnabled && !onDemandState.unsupportedSource
-    val hasMoviesContent = vodSourceOk && !moviesDenied &&
+    // Titles only the media server has keep a tab on screen even without a playlist catalog.
+    val serverTitles by hiltViewModel<com.aeriotv.android.feature.mediaserver.ServerTitlesViewModel>()
+        .has.collectAsStateWithLifecycle()
+    val hasMoviesContent = serverTitles.first || vodSourceOk && !moviesDenied &&
         (onDemandState.hasMovies || onDemandState.isLoading || onDemandState.hasDeferredXtreamContent)
-    val hasSeriesContent = vodSourceOk && !seriesDenied &&
+    val hasSeriesContent = serverTitles.second || vodSourceOk && !seriesDenied &&
         (onDemandState.hasSeries || onDemandState.isLoadingSeries || onDemandState.hasDeferredXtreamContent)
-    val stickyTabs = remember(capsPlaylist?.id ?: state.playlist?.id) { mutableSetOf<AppTab>() }
+    // Saved across the MAIN route being disposed (a detail screen pushed on
+    // top): a fresh empty set made Movies / TV Shows vanish for the first
+    // frames after BACK, bouncing the selection to Live TV and closing the
+    // tab's open search.
+    val stickyTabs = androidx.compose.runtime.saveable.rememberSaveable(
+        capsPlaylist?.id ?: state.playlist?.id,
+        saver = androidx.compose.runtime.saveable.listSaver(
+            save = { it.map { t -> t.name } },
+            restore = { names -> names.mapNotNull { n -> AppTab.entries.firstOrNull { it.name == n } }.toMutableSet() },
+        ),
+    ) { mutableSetOf<AppTab>() }
     val tabs = run {
         val live = visibleTabs(
             // Phone/tablet: Favorites is a pinned Live TV group, not a tab (Apple parity).
@@ -443,7 +456,12 @@ fun MainScaffold(
         )
         stickyTabs += live
         stickyTabs -= AppTab.Favorites
-        if (!vodSourceOk) { stickyTabs -= AppTab.OnDemand; stickyTabs -= AppTab.Movies; stickyTabs -= AppTab.TVShows }
+        // Titles only the media server has keep their tab when the playlist has no On Demand.
+        if (!vodSourceOk) {
+            stickyTabs -= AppTab.OnDemand
+            if (!serverTitles.first) stickyTabs -= AppTab.Movies
+            if (!serverTitles.second) stickyTabs -= AppTab.TVShows
+        }
         // A DENIED capability verdict is a real state change, not the transient
         // "empty list / still loading" the sticky rule exists to absorb, so it
         // retires the tab even after it has been shown. This is the dvr_access
@@ -452,8 +470,8 @@ fun MainScaffold(
         // pinned for the session once the verdict arrived. Local recordings
         // still win over a server denial.
         if (dvrDenied && !hasLocalDvrContent) stickyTabs -= AppTab.DVR
-        if (moviesDenied) stickyTabs -= AppTab.Movies
-        if (seriesDenied) stickyTabs -= AppTab.TVShows
+        if (moviesDenied && !serverTitles.first) stickyTabs -= AppTab.Movies
+        if (seriesDenied && !serverTitles.second) stickyTabs -= AppTab.TVShows
         if (moviesDenied && seriesDenied) stickyTabs -= AppTab.OnDemand
         visibleTabs(
             hasFavorites = AppTab.Favorites in stickyTabs,
@@ -2699,6 +2717,7 @@ private fun MainTabContent(
                     onEpisodeResumeFromStart = onEpisodeResumeFromStart,
                 )
             }
+            AppTab.Discover -> Unit // Its rows are on the Movies and TV Shows tabs now.
             AppTab.OnDemand -> {
     OnDemandTabContent(
                     onMovieClick = { movie -> onMovieClick(movie.uuid) },
@@ -3677,6 +3696,8 @@ private fun SettingsTabContent(
             SettingsSection.Player -> PlayerSettingsScreen(onBack = { nav.pop() })
             SettingsSection.MoviesAndTvShows ->
                 MoviesAndTvShowsSettingsScreen(onBack = { nav.pop() })
+            SettingsSection.MediaServer ->
+                com.aeriotv.android.feature.mediaserver.MediaServerSettingsScreen(onBack = { nav.pop() })
             SettingsSection.Appearance -> AppearanceSettingsScreen(onBack = { nav.pop() })
             SettingsSection.General -> GeneralSettingsScreen(onBack = { nav.pop() })
             SettingsSection.RemoteControl ->

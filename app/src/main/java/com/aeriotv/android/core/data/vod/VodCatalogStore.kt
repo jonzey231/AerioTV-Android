@@ -1,5 +1,7 @@
 package com.aeriotv.android.core.data.vod
 
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import android.database.Cursor
 import android.util.Log
 import androidx.room.withTransaction
@@ -40,6 +42,7 @@ import javax.inject.Singleton
 @Singleton
 class VodCatalogStore @Inject constructor(
     private val db: AerioDatabase,
+    private val collectionCache: CollectionCache,
 ) {
     private val dao = db.vodCatalogDao()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
@@ -101,7 +104,7 @@ class VodCatalogStore @Inject constructor(
         return VodTitleEntity(
             playlistKey = playlistKey, kind = KIND_MOVIE, itemKey = m.uuid,
             title = item.title, sortKey = item.sortKey, bucket = item.bucket.toString(),
-            year = m.year, rating = m.rating, ratingValue = item.ratingValue, posterUrl = m.posterUrl,
+            year = m.year ?: com.aeriotv.android.feature.movies.yearInTitle(m.displayName), rating = m.rating, ratingValue = item.ratingValue, posterUrl = m.posterUrl,
             category = m.categoryName, tmdbId = m.tmdbId?.takeIf { it.isNotBlank() },
             normTitle = normalizeVodTitle(m.displayName), cleanTitle = cleanArtTitle(m.displayName),
             artKey = item.artKey,
@@ -117,7 +120,7 @@ class VodCatalogStore @Inject constructor(
         return VodTitleEntity(
             playlistKey = playlistKey, kind = KIND_SERIES, itemKey = s.id.toString(),
             title = item.title, sortKey = item.sortKey, bucket = item.bucket.toString(),
-            year = s.year, rating = s.rating, ratingValue = item.ratingValue, posterUrl = s.posterUrl,
+            year = s.year ?: com.aeriotv.android.feature.movies.yearInTitle(s.name), rating = s.rating, ratingValue = item.ratingValue, posterUrl = s.posterUrl,
             category = s.categoryName, tmdbId = s.tmdbId?.takeIf { it.isNotBlank() },
             normTitle = normalizeVodTitle(s.displayName), cleanTitle = cleanArtTitle(s.displayName),
             artKey = item.artKey,
@@ -509,13 +512,7 @@ class VodCatalogStore @Inject constructor(
             args.addAll(groups)
         }
         if (!onlyHidden && q.genre != null) { where.append(" AND category = ?"); args += q.genre }
-        val order = when (q.sort) {
-            MediaSortOrder.TitleAZ -> "sortKey ASC, title ASC"
-            MediaSortOrder.TitleZA -> "sortKey DESC, title ASC"
-            MediaSortOrder.YearNewest -> "(year IS NULL) ASC, year DESC, sortKey ASC"
-            MediaSortOrder.YearOldest -> "(year IS NULL) ASC, year ASC, sortKey ASC"
-            MediaSortOrder.RatingHighest -> "COALESCE(ratingValue, -1.0) DESC, sortKey ASC"
-        }
+        val order = orderSql(q.sort)
         // unicode(bucket): the bucket letter as an int, so the index walk
         // allocates no String per row (40k titles at launch, 2026-10-27).
         val sql = "SELECT id, unicode(bucket)" + (if (bindHidden) "" else ", itemKey") +
@@ -526,6 +523,8 @@ class VodCatalogStore @Inject constructor(
         var n = 0
         db.openHelper.readableDatabase.query(SimpleSQLiteQuery(sql, args.toTypedArray())).use { c ->
             while (c.moveToNext()) {
+                // A query nobody waits for must stop: it holds one of the two connections.
+                if (n and 1023 == 0) ensureActive()
                 if (hiddenSet != null) {
                     val hidden = c.getString(2) in hiddenSet
                     if (hidden != onlyHidden) continue
@@ -543,6 +542,298 @@ class VodCatalogStore @Inject constructor(
     }
 
     private fun placeholders(n: Int) = List(n) { "?" }.joinToString(",")
+
+    private fun orderSql(sort: MediaSortOrder): String = when (sort) {
+        MediaSortOrder.TitleAZ -> "sortKey ASC, title ASC"
+        MediaSortOrder.TitleZA -> "sortKey DESC, title ASC"
+        MediaSortOrder.YearNewest -> "(year IS NULL) ASC, year DESC, sortKey ASC"
+        MediaSortOrder.YearOldest -> "(year IS NULL) ASC, year ASC, sortKey ASC"
+        MediaSortOrder.RatingHighest -> "COALESCE(ratingValue, -1.0) DESC, sortKey ASC"
+    }
+
+    // ---- Seasonal collections
+
+    /** A keyword filter over the whole stored library (see SeasonalCollection). */
+    data class CollectionQuery(
+        val playlistKey: String,
+        val kind: String,
+        val titleWords: List<String>,
+        val categoryWords: List<String>,
+        val hiddenGroups: Set<String>,
+        val hiddenTitleKeys: Set<String>,
+        val sort: MediaSortOrder,
+        /** TMDB ids tagged with the collection's keyword; empty when TMDB is off. */
+        val tmdbIds: Set<String> = emptySet(),
+        /** Unambiguous title words that count even without a TMDB tag. */
+        val strongWords: List<String> = emptyList(),
+        /**
+         * With TMDB ids, also match group and title words. That pass reads every row of the
+         * kind (a minute or more on a TV with a big library), so the page asks without it
+         * first and adds it after.
+         */
+        val words: Boolean = true,
+    )
+
+    /**
+     * Titles whose name holds one of [CollectionQuery.titleWords] as a whole
+     * word, or whose group name contains one of the category words. SQL does
+     * the cheap LIKE prefilter and the sort; the cursor loop applies the word
+     * boundary check, so only ids and rail buckets are kept (same shape as
+     * [buildLibrary]). Call off main.
+     */
+    suspend fun buildCollection(q: CollectionQuery): VodWindowList = withContext(Dispatchers.IO) {
+        if (q.titleWords.isEmpty() && q.categoryWords.isEmpty()) return@withContext VodWindowList.empty(this@VodCatalogStore)
+        val titleRegex = Regex(
+            "\\b(?:" + q.titleWords.joinToString("|") { Regex.escape(it) } + ")s?\\b",
+            RegexOption.IGNORE_CASE,
+        )
+        val useTmdb = q.tmdbIds.isNotEmpty()
+        val strongRegex = if (q.strongWords.isEmpty()) null else Regex(
+            "\\b(?:" + q.strongWords.joinToString("|") { Regex.escape(it) } + ")s?\\b",
+            RegexOption.IGNORE_CASE,
+        )
+        val kindPrefix0 = q.kind + ":"
+        if (useTmdb) {
+            val hidden = q.hiddenTitleKeys.asSequence()
+                .filter { it.startsWith(kindPrefix0) }.map { it.removePrefix(kindPrefix0) }.toHashSet()
+            // A built collection is kept until the catalog changes (its size or newest row).
+            val key = collectionKey(q)
+            collectionCache.get(key)?.let { hit ->
+                val list = VodWindowList(this@VodCatalogStore, q.playlistKey, q.kind, hit.ids, hit.buckets)
+                loadWindow(list.ids, 0)
+                android.util.Log.d("VodCatalogStore", "collection from cache: ${hit.ids.size}")
+                return@withContext list
+            }
+            val list = indexedCollection(q, strongRegex, hidden)
+            collectionCache.put(key, CollectionCache.Built(list.ids, list.bucketsArray()))
+            return@withContext list
+        }
+        val args = ArrayList<Any?>()
+        val where = StringBuilder("playlistKey = ? AND kind = ?")
+        args += q.playlistKey; args += q.kind
+        // With TMDB ids the match is a lookup by tmdbId, which SQL cannot
+        // prefilter past the bind limit, so the whole kind is scanned (same
+        // cost as [buildLibrary]); without them the LIKE prefilter applies.
+        if (!useTmdb) {
+            val likes = ArrayList<String>()
+            for (w in q.titleWords) { likes += "title LIKE ? ESCAPE '\\'"; args += "%" + escapeLike(w) + "%" }
+            for (w in q.categoryWords) { likes += "category LIKE ? ESCAPE '\\'"; args += "%" + escapeLike(w) + "%" }
+            where.append(" AND (").append(likes.joinToString(" OR ")).append(")")
+        }
+        if (q.hiddenGroups.isNotEmpty()) {
+            val groups = q.hiddenGroups.take(MAX_BIND - args.size - 1)
+            where.append(" AND (category IS NULL OR category NOT IN (").append(placeholders(groups.size)).append("))")
+            args.addAll(groups)
+        }
+        val kindPrefix = q.kind + ":"
+        val hiddenItemKeys = q.hiddenTitleKeys.asSequence()
+            .filter { it.startsWith(kindPrefix) }.map { it.removePrefix(kindPrefix) }.toHashSet()
+        val sql = "SELECT id, unicode(bucket), title, category, itemKey, tmdbId FROM vod_title WHERE $where ORDER BY ${orderSql(q.sort)}"
+        val started = android.os.SystemClock.elapsedRealtime()
+        var ids = LongArray(256)
+        var buckets = CharArray(256)
+        var n = 0
+        var scanned = 0
+        db.openHelper.readableDatabase.query(SimpleSQLiteQuery(sql, args.toTypedArray())).use { c ->
+            while (c.moveToNext()) {
+                // Leaving the page cancels this, but the cursor does not know; without this
+                // check a whole-kind scan keeps a connection for minutes on a slow TV.
+                if (++scanned and 255 == 0) ensureActive()
+                if (c.getString(4) in hiddenItemKeys) continue
+                val title = c.getString(2) ?: ""
+                val category = if (c.isNull(3)) null else c.getString(3)
+                val inCategory = category != null && q.categoryWords.any { category.contains(it, ignoreCase = true) }
+                val hit = if (useTmdb) {
+                    val tmdb = if (c.isNull(5)) "" else c.getString(5)
+                    (tmdb.isNotEmpty() && tmdb in q.tmdbIds) || inCategory ||
+                        (strongRegex != null && strongRegex.containsMatchIn(title))
+                } else {
+                    titleRegex.containsMatchIn(title) || inCategory
+                }
+                if (!hit) continue
+                if (n == ids.size) { ids = ids.copyOf(n * 2); buckets = buckets.copyOf(n * 2) }
+                ids[n] = c.getLong(0)
+                buckets[n] = if (c.isNull(1)) '#' else c.getInt(1).toChar()
+                n++
+            }
+        }
+        val list = VodWindowList(this@VodCatalogStore, q.playlistKey, q.kind, ids.copyOf(n), buckets.copyOf(n))
+        loadWindow(list.ids, 0)
+        android.util.Log.d("VodCatalogStore", "collection built: $n of $scanned in ${android.os.SystemClock.elapsedRealtime() - started} ms (tmdb=$useTmdb)")
+        list
+    }
+
+    /**
+     * The collection through the tmdbId index: the tagged ids, plus titles whose group or name
+     * holds one of the collection's words, then their rows by primary key, sorted here. Reading
+     * the whole movie table instead took minutes on a TV with 130,000 movies.
+     */
+    private suspend fun indexedCollection(
+        q: CollectionQuery,
+        strongRegex: Regex?,
+        hiddenItemKeys: Set<String>,
+    ): VodWindowList {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val db = db.openHelper.readableDatabase
+        val matched = LinkedHashSet<Long>()
+        for (chunk in q.tmdbIds.filter { it.isNotBlank() }.chunked(MAX_BIND - 2)) {
+            coroutineContext.ensureActive()
+            val sql = "SELECT id FROM vod_title WHERE playlistKey = ? AND kind = ? AND tmdbId IN (${placeholders(chunk.size)})"
+            db.query(SimpleSQLiteQuery(sql, arrayOf<Any?>(q.playlistKey, q.kind, *chunk.toTypedArray()))).use { c ->
+                while (c.moveToNext()) matched += c.getLong(0)
+            }
+        }
+        val byTmdb = matched.size
+        val tTmdb = android.os.SystemClock.elapsedRealtime() - started
+        // Title words through the cleanTitle index, which holds only the cleaned titles (and the
+        // row id), so SQLite never reads the rows themselves: each row also carries the title's
+        // full details, and reading 130,000 of those took minutes on a TV.
+        var byTitle = 0
+        // The title match is the slow step (4 to 5 s on a TV with 130,000 movies) and depends only
+        // on the catalog and the words, so it is kept on its own: a rebuild for a few more tagged
+        // titles then skips it.
+        val titleKey = "title|" + catalogStamp(q) + "|" + q.strongWords.joinToString(",")
+        val titleHit = if (strongRegex != null && q.strongWords.isNotEmpty()) collectionCache.get(titleKey) else null
+        if (titleHit != null) {
+            titleHit.ids.forEach { if (matched.add(it)) byTitle++ }
+        } else if (strongRegex != null && q.strongWords.isNotEmpty()) {
+            coroutineContext.ensureActive()
+            val found = ArrayList<Long>()
+            val likes = q.strongWords.joinToString(" OR ") { "cleanTitle LIKE ? ESCAPE '\\'" }
+            val args = arrayOf<Any?>(q.playlistKey, q.kind, *q.strongWords.map { "%" + escapeLike(it) + "%" }.toTypedArray())
+            suspend fun run(hint: String) = db.query(SimpleSQLiteQuery(
+                "SELECT id, cleanTitle FROM vod_title $hint WHERE playlistKey = ? AND kind = ? AND ($likes)", args,
+            )).use { c ->
+                var scanned = 0
+                while (c.moveToNext()) {
+                    if (++scanned and 255 == 0) coroutineContext.ensureActive()
+                    if (strongRegex.containsMatchIn(c.getString(1) ?: "")) found += c.getLong(0)
+                }
+            }
+            runCatching { run("INDEXED BY index_vod_title_playlistKey_kind_cleanTitle") }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; found.clear(); run("") }
+            found.forEach { if (matched.add(it)) byTitle++ }
+            collectionCache.put(titleKey, CollectionCache.Built(found.toLongArray(), CharArray(found.size)))
+        }
+        val tTitle = android.os.SystemClock.elapsedRealtime() - started
+        // Group words: the group is only in the rows, so this reads every one. Only asked for
+        // when there are no TMDB tags.
+        var byGroup = 0
+        if (q.words && q.categoryWords.isNotEmpty()) {
+            coroutineContext.ensureActive()
+            val likes = q.categoryWords.joinToString(" OR ") { "category LIKE ? ESCAPE '\\'" }
+            val args = arrayOf<Any?>(q.playlistKey, q.kind, *q.categoryWords.map { "%" + escapeLike(it) + "%" }.toTypedArray())
+            db.query(SimpleSQLiteQuery("SELECT id, category FROM vod_title WHERE playlistKey = ? AND kind = ? AND ($likes)", args)).use { c ->
+                var scanned = 0
+                while (c.moveToNext()) {
+                    if (++scanned and 255 == 0) coroutineContext.ensureActive()
+                    val category = c.getString(1) ?: continue
+                    if (q.categoryWords.any { category.contains(it, ignoreCase = true) } && matched.add(c.getLong(0))) byGroup++
+                }
+            }
+        }
+        // The matches can be thousands (a large library holds several copies of a title), more
+        // than one query may bind, so their rows are read by primary key in chunks and sorted
+        // here, in the same order orderSql gives.
+        val tGroup = android.os.SystemClock.elapsedRealtime() - started
+        val rows = ArrayList<CollectionRow>(matched.size)
+        for (chunk in matched.chunked(MAX_BIND)) {
+            coroutineContext.ensureActive()
+            val sql = "SELECT id, unicode(bucket), itemKey, category, sortKey, title, year, ratingValue FROM vod_title WHERE id IN (${placeholders(chunk.size)})"
+            db.query(SimpleSQLiteQuery(sql, chunk.toTypedArray<Any?>())).use { c ->
+                while (c.moveToNext()) {
+                    if (c.getString(2) in hiddenItemKeys) continue
+                    val category = if (c.isNull(3)) null else c.getString(3)
+                    if (category != null && category in q.hiddenGroups) continue
+                    rows += CollectionRow(
+                        id = c.getLong(0),
+                        bucket = if (c.isNull(1)) '#' else c.getInt(1).toChar(),
+                        sortKey = c.getString(4) ?: "",
+                        title = c.getString(5) ?: "",
+                        year = if (c.isNull(6)) null else c.getInt(6),
+                        rating = if (c.isNull(7)) null else c.getDouble(7),
+                    )
+                }
+            }
+        }
+        val tRows = android.os.SystemClock.elapsedRealtime() - started
+        rows.sortWith(collectionOrder(q.sort))
+        val ids = LongArray(rows.size) { rows[it].id }
+        val buckets = CharArray(rows.size) { rows[it].bucket }
+        val list = VodWindowList(this, q.playlistKey, q.kind, ids, buckets)
+        val tSort = android.os.SystemClock.elapsedRealtime() - started
+        loadWindow(list.ids, 0)
+        android.util.Log.d("VodCatalogStore", "collection phases ms: tmdb=$tTmdb title=$tTitle group=$tGroup rows=$tRows sort=$tSort window=${android.os.SystemClock.elapsedRealtime() - started}")
+        android.util.Log.d("VodCatalogStore", "collection built: ${ids.size} shown; found tmdb=$byTmdb title=$byTitle${if (titleHit != null) " (cached)" else ""} group=$byGroup (groups ${if (q.words) "read" else "skipped"}) in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+        return list
+    }
+
+    /** The catalog's playlist, kind, size and newest row: any import changes it. */
+    private fun catalogStamp(q: CollectionQuery): String {
+        var size = 0L
+        var newest = 0L
+        db.openHelper.readableDatabase.query(
+            SimpleSQLiteQuery("SELECT COUNT(*), MAX(id) FROM vod_title WHERE playlistKey = ? AND kind = ?", arrayOf<Any?>(q.playlistKey, q.kind)),
+        ).use { c -> if (c.moveToFirst()) { size = c.getLong(0); newest = c.getLong(1) } }
+        return listOf(q.playlistKey, q.kind, size, newest).joinToString("|")
+    }
+
+    private fun collectionKey(q: CollectionQuery): String {
+        return listOf(
+            catalogStamp(q), q.sort.name, q.words,
+            q.tmdbIds.sorted().hashCode(), q.strongWords, q.categoryWords,
+            q.hiddenGroups.sorted().hashCode(), q.hiddenTitleKeys.sorted().hashCode(),
+        ).joinToString("|")
+    }
+
+    private class CollectionRow(
+        val id: Long, val bucket: Char, val sortKey: String, val title: String, val year: Int?, val rating: Double?,
+    )
+
+    /** [orderSql] for rows already read, so a sorted collection matches the library's order. */
+    private fun collectionOrder(sort: MediaSortOrder): Comparator<CollectionRow> {
+        val byKey = compareBy<CollectionRow> { it.sortKey }
+        return when (sort) {
+            MediaSortOrder.TitleAZ -> byKey.thenBy { it.title }
+            MediaSortOrder.TitleZA -> compareByDescending<CollectionRow> { it.sortKey }.thenBy { it.title }
+            MediaSortOrder.YearNewest -> compareBy<CollectionRow> { it.year == null }.thenByDescending { it.year }.then(byKey)
+            MediaSortOrder.YearOldest -> compareBy<CollectionRow> { it.year == null }.thenBy { it.year }.then(byKey)
+            MediaSortOrder.RatingHighest -> compareByDescending<CollectionRow> { it.rating ?: -1.0 }.then(byKey)
+        }
+    }
+
+    // ---- Recommendations helpers
+
+    private fun queryItems(sql: String, args: List<Any?>): List<MediaItem> {
+        val out = ArrayList<MediaItem>()
+        db.openHelper.readableDatabase.query(SimpleSQLiteQuery(sql, args.toTypedArray())).use { c ->
+            while (c.moveToNext()) out += rowItem(c)
+        }
+        return out
+    }
+
+    /** The stored rows for [itemKeys] (movie uuids / series ids as text). */
+    suspend fun itemsByKeys(playlistKey: String, kind: String, itemKeys: Collection<String>): List<MediaItem> =
+        withContext(Dispatchers.IO) {
+            val out = ArrayList<MediaItem>()
+            for (chunk in itemKeys.filter { it.isNotBlank() }.distinct().chunked(MAX_BIND - 2)) {
+                val sql = "SELECT id, itemKey, kind, title, year, rating, posterUrl, category FROM vod_title " +
+                    "WHERE playlistKey = ? AND kind = ? AND itemKey IN (" + placeholders(chunk.size) + ")"
+                out += queryItems(sql, listOf(playlistKey, kind) + chunk)
+            }
+            out
+        }
+
+    /** Best-rated titles in the given provider groups: the no-TMDB recommender's pool. */
+    suspend fun topRatedInCategories(playlistKey: String, kind: String, categories: Collection<String>, limit: Int): List<MediaItem> =
+        withContext(Dispatchers.IO) {
+            val cats = categories.filter { it.isNotBlank() }.distinct().take(MAX_BIND - 3)
+            if (cats.isEmpty()) return@withContext emptyList()
+            val sql = "SELECT id, itemKey, kind, title, year, rating, posterUrl, category FROM vod_title " +
+                "WHERE playlistKey = ? AND kind = ? AND category IN (" + placeholders(cats.size) + ") " +
+                "ORDER BY COALESCE(ratingValue, -1.0) DESC, (year IS NULL) ASC, year DESC LIMIT ?"
+            queryItems(sql, listOf(playlistKey, kind) + cats + limit)
+        }
 
     // Row cache shared by every window list, keyed by the stable row id, so a
     // rebuilt list (a new sort, a progressive sweep publish) reuses the rows
@@ -695,6 +986,9 @@ class VodWindowList internal constructor(
 
     /** First index whose rail bucket is [letter], or -1. No row reads. */
     fun indexOfLetter(letter: Char): Int = buckets.indexOf(letter)
+
+    /** The rail letters in order, for [CollectionCache]. */
+    internal fun bucketsArray(): CharArray = buckets
 
     /** Index of the title with MediaItem key [key], or -1. */
     fun indexOfKey(key: Any): Int = (key as? String)?.let { store.indexOfKey(this, it) } ?: -1

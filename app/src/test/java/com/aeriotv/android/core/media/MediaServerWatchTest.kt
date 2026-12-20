@@ -1,0 +1,374 @@
+package com.aeriotv.android.core.media
+
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import com.aeriotv.android.core.data.db.dao.MediaServerDao
+import com.aeriotv.android.core.data.db.entity.MediaServerItemEntity
+import com.aeriotv.android.core.data.db.entity.WatchProgressEntity
+import com.aeriotv.android.core.media.state.PendingReports
+import com.aeriotv.android.core.media.testing.FakeSession
+import com.aeriotv.android.core.media.testing.FakeSession.Timeline
+import com.aeriotv.android.core.media.testing.MediaTesting
+import com.aeriotv.android.core.media.testing.MediaTesting.foreground
+import com.aeriotv.android.core.media.testing.MediaTesting.activateProfile
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MediaServerWatchTest {
+    private val clock = MediaTesting.Clock()
+    private val setup = MutableStateFlow<PlexSetup?>(PlexSetup("acct", "n", false, MediaTesting.server(), null))
+    private var pending = emptyList<PendingReports.Report>()
+    private var reportsPlaylist = true
+    private var session: FakeSession? = FakeSession()
+    private var sessionCalls = 0
+
+    private val store = mockk<MediaServerStore> {
+        every { plex } returns setup
+        coEvery { pendingReports() } answers { pending }
+        coEvery { updatePending(any()) } answers { pending = firstArg<(List<PendingReports.Report>) -> List<PendingReports.Report>>()(pending) }
+        coEvery { reportsPlaylistWatch() } answers { reportsPlaylist }
+    }
+    private val repository = mockk<MediaServerRepository> {
+        every { store } returns this@MediaServerWatchTest.store
+        coEvery { session(any()) } answers { sessionCalls++; session }
+    }
+    private var connected = true
+    private val links = HashMap<Pair<String, String>, String>()
+    private val library = mockk<MediaServerLibrary> {
+        every { connected } answers { this@MediaServerWatchTest.connected }
+        coEvery { ratingKeyFor(any(), any()) } answers { links[firstArg<String>() to secondArg<String>()] }
+        coEvery { resolveCopy(any(), any(), any()) } answers { links[firstArg<String>() to secondArg<String>()] }
+    }
+    private val rows = HashMap<String, MediaServerItemEntity>()
+    private val dao = mockk<MediaServerDao> {
+        coEvery { item(any()) } answers { rows[firstArg()] }
+    }
+    private val owner = object : LifecycleOwner {
+        val registry = LifecycleRegistry.createUnsafe(this)
+        override val lifecycle: Lifecycle get() = registry
+    }
+
+    @Before fun setUp() {
+        MediaTesting.resetGlobals()
+        MediaScope.setPerProfile(false)
+    }
+
+    @After fun tearDown() = MediaTesting.resetGlobals()
+
+    private fun TestScope.watch() =
+        MediaServerWatch(repository, library, dao, foreground(), clock) { owner.registry }
+
+    private fun row(key: String, durationMs: Long = 6_000_000, offsetMs: Long = 0, seenSec: Long = 0) =
+        MediaServerItemEntity(key, "m", "T", null, null, null, durationMs, offsetMs, 0, seenSec).also { rows[key] = it }
+
+    // Server titles
+
+    @Test fun aServerTitleReportsPlayingEveryTenSeconds() = runTest {
+        val w = watch()
+        val id = w.opening("42", 0, 6_000_000)
+        assertEquals("plex://42", id)
+        w.progress(id, 1_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        clock.advance(9_999)
+        w.progress(id, 2_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        clock.advance(1)
+        w.progress(id, 3_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        assertEquals(listOf(Timeline("42", "playing", 1_000, 6_000_000), Timeline("42", "playing", 3_000, 6_000_000)), session!!.timelines)
+    }
+
+    @Test fun passingNinetyPercentMarksItWatchedOnce() = runTest {
+        val w = watch()
+        val id = w.opening("42", 0, 1_000)
+        w.progress(id, 950, 1_000, null, 0, 0); advanceUntilIdle()
+        clock.advance(20_000)
+        w.progress(id, 990, 1_000, null, 0, 0); advanceUntilIdle()
+        assertEquals(listOf("42" to true), session!!.marks)
+        assertTrue("a watched title is not sent a resume point", session!!.timelines.isEmpty())
+    }
+
+    @Test fun stoppingSendsThePositionAndForgetsTheTitle() = runTest {
+        val w = watch()
+        val id = w.opening("42", 0, 6_000_000)
+        w.stopped(id, 0, 6_000_000)
+        w.stopped(id, 60_000, 6_000_000); advanceUntilIdle()
+        assertEquals(listOf(Timeline("42", "stopped", 60_000, 6_000_000)), session!!.timelines)
+        w.stopped(id, 70_000, 6_000_000); advanceUntilIdle()
+        assertEquals("a second stop has no title to report", 1, session!!.timelines.size)
+    }
+
+    @Test fun stoppingAWatchedTitleSendsNoPosition() = runTest {
+        val w = watch()
+        val id = w.opening("42", 0, 1_000)
+        w.stopped(id, 950, 1_000); advanceUntilIdle()
+        assertTrue(session!!.timelines.isEmpty())
+    }
+
+    @Test fun noPositionIsNotAReport() = runTest {
+        val w = watch()
+        val id = w.opening("42", 0, 1_000)
+        w.progress(id, 0, 1_000, null, 0, 0)
+        w.progress(id, 10, 0, null, 0, 0); advanceUntilIdle()
+        assertEquals(0, sessionCalls)
+    }
+
+    @Test fun resumeOfAServerTitleIsWhereTheServerSaid() = runTest {
+        val w = watch()
+        val id = w.opening("42", 120_000, 6_000_000)
+        val resumed = w.resume(id, null)!!
+        assertEquals(120_000, resumed.positionMs)
+        assertEquals(6_000_000, resumed.durationMs)
+        w.opening("43", 0, 6_000_000)
+        assertNull("from the start", w.resume("plex://43", null))
+        w.progress(id, 300_000, 6_000_000, null, 0, 0)
+        assertEquals("the latest position this playback reached", 300_000, w.resume(id, null)!!.positionMs)
+    }
+
+    // Held reports
+
+    @Test fun aReportTheServerMissedIsHeldAndSentWhenItIsBack() = runTest {
+        val w = watch()
+        val id = w.opening("42", 0, 6_000_000)
+        session = null
+        w.stopped(id, 60_000, 6_000_000); advanceUntilIdle()
+        assertEquals(1, pending.size)
+        assertEquals("42", pending.single().ratingKey)
+
+        session = FakeSession().apply { items["42"] = FakeSession.movie("42", "T", seenSec = 0) }
+        clock.advance(1_000)
+        w.opening("7", 0, 6_000_000)
+        w.stopped("plex://7", 5_000, 6_000_000); advanceUntilIdle()
+        assertTrue(pending.isEmpty())
+        assertEquals(listOf(Timeline("7", "stopped", 5_000, 6_000_000), Timeline("42", "stopped", 60_000, 6_000_000)), session!!.timelines)
+    }
+
+    @Test fun aRefusedReportIsHeldToo() = runTest {
+        val w = watch()
+        session!!.accepts = false
+        val id = w.opening("42", 0, 1_000)
+        w.progress(id, 950, 1_000, null, 0, 0); advanceUntilIdle()
+        assertEquals(true, pending.single().watched)
+    }
+
+    @Test fun aHeldReportTheServerHasSeenSinceIsDropped() = runTest {
+        val w = watch()
+        pending = listOf(PendingReports.Report("srv1", "42", 60_000, 6_000_000, null, clock() - 5_000))
+        session!!.items["42"] = FakeSession.movie("42", "T", seenSec = clock() / 1000)
+        w.opening("7", 0, 6_000_000)
+        w.stopped("plex://7", 5_000, 6_000_000); advanceUntilIdle()
+        assertTrue(pending.isEmpty())
+        assertEquals(listOf("7"), session!!.timelines.map { it.ratingKey })
+    }
+
+    @Test fun heldReportsForAnotherServerOrTooOldAreDropped() = runTest {
+        val w = watch()
+        pending = listOf(
+            PendingReports.Report("other", "1", 1, 2, null, clock()),
+            PendingReports.Report("srv1", "2", 1, 2, null, clock() - 31L * 24 * 3600 * 1000),
+        )
+        w.opening("7", 0, 6_000_000)
+        w.stopped("plex://7", 5_000, 6_000_000); advanceUntilIdle()
+        assertTrue(pending.isEmpty())
+        assertEquals(listOf("7"), session!!.timelines.map { it.ratingKey })
+    }
+
+    @Test fun aHeldReportWhoseTitleCannotBeReadIsKept() = runTest {
+        val w = watch()
+        val held = PendingReports.Report("srv1", "42", 60_000, 6_000_000, null, clock())
+        pending = listOf(held)
+        session!!.itemsReadable = false
+        w.opening("7", 0, 6_000_000)
+        w.stopped("plex://7", 5_000, 6_000_000); advanceUntilIdle()
+        assertEquals(listOf(held), pending)
+    }
+
+    @Test fun aNewerReportReplacesTheHeldOneForTheSameTitle() = runTest {
+        val w = watch()
+        pending = listOf(PendingReports.Report("srv1", "42", 1, 6_000_000, null, clock() - 1))
+        session!!.items["42"] = FakeSession.movie("42", "T")
+        val id = w.opening("42", 0, 6_000_000)
+        w.stopped(id, 90_000, 6_000_000); advanceUntilIdle()
+        assertTrue(pending.isEmpty())
+        assertEquals(listOf(Timeline("42", "stopped", 90_000, 6_000_000)), session!!.timelines)
+    }
+
+    @Test fun heldReportsGoWhenTheAppComesBack() = runTest {
+        val w = watch()
+        pending = listOf(PendingReports.Report("srv1", "42", 60_000, 6_000_000, false, clock()))
+        session!!.items["42"] = FakeSession.movie("42", "T")
+        w.start()
+        w.start()
+        owner.registry.currentState = Lifecycle.State.STARTED
+        runCurrent()
+        advanceTimeBy(7_999); runCurrent()
+        assertTrue("out of the way of the launch work", session!!.marks.isEmpty())
+        advanceTimeBy(1); runCurrent(); advanceUntilIdle()
+        assertEquals(listOf("42" to false), session!!.marks)
+        assertTrue(pending.isEmpty())
+    }
+
+    @Test fun nothingIsSentWithoutAServer() = runTest {
+        val w = watch()
+        setup.value = PlexSetup("acct", "n", false, null, null)
+        val id = w.opening("42", 0, 6_000_000)
+        w.stopped(id, 60_000, 6_000_000); advanceUntilIdle()
+        assertTrue(pending.isEmpty())
+        assertEquals(0, sessionCalls)
+    }
+
+    // Playlist titles
+
+    @Test fun aPlaylistMovieTheServerHasIsReportedWhenTheLengthsAgree() = runTest {
+        val w = watch()
+        links["m" to "uuid-1"] = "42"
+        row("42", durationMs = 6_000_000)
+        w.progress("uuid-1", 60_000, 6_050_000, null, 0, 0); advanceUntilIdle()
+        assertEquals(listOf(Timeline("42", "playing", 60_000, 6_050_000)), session!!.timelines)
+    }
+
+    @Test fun aPlaylistCopyOfAnotherLengthIsNotGivenAPosition() = runTest {
+        val w = watch()
+        links["m" to "uuid-1"] = "42"
+        row("42", durationMs = 6_000_000)
+        w.progress("uuid-1", 60_000, 3_000_000, null, 0, 0); advanceUntilIdle()
+        w.stopped("uuid-1", 70_000, 3_000_000); advanceUntilIdle()
+        assertTrue(session!!.timelines.isEmpty())
+        w.progress("uuid-1", 2_900_000, 3_000_000, null, 0, 0); advanceUntilIdle()
+        assertEquals("watched still counts", listOf("42" to true), session!!.marks)
+    }
+
+    @Test fun aPlaylistTitleTheServerLacksIsLookedUpOnce() = runTest {
+        val w = watch()
+        w.progress("uuid-x", 60_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        clock.advance(20_000)
+        w.progress("uuid-x", 70_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        coVerify(exactly = 1) { library.ratingKeyFor("m", "uuid-x") }
+        assertNull("opening it again looks again", w.resume("uuid-x", null))
+        w.progress("uuid-x", 80_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        coVerify(exactly = 3) { library.ratingKeyFor("m", "uuid-x") }
+    }
+
+    @Test fun playlistReportingOffSendsNothing() = runTest {
+        val w = watch()
+        reportsPlaylist = false
+        links["m" to "uuid-1"] = "42"
+        row("42")
+        w.progress("uuid-1", 60_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        assertTrue(session!!.timelines.isEmpty())
+    }
+
+    @Test fun notConnectedSendsNothingForPlaylistTitles() = runTest {
+        val w = watch()
+        connected = false
+        links["m" to "uuid-1"] = "42"
+        w.progress("uuid-1", 60_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        assertEquals(0, sessionCalls)
+        val local = WatchProgressEntity("uuid-1", "", null, 5, 10, 1)
+        assertSame(local, w.resume("uuid-1", local))
+    }
+
+    @Test fun anotherProfileOnASharedAccountIsNotReported() = runTest {
+        val w = watch()
+        activateProfile("kid")
+        val id = w.opening("42", 100, 6_000_000)
+        w.progress(id, 60_000, 6_000_000, null, 0, 0)
+        w.stopped(id, 60_000, 6_000_000); advanceUntilIdle()
+        assertEquals(0, sessionCalls)
+    }
+
+    @Test fun anEpisodeIsFoundInItsShowOnTheServer() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        session!!.episodes["500"] = listOf(FakeSession.episode("501", "500", 1, 1), FakeSession.episode("502", "500", 1, 2))
+        w.progress("ep-2", 60_000, 2_400_000, "77", 1, 2); advanceUntilIdle()
+        assertEquals(listOf(Timeline("502", "playing", 60_000, 2_400_000)), session!!.timelines)
+        w.progress("ep-9", 60_000, 2_400_000, "77", 1, 9); advanceUntilIdle()
+        assertEquals(1, session!!.timelines.size)
+    }
+
+    @Test fun resumeTakesTheServersNewerPosition() = runTest {
+        val w = watch()
+        links["m" to "uuid-1"] = "42"
+        row("42", offsetMs = 500_000, seenSec = 2_000)
+        val older = WatchProgressEntity("uuid-1", "t", null, 100_000, 6_000_000, updatedAt = 1_000_000)
+        assertEquals(500_000, w.resume("uuid-1", older)!!.positionMs)
+        val newer = older.copy(updatedAt = 3_000_000)
+        assertSame(newer, w.resume("uuid-1", newer))
+        assertEquals("nothing here: the server's", 500_000, w.resume("uuid-1", null)!!.positionMs)
+    }
+
+    @Test fun showOpenedReadsEpisodesForMarksAndResume() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        session!!.episodes["500"] = listOf(
+            FakeSession.episode("501", "500", 1, 1, offsetMs = 0, viewCount = 1, seenSec = 50),
+            FakeSession.episode("502", "500", 1, 2, offsetMs = 600_000, seenSec = 5_000),
+        )
+        w.showOpened("77", listOf(MediaServerWatch.EpisodeRef("ep-1", 1, 1), MediaServerWatch.EpisodeRef("ep-2", 1, 2), MediaServerWatch.EpisodeRef("ep-3", 1, 3)), "1")
+        advanceUntilIdle()
+        assertEquals(setOf("ep-1", "ep-2"), w.marks.value.keys)
+        assertTrue(w.marks.value.getValue("ep-1").watched)
+        assertEquals(600_000, w.resume("ep-2", null)!!.positionMs)
+        val otherCut = WatchProgressEntity("ep-2", "t", null, 1, 1_000_000, 1)
+        assertSame("another cut keeps its own place", otherCut, w.resume("ep-2", otherCut))
+        // The position read is used for the report too, with no second episode read.
+        w.progress("ep-2", 700_000, 2_400_000, "77", 1, 2); advanceUntilIdle()
+        assertEquals("502", session!!.timelines.single().ratingKey)
+    }
+
+    @Test fun movieOpenedReadsTheServerElseTheLastSync() = runTest {
+        val w = watch()
+        links["m" to "uuid-1"] = "42"
+        session!!.items["42"] = FakeSession.movie("42", "T", offsetMs = 1_000, seenSec = 9)
+        w.movieOpened("uuid-1", "5"); advanceUntilIdle()
+        assertEquals(1_000, w.marks.value.getValue("uuid-1").positionMs)
+        session = null
+        links["m" to "uuid-2"] = "43"
+        row("43", offsetMs = 2_000)
+        w.movieOpened("uuid-2"); advanceUntilIdle()
+        assertEquals(2_000, w.marks.value.getValue("uuid-2").positionMs)
+        w.movieOpened("uuid-3"); advanceUntilIdle()
+        assertEquals(2, w.marks.value.size)
+    }
+
+    @Test fun markingAnEpisodeTellsTheServerAndDropsItsMark() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        session!!.episodes["500"] = listOf(FakeSession.episode("501", "500", 1, 1, offsetMs = 10, seenSec = 5))
+        w.showOpened("77", listOf(MediaServerWatch.EpisodeRef("ep-1", 1, 1))); advanceUntilIdle()
+        w.episodeMarked("ep-1", "77", 1, 1, watched = true); advanceUntilIdle()
+        assertEquals(listOf("501" to true), session!!.marks)
+        assertTrue(w.marks.value.isEmpty())
+        w.episodeMarked("ep-1", null, 1, 1, watched = false); advanceUntilIdle()
+        assertEquals(1, session!!.marks.size)
+    }
+
+    @Test fun anotherProfileStartsWithNothingReadForTheLastOne() = runTest {
+        val w = watch()
+        w.start(); runCurrent()
+        links["m" to "uuid-1"] = "42"
+        session!!.items["42"] = FakeSession.movie("42", "T", offsetMs = 1_000, seenSec = 9)
+        w.movieOpened("uuid-1"); advanceUntilIdle()
+        assertEquals(1, w.marks.value.size)
+        MediaScope.setPerProfile(true)
+        activateProfile("p2")
+        runCurrent()
+        assertTrue(w.marks.value.isEmpty())
+    }
+}
