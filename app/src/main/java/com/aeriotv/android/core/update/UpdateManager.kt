@@ -71,6 +71,8 @@ data class UpdateInfo(
     val notes: String,
     val apkUrl: String,
     val apkSizeBytes: Long,
+    /** The release's install profile (.dm), or empty when it has none. */
+    val profileUrl: String = "",
 )
 
 sealed interface UpdateState {
