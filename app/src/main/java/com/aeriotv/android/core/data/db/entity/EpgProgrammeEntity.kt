@@ -43,6 +43,12 @@ import androidx.room.PrimaryKey
         // carries (the merged-count regression: 257 -> 185 across one
         // refresh).
         Index(value = ["playlistId", "channelId", "startMillis"], unique = true),
+        // The launch guide read (EpgProgrammeDao.paintRowsForChannels): a channel's programmes
+        // that END after the window opens, with startMillis in the index so rows starting after
+        // it closes are dropped without reading them. On the unique index above the same read
+        // walked every programme of the channel's whole history (239,354 rows read for 3,557
+        // kept on a 30-day, 1.85M-row guide, 2026-12-21). Added by MIGRATION_41_42.
+        Index(value = ["playlistId", "channelId", "endMillis", "startMillis"]),
     ],
 )
 data class EpgProgrammeEntity(
