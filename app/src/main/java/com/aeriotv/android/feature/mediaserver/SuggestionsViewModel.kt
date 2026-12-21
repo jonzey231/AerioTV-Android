@@ -23,9 +23,9 @@ class SuggestionsViewModel @Inject constructor(private val repository: SeerrRepo
             .awaitAll()
     }
 
-    /** The most popular titles of [brand]. The first page goes alone, so a lapsed sign-in is renewed once. */
-    suspend fun branded(brand: Brand): List<SeerrTitle> = coroutineScope {
-        val first = repository.byBrand(brand, 1) ?: return@coroutineScope emptyList()
+    /** The most popular titles of [brand]; null when the request server did not answer. The first page goes alone, so a lapsed sign-in is renewed once. */
+    suspend fun branded(brand: Brand): List<SeerrTitle>? = coroutineScope {
+        val first = repository.byBrand(brand, 1) ?: return@coroutineScope null
         val rest = (2..minOf(first.totalPages, BRAND_PAGES)).map { page -> async { repository.byBrand(brand, page) } }.awaitAll()
         (first.items + rest.flatMap { it?.items.orEmpty() }).filter { it.isMovie == brand.isStudio }.distinctBy { it.tmdbId }
     }

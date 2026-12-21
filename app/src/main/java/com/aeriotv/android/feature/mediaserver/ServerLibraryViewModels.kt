@@ -1,7 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
+import kotlinx.coroutines.delay
 import com.aeriotv.android.core.media.state.ServerNaming
-
 import com.aeriotv.android.core.media.MediaServerLibrary
 import com.aeriotv.android.core.data.vod.VodCatalogStore
 import androidx.lifecycle.SavedStateHandle
@@ -54,17 +54,24 @@ class ServerBrowseViewModel @Inject constructor(
 
     private var session: MediaServerSession? = null
     private var loadJob: Job? = null
+    /** Where the next page starts, counted as the server does. */
+    private var nextStart = 0
+
+    /** The keys of what is listed: a title added on the server moves the pages along, so one can come twice. */
+    private val listed = HashSet<String>()
 
     init {
-        load()
+        load(reconnect = false)
     }
 
-    fun load() {
+    /** Reads everything again; [reconnect] asks a server that did not answer moments ago. */
+    fun load(reconnect: Boolean = true) {
         loadJob?.cancel()
+        listed.clear()
         loadJob = viewModelScope.launch {
             _state.value = ServerBrowseState()
             // The library browser opens from the Plex settings; another server passes its own tag.
-            val current = repository.sessionForTag(ServerRef.PLEX_TAG) ?: return@launch fail(UNREACHABLE)
+            val current = repository.sessionForTag(ServerRef.PLEX_TAG, reconnect) ?: return@launch fail(UNREACHABLE)
             session = current
             val all = current.libraries() ?: return@launch fail(UNREACHABLE)
             val chosen = current.libraryKeys
@@ -77,6 +84,8 @@ class ServerBrowseViewModel @Inject constructor(
 
     fun select(key: String) {
         loadJob?.cancel()
+        nextStart = 0
+        listed.clear()
         _state.update { it.copy(selected = key, items = emptyList(), total = 0, loading = false, error = null) }
         loadMore()
     }
@@ -85,18 +94,25 @@ class ServerBrowseViewModel @Inject constructor(
         val current = session ?: return
         val state = _state.value
         val key = state.selected ?: return
-        if (state.loading || (state.items.isNotEmpty() && state.items.size >= state.total)) return
+        if (state.loading || (state.items.isNotEmpty() && nextStart >= state.total)) return
+        val start = nextStart
         _state.update { it.copy(loading = true) }
         loadJob = viewModelScope.launch {
-            val page = current.libraryPage(key, state.items.size, PAGE_SIZE)
+            val page = current.libraryPage(key, start, PAGE_SIZE)
                 ?: return@launch fail(UNREACHABLE)
+            val fresh = page.items.filter { item -> listed.add(item.ratingKey) }
             _state.update {
                 // A short page ends the list even if the server's total says otherwise.
-                val items = it.items + page.items
-                it.copy(items = items, total = if (page.items.isEmpty()) items.size else page.totalSize, loading = false)
+                // The next page starts after what was asked for, whatever was left out.
+                val items = it.items + fresh
+                nextStart = start + page.items.size
+                it.copy(items = items, total = if (page.items.isEmpty()) nextStart else page.totalSize, loading = false, error = null)
             }
         }
     }
+
+    /** After an error: the same page again, or everything when nothing was read. */
+    fun retry() = if (_state.value.selected == null) load(reconnect = true) else loadMore()
 
     fun poster(item: ServerItem): ServerPoster? = session?.poster(item)
 
@@ -117,6 +133,8 @@ data class ServerDetailState(
     val error: String? = null,
     /** The playlist's page for the same title, when it has one. */
     val playlistRoute: String? = null,
+    /** The show opened, but its episodes could not be read. That is not a show without any. */
+    val episodesFailed: Boolean = false,
 )
 
 @HiltViewModel
@@ -129,31 +147,71 @@ class ServerDetailViewModel @Inject constructor(
     private val _state = MutableStateFlow(ServerDetailState())
     val state = _state.asStateFlow()
 
+    private var loading: Job? = null
+    private var matching: Job? = null
+    private var shown = false
+
     init {
-        viewModelScope.launch {
-            val session = repository.sessionFor(ratingKey)
+        read()
+    }
+
+    /** "Retry": reads the title again from its server, asking it even if it did not answer moments ago. */
+    fun load() {
+        _state.update { it.copy(loading = true, error = null, episodesFailed = false) }
+        read(reconnect = true)
+    }
+
+    /**
+     * The page is on screen again, perhaps after watching: the positions and the next episode have
+     * moved. What is shown stays until the new answer is in, and stays if there is none.
+     */
+    fun shownAgain() {
+        // The first time is the page opening, which reads it anyway.
+        if (!shown) { shown = true; return }
+        if (loading?.isActive == true || _state.value.item == null) return
+        read(afterMs = REPORT_MS)
+    }
+
+    private fun read(afterMs: Long = 0L, reconnect: Boolean = false) {
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            // The player reports where it stopped as it closes; the server has to have that first.
+            if (afterMs > 0) delay(afterMs)
+            val session = repository.sessionFor(ratingKey, reconnect)
             val item = session?.item(ratingKey)
             if (session == null || item == null) {
-                _state.value = ServerDetailState(loading = false, error = UNREACHABLE)
+                _state.update {
+                    if (it.item == null) ServerDetailState(loading = false, error = UNREACHABLE)
+                    else it.copy(loading = false, episodesFailed = it.item.type == ServerItemType.SHOW && it.episodes.isEmpty())
+                }
                 return@launch
             }
-            val episodes = if (item.type == ServerItemType.SHOW) {
-                session.episodes(ratingKey).orEmpty()
-            } else {
-                emptyList()
-            }
-            _state.value = ServerDetailState(item, episodes, session.poster(item), loading = false)
-            val movie = item.type == ServerItemType.MOVIE
-            // Looked for again whenever the playlist or the server is matched again.
-            library.revision.collect {
-                val copy = library.playlistCopyOfServer(
-                    if (movie) VodCatalogStore.KIND_MOVIE else VodCatalogStore.KIND_SERIES,
-                    ratingKey, item.tmdbId, item.title, item.year,
+            val episodes = if (item.type == ServerItemType.SHOW) session.episodes(ratingKey) else emptyList()
+            _state.update {
+                ServerDetailState(
+                    item, episodes ?: it.episodes, session.poster(item), loading = false,
+                    playlistRoute = it.playlistRoute, episodesFailed = episodes == null && it.episodes.isEmpty(),
                 )
-                val route = PlaylistMarks.playlistRoute(movie, MediaServerLibrary.Copies(copy, emptyList()))
-                _state.value = _state.value.copy(playlistRoute = route)
             }
+            if (matching == null) matching = viewModelScope.launch { match(item) }
         }
+    }
+
+    /** Looked for again whenever the playlist or the server is matched again. */
+    private suspend fun match(item: ServerItem) {
+        val movie = item.type == ServerItemType.MOVIE
+        library.revision.collect {
+            val copy = library.playlistCopyOfServer(
+                if (movie) VodCatalogStore.KIND_MOVIE else VodCatalogStore.KIND_SERIES,
+                ratingKey, item.tmdbId, item.title, item.year,
+            )
+            val route = PlaylistMarks.playlistRoute(movie, MediaServerLibrary.Copies(copy, emptyList()))
+            _state.update { it.copy(playlistRoute = route) }
+        }
+    }
+
+    private companion object {
+        const val REPORT_MS = 1_500L
     }
 }
 

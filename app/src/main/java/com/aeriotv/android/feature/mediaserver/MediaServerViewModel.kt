@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aeriotv.android.core.media.MediaServerRepository
@@ -54,6 +56,7 @@ class MediaServerViewModel @Inject constructor(
 
     private var signInJob: Job? = null
     private var refreshJob: Job? = null
+    private val choosing = Mutex()
 
     fun signIn() {
         signInJob?.cancel()
@@ -120,10 +123,13 @@ class MediaServerViewModel @Inject constructor(
 
     fun toggleLibrary(key: String) {
         viewModelScope.launch {
-            val all = _ui.value.libraries.map { it.key }.toSet()
-            val chosen = setup.value?.libraryKeys ?: all
-            repository.store.setLibraries(if (key in chosen) chosen - key else chosen + key)
-            share.plexChanged()
+            // One change at a time, each on what the last one stored: two quick presses both count.
+            choosing.withLock {
+                val all = _ui.value.libraries.map { it.key }.toSet()
+                val chosen = repository.store.plex.first()?.libraryKeys ?: all
+                repository.store.setLibraries(if (key in chosen) chosen - key else chosen + key)
+                share.plexChanged()
+            }
         }
     }
 
@@ -159,6 +165,8 @@ class MediaServerViewModel @Inject constructor(
 
     fun signOut() {
         signInJob?.cancel()
+        // An answer still on its way would draw the libraries of the account that just left.
+        refreshJob?.cancel()
         viewModelScope.launch {
             // The request server signed in with the Plex account goes too; one signed in with
             // another server stays.

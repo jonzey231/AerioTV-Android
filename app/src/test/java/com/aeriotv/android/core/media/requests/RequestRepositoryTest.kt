@@ -89,6 +89,45 @@ class RequestRepositoryTest {
         assertTrue(repo.checkedAtMs > 0)
     }
 
+    @Test fun aRequestWhoseNameCannotBeReadIsStillWaitedFor() = runBlocking {
+        requests = listOf(item(1))
+        repo.check()
+        // A new process: the names are kept, so nothing is asked again.
+        val asked = detailCalls
+        val again = RequestRepository(seerr, store, library, dao, playlistDao)
+        again.check()
+        assertEquals(asked, detailCalls)
+        // The page is gone for a while and the memory with it: the title is not forgotten.
+        store.remember(RequestMemory())
+        val page = titles.remove(1)!!
+        val third = RequestRepository(seerr, store, library, dao, playlistDao)
+        third.check()
+        titles[1] = page
+        requests = listOf(item(1, status = 5, media = SeerrStatus.AVAILABLE))
+        onServer(1)
+        assertEquals(listOf("Dune"), third.check().map { it.title })
+    }
+
+    @Test fun anotherProfilesRequestsAreDroppedAtOnce() = runBlocking {
+        requests = listOf(item(1))
+        repo.check()
+        assertEquals(1, repo.open.value.size)
+        com.aeriotv.android.core.media.MediaScope.signInChanged()
+        requests = null
+        repo.check()
+        assertTrue(repo.open.value.isEmpty())
+    }
+
+    @Test fun nothingIsReadAgainWhileSomethingPlays() = runBlocking {
+        io.mockk.every { library.busyPlaying } returns true
+        requests = listOf(item(1, status = 5, media = SeerrStatus.AVAILABLE))
+        repeat(3) { repo.check() }
+        coVerify(exactly = 0) { library.refreshNow(any()) }
+        io.mockk.every { library.busyPlaying } returns false
+        repo.check()
+        coVerify(exactly = 1) { library.refreshNow("pl1") }
+    }
+
     @Test fun aTitleWithNoPageIsLeftOut() = runBlocking {
         requests = listOf(item(99))
         repo.check()
@@ -157,11 +196,21 @@ class RequestRepositoryTest {
     }
 
     @Test fun showsAreLookedUpAsSeries() = runBlocking {
+        requests = listOf(item(2, movie = false))
+        repo.check()
         requests = listOf(SeerrRequestItem(2, false, 2, SeerrStatus.PARTIALLY_AVAILABLE, null, seasonsDone = true))
         onServer(2, kind = "s")
         repo.check()
         assertEquals(RequestState.READY, repo.all.value.single().state)
         assertEquals("tv:2", repo.all.value.single().title.key)
+    }
+
+    @Test fun aTitleHereBeforeThisDeviceLookedIsNotAskedAbout() = runBlocking {
+        requests = listOf(item(1, status = 5, media = SeerrStatus.AVAILABLE))
+        onServer(1)
+        assertTrue(repo.check().isEmpty())
+        assertTrue(repo.all.value.isEmpty())
+        assertEquals(0, detailCalls)
     }
 
     @Test fun forgetClearsEverything() = runBlocking {

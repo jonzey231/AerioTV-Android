@@ -36,8 +36,8 @@ object PlexParser {
     }
 
     /** Only entries that provide a server and have a way to reach it. */
-    fun servers(body: String): List<PlexServer> {
-        val list = parse(body) as? JsonArray ?: return emptyList()
+    fun servers(body: String): List<PlexServer>? {
+        val list = parse(body) as? JsonArray ?: return null
         return list.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             if (o.str("provides")?.split(',')?.contains("server") != true) return@mapNotNull null

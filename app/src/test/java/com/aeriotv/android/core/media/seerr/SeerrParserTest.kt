@@ -50,6 +50,17 @@ class SeerrParserTest {
         assertEquals(listOf(true, false, false), items.map { it.seasonsDone })
     }
 
+    @Test fun a4kRequestHasItsOwnStatusAndLeavesTheUsualSeasonsOpen() {
+        val body = """{"results":[
+            {"type":"movie","status":2,"is4k":true,"media":{"tmdbId":1,"mediaType":"movie","status":5,"status4k":3}},
+            {"type":"movie","status":2,"is4k":false,"media":{"tmdbId":2,"mediaType":"movie","status":3,"status4k":5}}]}"""
+        assertEquals(listOf(SeerrStatus.PROCESSING, SeerrStatus.PROCESSING), SeerrParser.requests(body)!!.map { it.media })
+        val show = """{"id":5,"name":"A Show","seasons":[{"seasonNumber":1},{"seasonNumber":2}],
+            "mediaInfo":{"status":1,"requests":[{"status":2,"is4k":true,"seasons":[{"seasonNumber":1}]},
+              {"status":2,"is4k":false,"seasons":[{"seasonNumber":2}]}]}}"""
+        assertEquals(listOf(1), SeerrParser.detail(show, isMovie = false)!!.seasons.filter { it.requestable }.map { it.number })
+    }
+
     @Test fun aShowPageSaysWhichSeasonsCanStillBeAsked() {
         val show = """
             {"id":5,"name":"A Show",

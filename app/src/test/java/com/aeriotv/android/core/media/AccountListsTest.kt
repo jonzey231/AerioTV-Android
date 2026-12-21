@@ -121,7 +121,7 @@ class AccountListsTest {
     private var session: FakeSession? = FakeSession()
     private var sessionCalls = 0
     private val mockRepo = mockk<MediaServerRepository> { MediaTesting.stubSessions(this, null, onCall = { sessionCalls++ }) { session } }
-    private val dao = FakeMediaServerDao()
+    private val library = mockk<MediaServerLibrary> { coEvery { playlistItemKey(any(), any()) } returns null }
 
     @Test fun onDeckBecomesTheStartedEpisodesWithTheirPlaylistShow() = runTest {
         session!!.deck = listOf(
@@ -129,8 +129,8 @@ class AccountListsTest {
             FakeSession.episode("601", "600", 2, 1, showTitle = null),
             FakeSession.episode("701", "700", 1, 1).copy(showKey = null),
         )
-        dao.links += MediaServerLinkEntity("pl", "s", "77", "500")
-        val shows = ServerStartedShows(mockRepo, dao, foreground(), clock)
+        coEvery { library.playlistItemKey("s", "500") } returns "77"
+        val shows = ServerStartedShows(mockRepo, library, foreground(), clock)
         shows.refreshIfStale(); advanceUntilIdle()
         val ep = shows.episodes.value.single()
         assertEquals("501", ep.episodeKey)
@@ -147,7 +147,7 @@ class AccountListsTest {
             coEvery { onDeck() } coAnswers { delay(ms); listOf(FakeSession.episode("501", "500", 1, 2)) }
         })
         val repository = mockk<MediaServerRepository> { coEvery { sessions(any()) } returns listOf(slow("emby-a", 100), slow("emby-b", 300)) }
-        val shows = ServerStartedShows(repository, dao, foreground(), clock)
+        val shows = ServerStartedShows(repository, library, foreground(), clock)
         val from = testScheduler.currentTime
         shows.refreshIfStale(); advanceUntilIdle()
         assertEquals(2, shows.episodes.value.size)
@@ -155,7 +155,7 @@ class AccountListsTest {
     }
 
     @Test fun startedShowsAreAskedForAtMostOnceAMinute() = runTest {
-        val shows = ServerStartedShows(mockRepo, dao, foreground(), clock)
+        val shows = ServerStartedShows(mockRepo, library, foreground(), clock)
         shows.refreshIfStale(); advanceUntilIdle()
         clock.advance(59_999)
         shows.refreshIfStale(); advanceUntilIdle()
@@ -167,7 +167,7 @@ class AccountListsTest {
 
     @Test fun signedOutEmptiesTheRowAndAnUnreadDeckKeepsIt() = runTest {
         session!!.deck = listOf(FakeSession.episode("501", "500", 1, 2))
-        val shows = ServerStartedShows(mockRepo, dao, foreground(), clock)
+        val shows = ServerStartedShows(mockRepo, library, foreground(), clock)
         shows.refreshIfStale(); advanceUntilIdle()
         session!!.deck = null
         clock.advance(60_000)

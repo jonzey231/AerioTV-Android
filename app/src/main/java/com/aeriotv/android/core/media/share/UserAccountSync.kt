@@ -77,8 +77,7 @@ class UserAccountSync @Inject constructor(
                 seerr.disconnect()
                 ServerNaming.requestsGoTo(null)
             }
-            servers.signOut(kind)
-            servers.store.setAccountStamp(kind, remoteAt)
+            servers.signOut(kind, at = remoteAt)
             return PlexAccountSync.Result()
         }
         adopt(kind, account, remoteAt)

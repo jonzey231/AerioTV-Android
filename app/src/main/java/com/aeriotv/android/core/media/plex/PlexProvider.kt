@@ -1,5 +1,7 @@
 package com.aeriotv.android.core.media.plex
 
+import com.aeriotv.android.core.media.server.AwayMemory
+import com.aeriotv.android.core.media.MediaScope
 import com.aeriotv.android.core.media.MediaServerStore
 import com.aeriotv.android.core.media.server.MediaServerProvider
 import com.aeriotv.android.core.media.server.MediaServerSession
@@ -19,6 +21,7 @@ class PlexProvider(
     private val client: suspend () -> PlexClient,
 ) : MediaServerProvider {
     private val mutex = Mutex()
+    internal var away = AwayMemory()
     @Volatile private var cached: Pair<String, PlexLink>? = null
 
     override val kind = ServerKind.PLEX
@@ -34,6 +37,9 @@ class PlexProvider(
     override suspend fun session(reconnect: Boolean): MediaServerSession? = mutex.withLock {
         val setup = store.plex.first() ?: return null
         var server = setup.server ?: return null
+        val account = "${server.id}|${setup.accountToken.hashCode()}"
+        if (!reconnect && away.isAway(account)) return null
+        val scope = MediaScope.suffixNow()
         val client = client()
         var link = cached?.takeIf { !reconnect && it.first == server.id }?.second
         if (link == null) {
@@ -43,19 +49,22 @@ class PlexProvider(
                 val fresh = client.servers(setup.accountToken)?.firstOrNull { it.id == server.id }
                 if (fresh != null && fresh != server) {
                     link = client.connect(fresh)
-                    if (link != null) {
+                    // Another profile may be active by now, and this is not its server.
+                    if (link != null && MediaScope.suffixNow() == scope) {
                         store.setServer(fresh)
                         server = fresh
                     }
                 }
             }
         }
-        val connected = link ?: return null
+        val connected = link ?: return null.also { away.away(account) }
+        away.back()
         cached = server.id to connected
         return PlexMediaSession(client, connected, server.accessToken, server.id, setup.libraryKeys)
     }
 
     override fun forget() {
+        away.back()
         cached = null
     }
 }

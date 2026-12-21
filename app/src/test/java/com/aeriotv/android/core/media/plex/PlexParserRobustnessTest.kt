@@ -51,12 +51,12 @@ class PlexParserRobustnessTest {
 
     @Test
     fun `servers skip entries that are not usable`() {
-        assertEquals(emptyList<PlexServer>(), PlexParser.servers("""{"MediaContainer":{}}"""))
-        assertEquals(emptyList<PlexServer>(), PlexParser.servers("garbage"))
+        assertNull(PlexParser.servers("""{"MediaContainer":{}}"""))
+        assertNull(PlexParser.servers("garbage"))
         assertEquals(emptyList<PlexServer>(), PlexParser.servers("""[{"provides":"server","clientIdentifier":"a","accessToken":"t","connections":"x"}]"""))
         // "provides" is a list; "servers" or "media server" is not "server".
         assertEquals(emptyList<PlexServer>(), PlexParser.servers("""[{"provides":"servers,player","clientIdentifier":"a","accessToken":"t","connections":[{"uri":"https://a"}]}]"""))
-        val one = PlexParser.servers("""[{"provides":"player,server","clientIdentifier":"a","accessToken":"t","connections":[{"uri":"https://a"}]}]""").single()
+        val one = PlexParser.servers("""[{"provides":"player,server","clientIdentifier":"a","accessToken":"t","connections":[{"uri":"https://a"}]}]""")!!.single()
         assertFalse(one.owned)
         assertEquals(PlexConnection("https://a", local = false, relay = false), one.connections.single())
     }

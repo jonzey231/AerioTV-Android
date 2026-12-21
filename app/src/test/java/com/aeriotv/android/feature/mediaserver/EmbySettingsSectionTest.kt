@@ -35,7 +35,7 @@ class EmbySettingsSectionTest {
     @get:Rule(order = 1) val compose = createComposeRule()
 
     private val server = EmbyServer("8d3c2f6a9b1e4c7d", "Home Emby", "http://192.168.1.20:8096")
-    private val ui = MutableStateFlow(EmbyViewModel.Ui())
+    private val ui = MutableStateFlow(UserServerUi<EmbyViewModel.Step>(EmbyViewModel.Step.Idle))
     private val setup = MutableStateFlow<EmbySetup?>(null)
     private val vm = mockk<EmbyViewModel>(relaxed = true) {
         every { this@mockk.ui } returns this@EmbySettingsSectionTest.ui
@@ -54,7 +54,7 @@ class EmbySettingsSectionTest {
     }
 
     @Test fun `found servers, Emby Connect and an address are offered`() {
-        ui.value = EmbyViewModel.Ui(step = Step.Choosing(listOf(server), searching = false))
+        ui.value = UserServerUi<EmbyViewModel.Step>(step = Step.Choosing(listOf(server), searching = false))
         show()
         text("Home Emby").performClick()
         verify { vm.choose(server) }
@@ -65,7 +65,7 @@ class EmbySettingsSectionTest {
     }
 
     @Test fun `the address is typed and sent`() {
-        ui.value = EmbyViewModel.Ui(step = Step.Address)
+        ui.value = UserServerUi<EmbyViewModel.Step>(step = Step.Address)
         show()
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("192.168.1.20")
         text("Connect").performClick()
@@ -74,13 +74,13 @@ class EmbySettingsSectionTest {
 
     @Test fun `users are listed, and a password is sent once`() {
         val alex = EmbyUser("user-1", "alex", true)
-        ui.value = EmbyViewModel.Ui(step = Step.Users(server, listOf(alex)))
+        ui.value = UserServerUi<EmbyViewModel.Step>(step = Step.Users(server, listOf(alex)))
         show()
         text("Password needed").assertExists()
         text("alex").performClick()
         verify { vm.pick(server, alex) }
 
-        ui.value = EmbyViewModel.Ui(step = Step.Password(server, "alex"), error = "Emby did not accept that name and password. Check them and try again.")
+        ui.value = UserServerUi<EmbyViewModel.Step>(step = Step.Password(server, "alex"), error = "Emby did not accept that name and password. Check them and try again.")
         compose.waitForIdle()
         text("Emby did not accept").assertExists()
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("pass")
@@ -89,7 +89,7 @@ class EmbySettingsSectionTest {
     }
 
     @Test fun `the Emby Connect code shows where to enter it, then the account's servers`() {
-        ui.value = EmbyViewModel.Ui(step = Step.Code("48213"))
+        ui.value = UserServerUi<EmbyViewModel.Step>(step = Step.Code("48213"))
         show()
         text("48213").assertExists()
         text("emby.media/pin").assertExists()
@@ -97,7 +97,7 @@ class EmbySettingsSectionTest {
         verify { vm.cancel() }
 
         val cabin = EmbyConnectServer("aa11", "Cabin", null, "https://cabin", "k")
-        ui.value = EmbyViewModel.Ui(step = Step.ConnectServers(listOf(cabin)))
+        ui.value = UserServerUi<EmbyViewModel.Step>(step = Step.ConnectServers(listOf(cabin)))
         compose.waitForIdle()
         text("Cabin").performClick()
         verify { vm.pickConnectServer(cabin) }
@@ -105,7 +105,7 @@ class EmbySettingsSectionTest {
 
     @Test fun `signed in it shows the server and its libraries`() {
         setup.value = EmbySetup(server, "user-1", "alex", "t", null)
-        ui.value = EmbyViewModel.Ui(libraries = listOf(ServerLibrary("lib-movies", "Movies", ServerLibraryType.MOVIE)))
+        ui.value = UserServerUi<EmbyViewModel.Step>(EmbyViewModel.Step.Idle, libraries = listOf(ServerLibrary("lib-movies", "Movies", ServerLibraryType.MOVIE)))
         every { vm.route(any()) } returns com.aeriotv.android.core.media.server.ServerRoute.LOCAL
         show()
         text("alex").assertExists()
@@ -120,7 +120,7 @@ class EmbySettingsSectionTest {
 
     @Test fun `scrolling the section off the screen keeps a sign-in going`() {
         val shown = androidx.compose.runtime.mutableStateOf(true)
-        ui.value = EmbyViewModel.Ui(step = Step.Code("48213"))
+        ui.value = UserServerUi<EmbyViewModel.Step>(step = Step.Code("48213"))
         compose.setContent { if (shown.value) EmbySettingsSection(vm) }
         shown.value = false
         compose.waitForIdle()
@@ -144,10 +144,10 @@ class EmbySettingsSectionTest {
     @Config(qualifiers = "+television")
     fun `on a TV, signing in moves the remote to the new first row`() {
         show()
-        ui.value = EmbyViewModel.Ui(step = Step.Choosing(listOf(server), searching = false))
+        ui.value = UserServerUi<EmbyViewModel.Step>(step = Step.Choosing(listOf(server), searching = false))
         compose.waitForIdle()
         compose.onNode(focused and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Home Emby")), useUnmergedTree = true).assertExists()
-        ui.value = EmbyViewModel.Ui()
+        ui.value = UserServerUi<EmbyViewModel.Step>(EmbyViewModel.Step.Idle)
         setup.value = EmbySetup(server, "user-1", "alex", "t", null)
         compose.waitForIdle()
         compose.onNode(focused and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Sign Out")), useUnmergedTree = true).assertExists()
@@ -158,7 +158,7 @@ class EmbySettingsSectionTest {
     fun `on a TV, scrolling back to a sign-in leaves the remote where it is`() {
         val shown = androidx.compose.runtime.mutableStateOf(true)
         val other = androidx.compose.ui.focus.FocusRequester()
-        ui.value = EmbyViewModel.Ui(step = Step.Code("48213"))
+        ui.value = UserServerUi<EmbyViewModel.Step>(step = Step.Code("48213"))
         compose.setContent {
             val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             androidx.compose.foundation.layout.Column {

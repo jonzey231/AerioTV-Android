@@ -75,6 +75,8 @@ internal fun TvMediaTab(
     recommended: List<MediaItem> = emptyList(),
     /** Holiday collections offered on the Movies tab (empty hides the shelf). */
     collections: List<SeasonalCollection> = emptyList(),
+    /** A collection, studio or network is picked rather than text searched for; [isSearching] is true for both. */
+    filtered: Boolean = false,
     /** The selected collection; [isSearching] is true while one is selected. */
     activeCollection: SeasonalCollection? = null,
     onCollection: (SeasonalCollection?) -> Unit = {},
@@ -367,7 +369,9 @@ internal fun TvMediaTab(
             isSearching -> "Results"
             else -> kind.libraryTitle
         },
-        headerCount = if (isSearching) gridItems.count { it.note == null } else gridItems.size,
+        // A search counts what is here to play. A picked collection counts all it shows, like its chip;
+        // it can be the windowed library, where looking at every title reads it from the database.
+        headerCount = if (isSearching && !filtered) gridItems.count { it.note == null } else gridItems.size,
         columns = 7,
         gridRowSpacing = 24.dp,
         sortActions = sortActions,

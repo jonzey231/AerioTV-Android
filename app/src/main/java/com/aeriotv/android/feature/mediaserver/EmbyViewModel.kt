@@ -1,7 +1,8 @@
 package com.aeriotv.android.feature.mediaserver
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import com.aeriotv.android.core.media.seerr.SeerrRepository
+import com.aeriotv.android.core.media.share.MediaServerShare
+import com.aeriotv.android.core.media.MediaServerStore
 import kotlinx.coroutines.flow.first
 import com.aeriotv.android.core.media.emby.EmbyAccess
 import com.aeriotv.android.core.media.emby.EmbyConnect
@@ -13,18 +14,10 @@ import com.aeriotv.android.core.media.emby.EmbyServer
 import com.aeriotv.android.core.media.emby.EmbySetup
 import com.aeriotv.android.core.media.emby.EmbyUser
 import com.aeriotv.android.core.media.server.ServerKind
-import com.aeriotv.android.core.media.server.ServerLibrary
 import com.aeriotv.android.core.media.server.ServerRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -35,10 +28,10 @@ import javax.inject.Inject
 @HiltViewModel
 class EmbyViewModel @Inject constructor(
     private val access: EmbyAccess,
-    store: com.aeriotv.android.core.media.MediaServerStore,
-    private val share: com.aeriotv.android.core.media.share.MediaServerShare,
-    private val seerr: com.aeriotv.android.core.media.seerr.SeerrRepository,
-) : ViewModel() {
+    store: MediaServerStore,
+    share: MediaServerShare,
+    seerr: SeerrRepository,
+) : UserServerViewModel<EmbyViewModel.Step>(ServerKind.EMBY, Step.Idle, store, share, seerr) {
     /** Where the sign-in stands. [Idle] is signed out, or signed in when [setup] is set. */
     sealed interface Step {
         data object Idle : Step
@@ -50,19 +43,6 @@ class EmbyViewModel @Inject constructor(
         data class ConnectServers(val servers: List<EmbyConnectServer>) : Step
     }
 
-    data class Ui(
-        val step: Step = Step.Idle,
-        val busy: Boolean = false,
-        val error: String? = null,
-        val libraries: List<ServerLibrary> = emptyList(),
-    )
-
-    private val _ui = MutableStateFlow(Ui())
-    val ui: StateFlow<Ui> = _ui.asStateFlow()
-
-    val setup: StateFlow<EmbySetup?> = store.account(ServerKind.EMBY).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    private var job: Job? = null
     private var account: EmbyConnectAccount? = null
 
     /** The route of the server signed in to, from its address. */
@@ -71,7 +51,7 @@ class EmbyViewModel @Inject constructor(
     /** "Sign In to Emby": look on the home network first. */
     fun start() = run(Step.Choosing(emptyList(), searching = true)) {
         val found = access.find()
-        _ui.update { it.copy(step = Step.Choosing(found, searching = false)) }
+        state.update { it.copy(step = Step.Choosing(found, searching = false)) }
     }
 
     fun typeAddress() = show(Step.Address)
@@ -86,7 +66,7 @@ class EmbyViewModel @Inject constructor(
     private suspend fun loadUsers(server: EmbyServer) {
         // A server that hides its user list still signs in by name.
         val users = access.users(server).orEmpty()
-        _ui.update { it.copy(step = if (users.isEmpty()) Step.Password(server, null) else Step.Users(server, users), busy = false, error = null) }
+        state.update { it.copy(step = if (users.isEmpty()) Step.Password(server, null) else Step.Users(server, users), busy = false, error = null) }
     }
 
     /** A user with no password signs in at once; otherwise the password is asked for. */
@@ -108,7 +88,7 @@ class EmbyViewModel @Inject constructor(
     fun startConnect() = run(busy = true) {
         val connect = access.connect()
         val pin = connect.createPin() ?: return@run fail("Could not reach Emby Connect. Check the connection and try again.")
-        _ui.update { it.copy(step = Step.Code(pin.code), busy = false, error = null) }
+        state.update { it.copy(step = Step.Code(pin.code), busy = false, error = null) }
         waitFor(connect, pin)
     }
 
@@ -122,14 +102,14 @@ class EmbyViewModel @Inject constructor(
                 EmbyConnect.PinState.WAITING, null -> Unit
             }
         }
-        _ui.update { it.copy(busy = true) }
+        state.update { it.copy(busy = true) }
         val signedIn = connect.account(pin) ?: return fail("Emby Connect did not finish signing in. Try again.")
         account = signedIn
         val servers = connect.servers(signedIn) ?: return fail("Could not get your servers from Emby Connect.")
         when (servers.size) {
             0 -> fail("This Emby Connect account has no server it can use.")
             1 -> join(servers.single())
-            else -> _ui.update { it.copy(step = Step.ConnectServers(servers), busy = false, error = null) }
+            else -> state.update { it.copy(step = Step.ConnectServers(servers), busy = false, error = null) }
         }
     }
 
@@ -142,77 +122,16 @@ class EmbyViewModel @Inject constructor(
         finish()
     }
 
-    private fun finish() {
-        _ui.update { Ui() }
-        // Not the sign-in's job: leaving the page must not stop this half way.
-        viewModelScope.launch {
-            // Other devices pick the sign-in up, and what they shared that waited for Emby is taken.
-            share.serverChanged(ServerKind.EMBY)
-            share.applyWaiting(ServerKind.EMBY)
-            loadLibraries()
-        }
-    }
-
-    fun cancel() {
-        job?.cancel()
+    override fun cancel() {
+        super.cancel()
         account = null
-        _ui.update { Ui(libraries = it.libraries) }
     }
 
-    fun signOut() {
-        job?.cancel()
-        _ui.update { it.copy(busy = true, error = null) }
-        // Not the sign-in's job: leaving the page must not stop a sign-out half way.
-        viewModelScope.launch { forget() }
-    }
+    override suspend fun readLibraries() = access.libraries()
 
-    private suspend fun forget() {
-        // The request server signed in with the Emby account goes too.
-        val viaEmby = seerr.store.setup.first()?.serverKind == ServerKind.EMBY.label
-        if (viaEmby) {
-            share.seerrRemoved()
-            seerr.disconnect()
-        }
-        share.serverRemoved(ServerKind.EMBY)
-        access.signOut()
-        _ui.update { Ui() }
-    }
+    override suspend fun answers(address: String) = access.serverAt(address) != null
 
-    /** Reads the server's libraries for the choice below the sign-in; nothing when signed out. */
-    fun refresh() = viewModelScope.launch { loadLibraries() }
-
-    private suspend fun loadLibraries() {
-        val libraries = access.libraries() ?: return
-        _ui.update { it.copy(libraries = libraries) }
-    }
-
-    fun toggleLibrary(key: String) = viewModelScope.launch {
-        val all = _ui.value.libraries.map { it.key }.toSet()
-        val current = setup.value?.libraryKeys ?: all
-        val next = if (key in current) current - key else current + key
-        // The library reads the new choice from the setup; all chosen is stored as "all".
-        access.setLibraries(next.takeUnless { it == all })
-        share.serverChanged(ServerKind.EMBY)
-    }
-
-    private fun show(step: Step) {
-        job?.cancel()
-        _ui.update { it.copy(step = step, busy = false, error = null) }
-    }
-
-    private fun fail(message: String) {
-        _ui.update { it.copy(busy = false, error = message) }
-    }
-
-    private fun run(step: Step? = null, busy: Boolean = false, block: suspend () -> Unit) {
-        job?.cancel()
-        _ui.update { it.copy(step = step ?: it.step, busy = busy, error = null) }
-        job = viewModelScope.launch { block() }
-    }
-
-    override fun onCleared() {
-        job?.cancel()
-    }
+    override suspend fun forgetSignIn() = access.signOut()
 
     companion object {
         /** How often to ask whether the code has been entered. Emby's clients set no interval. */

@@ -68,8 +68,9 @@ object SeerrParser {
                 tmdbId = media.long("tmdbId")?.toInt() ?: return@mapNotNull null,
                 isMovie = movie,
                 status = request.long("status")?.toInt() ?: return@mapNotNull null,
-                media = SeerrStatus.of(media.long("status")?.toInt()),
-                download = download(media),
+                // The 4K copy of a title has its own status and download beside the usual one's.
+                media = SeerrStatus.of(media.long(if (request.is4k) "status4k" else "status")?.toInt()),
+                download = download(media, request.is4k),
                 seasonsDone = seasonsDone(request),
             )
         }
@@ -98,7 +99,8 @@ object SeerrParser {
         val media = show["mediaInfo"] as? JsonObject
         val states = media.objects("seasons").associate { it.long("seasonNumber")?.toInt() to SeerrStatus.of(it.long("status")?.toInt()) }
         // A request the server declined (3) leaves its seasons open to ask for again.
-        val asked = media.objects("requests").filter { it.long("status")?.toInt() != DECLINED }
+        // A request for the 4K copy leaves the usual one open to ask for too.
+        val asked = media.objects("requests").filter { it.long("status")?.toInt() != DECLINED && !it.is4k }
             .flatMap { it.objects("seasons") }.mapNotNull { it.long("seasonNumber")?.toInt() }.toSet()
         return show.objects("seasons").mapNotNull { season ->
             val number = season.long("seasonNumber")?.toInt()?.takeIf { it > 0 } ?: return@mapNotNull null // specials
@@ -133,8 +135,10 @@ object SeerrParser {
         )
     }
 
-    private fun download(media: JsonObject?): SeerrDownload? {
-        val files = (media?.get("downloadStatus") as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+    private val JsonObject.is4k: Boolean get() = str("is4k") == "true"
+
+    private fun download(media: JsonObject?, fourK: Boolean = false): SeerrDownload? {
+        val files = (media?.get(if (fourK) "downloadStatus4k" else "downloadStatus") as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
         val size = files.sumOf { it.long("size") ?: 0 }
         if (size <= 0) return null
         val now = System.currentTimeMillis()

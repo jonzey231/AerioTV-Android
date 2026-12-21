@@ -56,14 +56,14 @@ class ServerSetupStepScreenTest {
         every { this@mockk.passwordKind } returns this@ServerSetupStepScreenTest.via
     }
     private var done = 0
-    private val embyUi = MutableStateFlow(EmbyViewModel.Ui())
+    private val embyUi = MutableStateFlow(UserServerUi<EmbyViewModel.Step>(EmbyViewModel.Step.Idle))
     private val embySetup = MutableStateFlow<com.aeriotv.android.core.media.emby.EmbySetup?>(null)
     private val embyVm = mockk<EmbyViewModel>(relaxed = true) {
         every { this@mockk.ui } returns embyUi
         every { this@mockk.setup } returns embySetup
     }
 
-    private val jellyfinUi = MutableStateFlow(JellyfinViewModel.Ui())
+    private val jellyfinUi = MutableStateFlow(UserServerUi<JellyfinViewModel.Step>(JellyfinViewModel.Step.Idle))
     private val jellyfinSetup = MutableStateFlow<UserServerSetup?>(null)
     private val jellyfinVm = mockk<JellyfinViewModel>(relaxed = true) {
         every { this@mockk.ui } returns jellyfinUi
@@ -204,11 +204,11 @@ class ServerSetupStepScreenTest {
         show()
         text(ServerSetupCopy.SIGN_IN_EMBY).performClick()
         verify { embyVm.start() }
-        embyUi.value = EmbyViewModel.Ui(step = EmbyViewModel.Step.Code("48213"))
+        embyUi.value = UserServerUi<EmbyViewModel.Step>(step = EmbyViewModel.Step.Code("48213"))
         compose.waitForIdle()
         text("48213").assertExists()
         text(ServerSetupCopy.SKIP).assertExists()
-        embyUi.value = EmbyViewModel.Ui()
+        embyUi.value = UserServerUi<EmbyViewModel.Step>(EmbyViewModel.Step.Idle)
         embySetup.value = com.aeriotv.android.core.media.emby.EmbySetup(
             com.aeriotv.android.core.media.emby.EmbyServer("e", "Home Emby", "http://h:8096"), "u", "alex", "t", null,
         )
@@ -225,11 +225,11 @@ class ServerSetupStepScreenTest {
         text(ServerSetupCopy.SIGN_IN_JELLYFIN).performClick()
         verify { jellyfinVm.start() }
         val home = UserServer("j", "Home Jellyfin", "http://h:8096")
-        jellyfinUi.value = JellyfinViewModel.Ui(step = JellyfinViewModel.Step.Code(home, "482913"))
+        jellyfinUi.value = UserServerUi<JellyfinViewModel.Step>(step = JellyfinViewModel.Step.Code(home, "482913"))
         compose.waitForIdle()
         text("482 913").assertExists()
         text(ServerSetupCopy.SKIP).assertExists()
-        jellyfinUi.value = JellyfinViewModel.Ui()
+        jellyfinUi.value = UserServerUi<JellyfinViewModel.Step>(JellyfinViewModel.Step.Idle)
         jellyfinSetup.value = UserServerSetup(home, "u", "alex", "t", null)
         compose.waitForIdle()
         text(ServerSetupCopy.DONE_TITLE).assertExists()
@@ -263,10 +263,10 @@ class ServerSetupStepScreenTest {
         verify { jellyfinVm.start() }
 
         // Its steps show, and leaving them comes back here with nothing lost.
-        jellyfinUi.value = JellyfinViewModel.Ui(step = JellyfinViewModel.Step.Address)
+        jellyfinUi.value = UserServerUi<JellyfinViewModel.Step>(step = JellyfinViewModel.Step.Address)
         compose.waitForIdle()
         compose.onAllNodesWithText(ServerSetupCopy.DONE_TITLE).assertCountEquals(0)
-        jellyfinUi.value = JellyfinViewModel.Ui()
+        jellyfinUi.value = UserServerUi<JellyfinViewModel.Step>(JellyfinViewModel.Step.Idle)
         compose.waitForIdle()
         text("Plex: Home").assertExists()
 
@@ -326,14 +326,14 @@ class ServerSetupStepScreenTest {
     fun `leaving the step cancels an unfinished sign in, but finishing one does not`() {
         val shown = androidx.compose.runtime.mutableStateOf(true)
         opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, false)
-        embyUi.value = EmbyViewModel.Ui(step = EmbyViewModel.Step.Code("48213"))
+        embyUi.value = UserServerUi<EmbyViewModel.Step>(step = EmbyViewModel.Step.Code("48213"))
         compose.setContent {
             if (shown.value) {
                 ServerSetupStepScreen("p", childOnly = false, onDone = {}, plexVm = plexVm, vm = stepVm, embyVm = embyVm, jellyfinVm = jellyfinVm)
             }
         }
         compose.waitForIdle()
-        embyUi.value = EmbyViewModel.Ui()
+        embyUi.value = UserServerUi<EmbyViewModel.Step>(EmbyViewModel.Step.Idle)
         embySetup.value = UserServerSetup(UserServer("e", "Home Emby", "http://h:8097"), "u", "alex", "t", null)
         compose.waitForIdle()
         verify(exactly = 0) { embyVm.cancel() }

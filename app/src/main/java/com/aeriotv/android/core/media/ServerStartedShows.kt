@@ -1,6 +1,5 @@
 package com.aeriotv.android.core.media
 
-import com.aeriotv.android.core.data.db.dao.MediaServerDao
 import com.aeriotv.android.core.data.vod.VodCatalogStore
 import com.aeriotv.android.core.media.state.ServerStartedEpisode
 import kotlinx.coroutines.CoroutineScope
@@ -26,12 +25,12 @@ import javax.inject.Singleton
 @Singleton
 class ServerStartedShows internal constructor(
     private val repository: MediaServerRepository,
-    private val dao: MediaServerDao,
+    private val library: MediaServerLibrary,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
 ) {
-    @Inject constructor(repository: MediaServerRepository, dao: MediaServerDao) :
-        this(repository, dao, CoroutineScope(SupervisorJob() + Dispatchers.IO), System::currentTimeMillis)
+    @Inject constructor(repository: MediaServerRepository, library: MediaServerLibrary) :
+        this(repository, library, CoroutineScope(SupervisorJob() + Dispatchers.IO), System::currentTimeMillis)
 
     private val lock = Mutex()
     @Volatile private var lastMs = 0L
@@ -39,21 +38,31 @@ class ServerStartedShows internal constructor(
     private val _episodes = MutableStateFlow<List<ServerStartedEpisode>>(emptyList())
     val episodes: StateFlow<List<ServerStartedEpisode>> = _episodes.asStateFlow()
 
-    /** The TV Shows tab came on screen: look again if it has been a minute. */
+    /** Whose episodes these are; see [MediaScope.ownerNow]. */
+    @Volatile private var owner = ""
+
+    /** The TV Shows tab came on screen: look again if it has been a minute, or if someone else is watching. */
     fun refreshIfStale() {
+        val now = MediaScope.ownerNow()
+        if (owner != now) {
+            owner = now
+            lastMs = 0L
+            _episodes.value = emptyList()
+        }
         if (clock() - lastMs < MIN_GAP_MS) return
         scope.launch { refresh() }
     }
 
     private suspend fun refresh() = lock.withLock {
-        runCatching {
+        val asked = owner
+        runCatchingUnlessCancelled {
             lastMs = clock()
             val sessions = repository.sessions()
-            if (sessions.isEmpty()) { _episodes.value = emptyList(); return@runCatching }
+            if (sessions.isEmpty()) { _episodes.value = emptyList(); return@runCatchingUnlessCancelled }
             // Asked at once, so a slow server does not hold up another's shows any longer than itself.
             val decks = coroutineScope { sessions.map { async { it.onDeck() } }.awaitAll() }
             // Nobody answered: keep what was shown.
-            if (decks.all { it == null }) return@runCatching
+            if (decks.all { it == null } || MediaScope.ownerNow() != asked) return@runCatchingUnlessCancelled
             val all = decks.filterNotNull().flatten().mapNotNull { e ->
                 val show = e.showKey ?: return@mapNotNull null
                 // On Deck also holds the next unwatched episode of a show you are watching, at
@@ -62,7 +71,7 @@ class ServerStartedShows internal constructor(
                     episodeKey = e.ratingKey, showKey = show, showTitle = e.showTitle ?: return@mapNotNull null,
                     showThumb = e.showThumb, season = e.season, episode = e.episode,
                     viewOffsetMs = e.viewOffsetMs, durationMs = e.durationMs, lastViewedAt = e.lastViewedAt,
-                    linkedSeriesKey = dao.linkedItemKey(VodCatalogStore.KIND_SERIES, show),
+                    linkedSeriesKey = library.playlistItemKey(VodCatalogStore.KIND_SERIES, show),
                 )
             }
             // One server keeps its own order. With several, the most recent first, and a playlist

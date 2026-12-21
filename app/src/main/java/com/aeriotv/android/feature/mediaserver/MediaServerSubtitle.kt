@@ -17,12 +17,12 @@ import kotlinx.coroutines.flow.stateIn
 
 /**
  * The line under the Media Server row in Settings: what is connected ("Plex", "Plex, Emby and
- * Seerr"). With nothing connected it reads "Plex", as it always has.
+ * Seerr"). With nothing connected it names what can be.
  */
 fun mediaServerSubtitle(servers: Set<ServerKind>, seerr: Boolean): String {
     val names = ServerKind.entries.filter { it in servers }.map { it.label } + listOfNotNull("Seerr".takeIf { seerr && servers.isNotEmpty() })
     return when (names.size) {
-        0 -> "Plex"
+        0 -> ServerKind.entries.map { it.label }.let { it.dropLast(1).joinToString(", ") + " or " + it.last() }
         1 -> names.single()
         else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
     }

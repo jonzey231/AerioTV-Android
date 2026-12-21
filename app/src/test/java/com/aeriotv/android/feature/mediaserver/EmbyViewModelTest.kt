@@ -51,7 +51,11 @@ class EmbyViewModelTest {
         coEvery { libraries() } returns listOf(ServerLibrary("lib-movies", "Movies", com.aeriotv.android.core.media.server.ServerLibraryType.MOVIE))
     }
     private val emby = MutableStateFlow<EmbySetup?>(null)
-    private val store = mockk<MediaServerStore> { every { account(ServerKind.EMBY) } returns this@EmbyViewModelTest.emby }
+    private val store = mockk<MediaServerStore> {
+        every { account(ServerKind.EMBY) } returns this@EmbyViewModelTest.emby
+        coEvery { setLibraries(ServerKind.EMBY, any(), any()) } returns Unit
+    }
+    private val signedIn = EmbySetup(server, "user-1", "alex", "t", null)
 
     private val share = mockk<com.aeriotv.android.core.media.share.MediaServerShare>(relaxed = true)
     private val seerrSetup = MutableStateFlow<com.aeriotv.android.core.media.seerr.SeerrSetup?>(null)
@@ -79,7 +83,7 @@ class EmbyViewModelTest {
         val vm = vm()
         vm.pick(server, alex)
         assertEquals(Step.Password(server, "alex"), vm.ui.value.step)
-        coEvery { access.signIn(server, "kid", "") } returns true
+        coEvery { access.signIn(server, "kid", "") } answers { emby.value = signedIn; true }
         vm.pick(server, kid)
         advanceUntilIdle()
         assertEquals(Step.Idle, vm.ui.value.step)
@@ -173,7 +177,7 @@ class EmbyViewModelTest {
         vm.signOut()
         advanceUntilIdle()
         coVerify { access.signOut() }
-        assertEquals(EmbyViewModel.Ui(), vm.ui.value)
+        assertEquals(UserServerUi<EmbyViewModel.Step>(EmbyViewModel.Step.Idle), vm.ui.value)
     }
 
     @Test fun `a sign-in is shared and takes what waited for it`() = runTest(main.dispatcher) {
@@ -195,12 +199,13 @@ class EmbyViewModelTest {
     }
 
     @Test fun `a library choice is shared`() = runTest(main.dispatcher) {
+        emby.value = signedIn
         val vm = vm()
         vm.refresh()
         advanceUntilIdle()
         vm.toggleLibrary("lib-movies")
         advanceUntilIdle()
-        coVerify { access.setLibraries(emptySet()) }
+        coVerify { store.setLibraries(ServerKind.EMBY, emptySet(), any()) }
         coVerify(exactly = 1) { share.serverChanged(ServerKind.EMBY) }
     }
 

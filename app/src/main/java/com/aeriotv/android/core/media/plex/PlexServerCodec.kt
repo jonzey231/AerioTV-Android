@@ -29,5 +29,5 @@ object PlexServerCodec {
         }
     }.toString()
 
-    fun decode(text: String): PlexServer? = PlexParser.servers(text).firstOrNull()
+    fun decode(text: String): PlexServer? = PlexParser.servers(text)?.firstOrNull()
 }

@@ -1,5 +1,7 @@
 package com.aeriotv.android.core.media.share
 
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.aeriotv.android.core.media.seerr.SeerrConnect
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
@@ -20,6 +22,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -110,26 +114,58 @@ class MediaServerShare internal constructor(
         return sendBack
     }
 
-    /** Takes in a profile's data from Dispatcharr Sync. True when this device should send its own back. */
-    suspend fun receiveSync(remote: JsonObject, isBase: Boolean): Boolean {
+    /**
+     * What came of [receiveSync]: whether to send this device's own back, and whether to try the same
+     * data again, which holds up this device's own changes until then. A server on another network
+     * that did not answer is not worth that: see [retryUnapplied].
+     */
+    data class Received(val sendBack: Boolean, val tryAgain: Boolean)
+
+    /** Takes in a profile's data from Dispatcharr Sync. */
+    suspend fun receiveSync(remote: JsonObject, isBase: Boolean): Received {
         val newer = isBase && receive(remote)
-        val part = PlexAccountPart.of(remote) ?: return newer || (isBase && account.outgoing(true) != null)
+        val part = PlexAccountPart.of(remote)
+            ?: return Received(newer || (isBase && account.outgoing(true) != null), tryAgain = false)
         val result = account.receive(part, isBase, SharedSetup.flagOf(stored(), SharedSetup.PER_PROFILE) == false)
         // The request server signs in with the Plex account, so it waits for one.
-        if (result.signedIn) lock.withLock { apply(stored(), setOf(SharedSetup.SEERR)) }
-        return newer || result.localIsNewer
+        if (result.signedIn) lock.withLock { applyAll(stored(), setOf(SharedSetup.SEERR)) }
+        return Received(newer || result.localIsNewer, result.unanswered)
+    }
+
+    /** Parts taken in that could not be applied yet because a server did not answer; tried again with the next data. */
+    private suspend fun unapplied(): Set<String> = dataStore.data.first()[UNAPPLIED].orEmpty()
+
+    /** Applies [parts] and whatever an earlier try left over, and keeps what still did not work for the next one. */
+    private suspend fun applyAll(doc: JsonObject, parts: Set<String>) {
+        // What was left over is the shared setup's, never a profile's own account's.
+        if (ownAccount()) {
+            apply(doc, parts)
+            return
+        }
+        val before = unapplied()
+        val left = apply(doc, parts + before.filterNot { SharedSetup.isRemoved(doc, it) })
+        if (left != before) dataStore.edit { if (left.isEmpty()) it.remove(UNAPPLIED) else it[UNAPPLIED] = left }
+    }
+
+    /** Tries what an earlier document asked for and a server that did not answer then held up. */
+    suspend fun retryUnapplied() {
+        if (unapplied().isEmpty()) return
+        lock.withLock { applyAll(stored(), emptySet()) }
     }
 
     /** Whether each profile has its own account was switched here. */
     suspend fun perProfileChanged(on: Boolean) = record(SharedSetup.PER_PROFILE, SharedSetup.flag(on, now()))
 
     /** Changes when the shared setup changes, here or elsewhere. */
-    val document: Flow<String?> = dataStore.data.map { it[DOC] }.distinctUntilChanged()
+    val document: Flow<String?> = dataStore.data.map { it[DOC] }.distinctUntilChanged().map { plex.store.open(it) }
+        .flowOn(Dispatchers.IO)
 
     private suspend fun stored(): JsonObject = decode(document.first())
 
     private suspend fun save(doc: JsonObject) {
-        dataStore.edit { it[DOC] = doc.toString() }
+        // It holds the request server's address, so it is sealed like the sign-ins.
+        val sealed = plex.store.seal(doc.toString())
+        dataStore.edit { it[DOC] = sealed }
     }
 
     /** What this device would send: what it has recorded, plus anything set up before this existed. */
@@ -211,7 +247,9 @@ class MediaServerShare internal constructor(
     private suspend fun record(part: String, value: JsonObject) = record(listOf(part to value))
 
     private suspend fun record(parts: List<Pair<String, JsonObject>>) {
-        lock.withLock { save(parts.fold(current()) { doc, (part, value) -> SharedSetup.with(doc, part, value) }) }
+        lock.withLock {
+            save(parts.fold(current()) { doc, (part, value) -> SharedSetup.with(doc, part, SharedSetup.after(doc, part, value)) })
+        }
         // Dispatcharr Sync watches the document; Google Drive is told.
         if (preferences.syncMasterEnabled.first()) pushToDrive(context)
     }
@@ -221,13 +259,15 @@ class MediaServerShare internal constructor(
      * this device holds something newer than [remote], which should then be sent back.
      */
     suspend fun receive(remote: JsonObject): Boolean = lock.withLock {
+        // Held here but not readable this moment: merging into nothing would lose what it says.
+        if (dataStore.data.first()[DOC] != null && document.first() == null) return@withLock false
         val before = current()
         // A sign-in is never kept here: this document also goes to Google Drive.
         val arriving = JsonObject(remote - PlexAccountPart.PART - ServerKind.USER_KINDS.map(UserAccountPart::part).toSet())
         val merged = SharedSetup.merge(before, arriving)
         if (stored() != merged) save(merged)
         val changed = merged.keys.filter { merged[it] != before[it] }.toSet()
-        if (changed.isNotEmpty()) apply(merged, changed)
+        if (changed.isNotEmpty() || unapplied().isNotEmpty()) applyAll(merged, changed)
         merged != arriving
     }
 
@@ -244,49 +284,62 @@ class MediaServerShare internal constructor(
             listOfNotNull(SharedSetup.part(kind), SharedSetup.SEERR.takeIf { seerrKind == kind.label })
         }
         // A removal recorded before this sign-in has nothing to do with it.
-        apply(doc, parts.filterNot { SharedSetup.isRemoved(doc, it) }.toSet())
+        applyAll(doc, parts.filterNot { SharedSetup.isRemoved(doc, it) }.toSet())
     }
 
     /** After a sign-in arrived from another device: the request server, if it signs in with [kind]. */
     suspend fun requestServerWaiting(kind: ServerKind) = lock.withLock {
         val doc = stored()
         if (SharedSetup.seerrKindOf(doc) == kind.label && !SharedSetup.isRemoved(doc, SharedSetup.SEERR)) {
-            apply(doc, setOf(SharedSetup.SEERR))
+            applyAll(doc, setOf(SharedSetup.SEERR))
         }
     }
 
-    private suspend fun apply(doc: JsonObject, parts: Set<String>) {
+    /**
+     * Brings this device in line with [parts] of [doc], and returns the parts to try again because a
+     * server did not answer. Nothing here is a change the person made, so no sign-in's time moves
+     * except to that of a removal: a newer time would make this device's old sign-in win everywhere.
+     */
+    private suspend fun apply(doc: JsonObject, parts: Set<String>): Set<String> {
+        val left = HashSet<String>()
         runCatching {
             if (SharedSetup.PER_PROFILE in parts) {
                 SharedSetup.flagOf(doc, SharedSetup.PER_PROFILE)?.let { plex.store.setPerProfile(it) }
             }
-            if (SharedSetup.PLEX in parts) applyPlex(doc)
+            if (SharedSetup.PLEX in parts && !applyPlex(doc)) left += SharedSetup.PLEX
             ServerKind.USER_KINDS.forEach { if (SharedSetup.part(it) in parts) applyServer(it, doc) }
-            if (SharedSetup.SEERR in parts || SharedSetup.SEERR_SIGN_IN in parts) applySeerr(doc)
+            if ((SharedSetup.SEERR in parts || SharedSetup.SEERR_SIGN_IN in parts) && !applySeerr(doc)) left += SharedSetup.SEERR
             // "Notify Me When Ready" and playlist reporting stay per device: a document from an
             // older build may still carry them, and they are kept but not applied.
         }.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it
             Log.w(TAG, "shared setup not applied: ${it.javaClass.simpleName}")
         }
+        return left
     }
 
-    private suspend fun applyPlex(doc: JsonObject) {
-        val setup = plex.store.plex.first() ?: return
+    /** False when Plex did not answer. */
+    private suspend fun applyPlex(doc: JsonObject): Boolean {
+        val scope = MediaScope.suffixNow()
+        val setup = plex.store.plex.first() ?: return true
         if (SharedSetup.isRemoved(doc, SharedSetup.PLEX)) {
             // A request server signed in to with another server stays.
             if (seerr.store.setup.first()?.viaPlex != false) seerr.disconnect()
-            plex.signOut()
+            plex.signOut(at = SharedSetup.changedAt(doc, SharedSetup.PLEX))
             library.clear()
-            return
+            return true
         }
-        val wanted = SharedSetup.plexOf(doc) ?: return
+        val wanted = SharedSetup.plexOf(doc) ?: return true
         if (setup.server?.id != wanted.serverId) {
             // Only a server this account can see is taken.
-            val server = plex.client().servers(setup.accountToken)?.firstOrNull { it.id == wanted.serverId } ?: return
-            plex.store.setServer(server)
+            val servers = plex.client().servers(setup.accountToken) ?: return false
+            val server = servers.firstOrNull { it.id == wanted.serverId } ?: return true
+            // Another profile may be active by now, and this is not its server.
+            if (MediaScope.suffixNow() != scope) return false
+            plex.store.setServer(server, at = null)
         }
-        plex.store.setLibraries(wanted.libraries)
+        plex.store.setLibraries(wanted.libraries, at = null)
+        return true
     }
 
     /** The kind of server the request server was signed in to with; null when none or not known. */
@@ -297,32 +350,35 @@ class MediaServerShare internal constructor(
         val setup = plex.store.account(kind).first() ?: return
         if (SharedSetup.isRemoved(doc, SharedSetup.part(kind))) {
             if (requestsVia() == kind) seerr.disconnect()
-            plex.signOut(kind)
+            plex.signOut(kind, at = SharedSetup.changedAt(doc, SharedSetup.part(kind)))
             return
         }
         val wanted = SharedSetup.serverOf(doc, kind) ?: return
-        if (setup.server.id == wanted.serverId) plex.store.setLibraries(kind, wanted.libraries)
+        if (setup.server.id == wanted.serverId) plex.store.setLibraries(kind, wanted.libraries, at = null)
     }
 
-    private suspend fun applySeerr(doc: JsonObject) {
+    /** False when the request server did not answer. */
+    private suspend fun applySeerr(doc: JsonObject): Boolean {
         val here = seerr.store.setup.first()
         if (SharedSetup.isRemoved(doc, SharedSetup.SEERR)) {
             if (here != null) seerr.disconnect()
-            return
+            return true
         }
-        val url = SharedSetup.seerrUrl(doc) ?: return
+        val url = SharedSetup.seerrUrl(doc) ?: return true
         val said = SharedSetup.seerrKindOf(doc)
         // The same address may have moved to another server; written before kinds, it says nothing.
-        if (here?.baseUrl == url && (said == null || said == (here.serverKind ?: ServerKind.PLEX.label))) return
+        if (here?.baseUrl == url && (said == null || said == (here.serverKind ?: ServerKind.PLEX.label))) return true
         // A kind this version does not know waits for an update: Plex would only be refused.
-        val kind = if (said == null) ServerKind.PLEX else ServerKind.ofLabel(said) ?: return
+        val kind = if (said == null) ServerKind.PLEX else ServerKind.ofLabel(said) ?: return true
         if (kind == ServerKind.PLEX) {
-            if (plex.store.plex.first() != null) seerr.connect(url)
+            if (plex.store.plex.first() == null) return true
+            return (seerr.connect(url) as? SeerrConnect.Failed)?.unreachable != true
         } else if (plex.store.account(kind).first() != null) {
             // The address is kept and the session comes with that server's sign-in, else its
             // password is asked for once. Plex is never tried.
             seerr.adopt(kind, url)
         }
+        return true
     }
 
     private fun decode(text: String?): JsonObject =
@@ -333,5 +389,6 @@ class MediaServerShare internal constructor(
     private companion object {
         const val TAG = "MediaServerShare"
         val DOC = stringPreferencesKey("document")
+        val UNAPPLIED = stringSetPreferencesKey("unapplied")
     }
 }

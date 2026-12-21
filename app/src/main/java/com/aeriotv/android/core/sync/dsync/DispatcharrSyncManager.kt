@@ -1589,6 +1589,8 @@ class DispatcharrSyncManager @Inject constructor(
             Log.i(TAG, "[DSYNC] pull ${key.suffix} bytes=$bytes not newer")
             if (key == DsyncKey.Progress) runCatching { retryHeldProgress(s, env) }
                 .onFailure { Log.w(TAG, "[DSYNC] progress held retry failed: ${it.javaClass.simpleName}") }
+            if (key == DsyncKey.MediaServers && isBase(s)) runCatching { mediaShare.get().retryUnapplied() }
+                .onFailure { Log.w(TAG, "[DSYNC] media servers retry failed: ${it.javaClass.simpleName}") }
             if (healIfLocalDiffers(s, key, env) == ApplyResult.NotReady) return
         }
         if (key == DsyncKey.RecProgress || key == DsyncKey.Progress) {
@@ -3044,7 +3046,10 @@ class DispatcharrSyncManager @Inject constructor(
                 // sign-in can move the other media server category too, which is not a change either.
                 s.suppressUntil[key] = System.currentTimeMillis() + SUPPRESS_MS
                 s.suppressUntil[DsyncKey.MediaServerAccounts] = System.currentTimeMillis() + SUPPRESS_MS
-                if (mediaShare.get().receiveSync(d, isBase(s))) {
+                val received = mediaShare.get().receiveSync(d, isBase(s))
+                // plex.tv did not answer about the account: not counted as read, so the next pull tries again.
+                if (received.tryAgain) return ApplyResult.NotReady
+                if (received.sendBack) {
                     setDirty(s, key, true)
                     schedule(s, key, 0L)
                 }

@@ -52,9 +52,9 @@ class PlaylistMarksViewModel @Inject constructor(private val library: MediaServe
     val revision = library.revision
 
     suspend fun copies(titles: List<SeerrTitle>): Map<Int, MediaServerLibrary.Copies> =
-        titles.distinctBy { it.tmdbId }.associate {
-            it.tmdbId to library.copiesOf(if (it.isMovie) "m" else "s", it.tmdbId, it.title, it.year)
-        }
+        library.copiesOfAll(
+            titles.distinctBy { it.tmdbId }.map { MediaServerLibrary.Wanted(if (it.isMovie) "m" else "s", it.tmdbId, it.title, it.year) },
+        ).mapKeys { it.key.tmdbId }
 }
 
 @Composable

@@ -95,7 +95,7 @@ fun JellyfinSettingsSection(viewModel: JellyfinViewModel) {
                 setup = signedIn,
                 route = viewModel.route(signedIn),
                 libraries = ui.libraries,
-                busy = ui.busy,
+                busy = ui.busy || ui.reading,
                 onReconnect = { viewModel.refresh() },
                 onChange = { viewModel.start() },
                 onToggleLibrary = { viewModel.toggleLibrary(it) },

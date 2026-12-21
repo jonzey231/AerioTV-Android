@@ -1,18 +1,14 @@
 package com.aeriotv.android.core.media.jellyfin
 
-import com.aeriotv.android.core.media.server.MediaServerSession
+import com.aeriotv.android.core.media.server.UserMediaSession
 import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.server.ServerPlayback
 import com.aeriotv.android.core.media.server.ServerPlays
 import com.aeriotv.android.core.media.server.ServerRoute
 
 /**
- * [MediaServerSession] for a Jellyfin server signed in as [userId]. [serverId] is the server's
+ * [UserMediaSession] for a Jellyfin server signed in as [userId]. [serverId] is the server's
  * [ServerKind.tag], which is also the tag of its titles.
- *
- * Progress: the app reports Plex's way, a "playing" or "paused" state every few seconds and
- * "stopped" at the end. Jellyfin wants a start, then progress, then a stop, all under one play
- * session id; this session keeps one per title being played and makes the calls.
  */
 class JellyfinMediaSession(
     private val client: JellyfinClient,
@@ -22,9 +18,8 @@ class JellyfinMediaSession(
     override val serverId: String,
     override val libraryKeys: Set<String>?,
     override val route: ServerRoute,
-    /** Kept by the provider: the app asks for a session per report, and play sessions span them. */
-    private val plays: ServerPlays = ServerPlays(),
-) : MediaServerSession {
+    plays: ServerPlays = ServerPlays(),
+) : UserMediaSession(plays) {
     override val kind: ServerKind get() = ServerKind.JELLYFIN
 
     /** Jellyfin has no paid tier. */
@@ -40,26 +35,13 @@ class JellyfinMediaSession(
         client.recentlyAdded(base, token, userId, libraryKey, movies)
     override suspend fun introMarker(ratingKey: String) = client.introMarker(base, token, ratingKey)
 
-    override suspend fun timeline(ratingKey: String, state: String, positionMs: Long, durationMs: Long): Boolean {
-        val paused = state == "paused"
-        val play = plays.of(ratingKey)
-        if (state == "stopped") {
-            // A stop with no start (a report held while the server was away) opens one first: 10.11
-            // keeps the position without it, but not that the title was just played.
-            if (!play.started) {
-                if (!client.playing(base, token, ratingKey, play.id, positionMs, paused = true, play.transcoding)) return false
-                play.started = true
-            }
-            val ok = client.stopped(base, token, ratingKey, play.id, positionMs)
-            if (ok) {
-                plays.end(ratingKey)
-                if (play.transcoding) client.stopEncoding(base, token, play.id)
-            }
-            return ok
-        }
-        if (play.started) return client.progress(base, token, ratingKey, play.id, positionMs, paused, play.transcoding)
-        return client.playing(base, token, ratingKey, play.id, positionMs, paused, play.transcoding).also { if (it) play.started = true }
-    }
+    override suspend fun sendPlaying(ratingKey: String, play: ServerPlays.Play, positionMs: Long, paused: Boolean) =
+        client.playing(base, token, ratingKey, play.id, positionMs, paused, play.transcoding)
+    override suspend fun sendProgress(ratingKey: String, play: ServerPlays.Play, positionMs: Long, paused: Boolean) =
+        client.progress(base, token, ratingKey, play.id, positionMs, paused, play.transcoding)
+    override suspend fun sendStopped(ratingKey: String, play: ServerPlays.Play, positionMs: Long) =
+        client.stopped(base, token, ratingKey, play.id, positionMs)
+    override suspend fun sendStopEncoding(play: ServerPlays.Play) = client.stopEncoding(base, token, play.id)
 
     override suspend fun markWatched(ratingKey: String, watched: Boolean) =
         client.markWatched(base, token, userId, ratingKey, watched)

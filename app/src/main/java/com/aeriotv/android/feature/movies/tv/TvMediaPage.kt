@@ -1583,7 +1583,7 @@ fun <T> TvMediaPage(
             }
             if (footer != null) {
                 fullSpan("footer") {
-                    Box(modifier = Modifier.fillMaxWidth().padding(top = 28.dp)) { footer() }
+                    Box(modifier = Modifier.fillMaxWidth().padding(start = TvPage.overscan + TvPage.contentInset, top = 28.dp, end = TvPage.overscan)) { footer() }
                 }
             }
         }

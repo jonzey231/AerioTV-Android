@@ -55,6 +55,9 @@
 ## MediaServerDao.serverTmdbId
   SEARCH media_server_item USING INDEX sqlite_autoindex_media_server_item_1 (ratingKey=?)
 
+## MediaServerDao.serverCopies
+  SEARCH media_server_item USING INDEX index_media_server_item_kind_tmdbId (kind=? AND tmdbId=?)
+
 ## MediaServerDao.serverRatingKeysByTmdb
   SEARCH media_server_item USING INDEX index_media_server_item_kind_tmdbId (kind=? AND tmdbId=?)
 
@@ -72,7 +75,6 @@
 
 ## MediaServerDao.serverViewedAt
   SEARCH media_server_item USING INDEX index_media_server_item_kind_tmdbId (kind=? AND tmdbId=?)
-  USE TEMP B-TREE FOR ORDER BY
 
 ## MediaServerDao.observeItemCount
   SEARCH media_server_item USING COVERING INDEX index_media_server_item_kind_tmdbId (kind=?)

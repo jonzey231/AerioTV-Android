@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.requests
 
+import com.aeriotv.android.core.media.MediaScope
 import com.aeriotv.android.core.data.db.dao.MediaServerDao
 import com.aeriotv.android.core.data.db.dao.PlaylistDao
 import com.aeriotv.android.core.data.vod.VodCatalogStore
@@ -26,7 +27,9 @@ class RequestRepository @Inject constructor(
 ) {
     private val lock = Mutex()
     private val names = ConcurrentHashMap<String, RequestedTitle>()
-    private val rechecks = ArrivalRechecks()
+    private var rechecks = ArrivalRechecks()
+    /** Whose requests are held here; see [MediaScope.ownerNow]. Null before the first check. */
+    private var owner: String? = null
 
     private var latest = emptyList<OpenRequest>()
     private val _open = MutableStateFlow<List<OpenRequest>>(emptyList())
@@ -47,26 +50,46 @@ class RequestRepository @Inject constructor(
     fun downloading(): Boolean = _all.value.any { it.state == RequestState.DOWNLOADING }
 
     suspend fun check(): List<RequestedTitle> = lock.withLock {
+        val asking = MediaScope.ownerNow()
+        if (owner != asking) {
+            // Another profile's or account's requests are not this one's.
+            latest = emptyList()
+            _all.value = emptyList()
+            _open.value = emptyList()
+            names.clear()
+            val kept = store.memory()
+            names.putAll(kept.names)
+            rechecks = ArrivalRechecks().also { it.restore(kept.rechecks) }
+            owner = asking
+        }
         val items = seerr.myRequests() ?: return@withLock emptyList()
-        var viewed = items.associate { it.key to viewedAt(it) }
+        var viewed = viewedAt(items)
         // Arrived on the request server but not seen on the media server: read the library again.
         val missing = items.filter {
             viewed[it.key] == null && RequestRules.state(it.status, it.media, false, false, it.seasonsDone) == RequestState.NOT_ON_SERVER_YET
         }.mapTo(HashSet()) { it.key }
-        if (rechecks.shouldRead(missing)) {
+        // While something plays the read would wait for it to end, and with it every request screen.
+        if (!library.busyPlaying && rechecks.shouldRead(missing)) {
             playlistDao.firstActive()?.id?.let { library.refreshNow(it) }
-            viewed = items.associate { it.key to viewedAt(it) }
+            viewed = viewedAt(items)
         }
+        val waited = store.board.first().waiting
+        val unread = HashSet<String>()
         val requests = items.mapNotNull { item ->
-            val title = named(item) ?: return@mapNotNull null
             val state = RequestRules.state(item.status, item.media, item.download != null, viewed[item.key] != null, item.seasonsDone)
+            // Long here and never waited for on this device: nothing shows it, so its page is not read.
+            if (state == RequestState.READY && item.key !in waited) return@mapNotNull null
+            val title = named(item) ?: return@mapNotNull null.also { unread += item.key }
             OpenRequest(title, state, item.download?.percent, item.download?.finishesAtMs)
         }
-        val played = viewed.mapNotNull { (key, at) -> at?.let { key to it } }.toMap()
+        // The profile was switched while the server was asked: this answer is not the new one's.
+        if (MediaScope.ownerNow() != asking) return@withLock emptyList()
         var newly = emptyList<RequestedTitle>()
         store.edit { board ->
-            RequestRules.update(board, requests, played, System.currentTimeMillis()).also { newly = it.newlyReady }.board
+            RequestRules.update(board, requests, viewed, System.currentTimeMillis(), unread).also { newly = it.newlyReady }.board
         }
+        val wanted = items.mapTo(HashSet()) { it.key }
+        store.remember(RequestMemory(names.filterKeys { it in wanted }, rechecks.all()))
         latest = requests
         _all.value = requests
         _open.value = RequestRules.visibleOpen(requests, store.board.first().dismissed)
@@ -85,17 +108,20 @@ class RequestRepository @Inject constructor(
         _all.value = emptyList()
         latest = emptyList()
         names.clear()
+        owner = null
         checkedAtMs = 0L
         store.clearBoard()
     }
 
     private val SeerrRequestItem.key: String get() = requestKey(tmdbId, isMovie)
 
-    /** When the media server last saw it watched, in ms (0 for never); null when it is not there. */
-    private suspend fun viewedAt(item: SeerrRequestItem): Long? {
-        val kind = if (item.isMovie) VodCatalogStore.KIND_MOVIE else VodCatalogStore.KIND_SERIES
-        return dao.serverViewedAt(kind, item.tmdbId.toString())?.let { it * 1000 }
-    }
+    /** By key, when the media server last saw each watched, in ms (0 for never). One that is not there is left out. */
+    private suspend fun viewedAt(items: List<SeerrRequestItem>): Map<String, Long> =
+        items.groupBy { it.isMovie }.flatMap { (movies, some) ->
+            val kind = if (movies) VodCatalogStore.KIND_MOVIE else VodCatalogStore.KIND_SERIES
+            dao.serverViewedAt(kind, some.map { it.tmdbId.toString() }.distinct())
+                .map { requestKey(it.tmdbId.toInt(), movies) to it.lastViewedAt * 1000 }
+        }.toMap()
 
     /** A request carries no name, so each title's page is read once. */
     private suspend fun named(item: SeerrRequestItem): RequestedTitle? {

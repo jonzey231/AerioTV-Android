@@ -210,8 +210,9 @@ class WatchProgressViewModel @Inject constructor(
         streamUrl: String? = null,
         isFinished: Boolean? = null,
         upNextQueue: String? = null,
+        paused: Boolean = false,
     ) {
-        mediaServer.progress(videoId, positionMs, durationMs, seriesId, seasonNumber ?: 0, episodeNumber ?: 0)
+        mediaServer.progress(videoId, positionMs, durationMs, seriesId, seasonNumber ?: 0, episodeNumber ?: 0, paused)
         // A server title's progress lives on the server, not in this device's table or its sync.
         if (com.aeriotv.android.core.media.ServerKeys.videoRatingKey(videoId) != null) return
         viewModelScope.launch {

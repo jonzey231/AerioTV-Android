@@ -118,7 +118,7 @@ class JellyfinAccessTest {
         store.signInTo(ServerKind.JELLYFIN, server, signIn)
         assertEquals(listOf(MOVIES, SHOWS), a.libraries()!!.map { it.key })
         assertEquals("token-secret", tokenOf(t.sent.single().headers))
-        a.setLibraries(setOf(MOVIES))
+        store.setLibraries(ServerKind.JELLYFIN, setOf(MOVIES))
         assertEquals(setOf(MOVIES), account()!!.libraryKeys)
         a.signOut()
         assertNull(account())

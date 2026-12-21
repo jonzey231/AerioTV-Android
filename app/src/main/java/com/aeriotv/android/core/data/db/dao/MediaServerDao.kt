@@ -104,7 +104,7 @@ interface MediaServerDao {
 
     /** Client-side search over the titles only the server has. */
     @Query(
-        "SELECT itemKey, title, year, posterUrl FROM vod_title WHERE playlistKey = :playlistKey " +
+        "SELECT itemKey, title, year, posterUrl, tmdbId FROM vod_title WHERE playlistKey = :playlistKey " +
             "AND kind = :kind AND generation = $SERVER_GENERATION " +
             "AND title LIKE '%' || :query || '%' ESCAPE '\\' ORDER BY sortKey LIMIT :limit"
     )
@@ -112,6 +112,10 @@ interface MediaServerDao {
 
     @Query("SELECT tmdbId FROM media_server_item WHERE ratingKey = :ratingKey LIMIT 1")
     suspend fun serverTmdbId(ratingKey: String): String?
+
+    /** Every server's copies of the TMDB titles [tmdbIds], for a whole screen at once. */
+    @Query("SELECT tmdbId, ratingKey FROM media_server_item WHERE kind = :kind AND tmdbId IN (:tmdbIds)")
+    suspend fun serverCopies(kind: String, tmdbIds: List<String>): List<ServerCopyRow>
 
     /** Every server's copy of a TMDB title. */
     @Query("SELECT ratingKey FROM media_server_item WHERE kind = :kind AND tmdbId = :tmdbId")
@@ -128,29 +132,31 @@ interface MediaServerDao {
 
     /**
      * Movies the server has partly watched, newest first, each with the playlist title it matches
-     * when there is one. Shown in Continue Watching beside what was started in this app.
+     * when there is one. The "+" keeps the lookup on the link's ratingKey index: by playlist it would
+     * read every link of the playlist for each movie. Shown in Continue Watching beside what was started in this app.
      */
     @Query(
         "SELECT i.ratingKey AS ratingKey, i.title AS title, i.year AS year, i.tmdbId AS tmdbId, " +
             "i.thumb AS thumb, i.durationMs AS durationMs, i.viewOffsetMs AS viewOffsetMs, " +
             "i.lastViewedAt AS lastViewedAt, " +
-            "(SELECT l.itemKey FROM media_server_link l WHERE l.ratingKey = i.ratingKey AND l.kind = i.kind LIMIT 1) AS linkedItemKey " +
+            "(SELECT l.itemKey FROM media_server_link l WHERE l.ratingKey = i.ratingKey AND l.kind = i.kind AND +l.playlistKey = :playlistKey LIMIT 1) AS linkedItemKey " +
             "FROM media_server_item i WHERE i.kind = :kind AND i.viewOffsetMs > 0 " +
             "AND (i.durationMs <= 0 OR i.viewOffsetMs < i.durationMs - 300000) " +
             "ORDER BY i.lastViewedAt DESC LIMIT :limit",
     )
-    fun observeStarted(kind: String, limit: Int): kotlinx.coroutines.flow.Flow<List<ServerStartedRow>>
+    fun observeStarted(playlistKey: String, kind: String, limit: Int): kotlinx.coroutines.flow.Flow<List<ServerStartedRow>>
 
-    /** When the server last saw a title watched, in seconds; null when the server lacks it. */
-    @Query("SELECT lastViewedAt FROM media_server_item WHERE kind = :kind AND tmdbId = :tmdbId ORDER BY lastViewedAt DESC LIMIT 1")
-    suspend fun serverViewedAt(kind: String, tmdbId: String): Long?
+    /** When a server last saw each of [tmdbIds] watched, in seconds; a title no server has is left out. */
+    @Query("SELECT tmdbId, MAX(lastViewedAt) AS lastViewedAt FROM media_server_item WHERE kind = :kind AND tmdbId IN (:tmdbIds) GROUP BY tmdbId")
+    suspend fun serverViewedAt(kind: String, tmdbIds: List<String>): List<ServerViewedRow>
 
     /** How many titles of a kind the server has, so a tab can show for them alone. */
     @Query("SELECT COUNT(*) FROM media_server_item WHERE kind = :kind")
     fun observeItemCount(kind: String): kotlinx.coroutines.flow.Flow<Int>
 
-    @Query("SELECT itemKey FROM media_server_link WHERE kind = :kind AND ratingKey = :ratingKey LIMIT 1")
-    suspend fun linkedItemKey(kind: String, ratingKey: String): String?
+    /** The title of one playlist a server title is linked to. */
+    @Query("SELECT itemKey FROM media_server_link WHERE ratingKey = :ratingKey AND kind = :kind AND +playlistKey = :playlistKey LIMIT 1")
+    suspend fun linkedItemKey(playlistKey: String, kind: String, ratingKey: String): String?
 
     data class ServerStartedRow(
         val ratingKey: String,
@@ -176,4 +182,10 @@ data class ServerRowContent(
     val tmdbId: String?, val cleanTitle: String, val normTitle: String, val artKey: String,
 )
 
-data class ServerSearchRow(val itemKey: String, val title: String, val year: Int?, val posterUrl: String?)
+data class ServerSearchRow(val itemKey: String, val title: String, val year: Int?, val posterUrl: String?, val tmdbId: String? = null)
+
+/** One server's copy of a TMDB title. */
+data class ServerCopyRow(val tmdbId: String, val ratingKey: String)
+
+/** When a server last saw the TMDB title [tmdbId] watched, in seconds; 0 for never. */
+data class ServerViewedRow(val tmdbId: String, val lastViewedAt: Long)

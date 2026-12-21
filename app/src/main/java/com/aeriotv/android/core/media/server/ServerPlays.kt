@@ -14,6 +14,9 @@ class ServerPlays {
 
     fun of(ratingKey: String): Play = byKey.computeIfAbsent(ratingKey) { Play(UUID.randomUUID().toString().replace("-", "")) }
 
+    /** The play session of [ratingKey] when there is one; never makes one. */
+    fun open(ratingKey: String): Play? = byKey[ratingKey]
+
     fun end(ratingKey: String) {
         byKey.remove(ratingKey)
     }

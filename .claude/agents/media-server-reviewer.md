@@ -1,6 +1,6 @@
 ---
 name: media-server-reviewer
-description: Read-only review of a diff that touches media server code (Plex, Emby, Seerr, sync of server setup, server badges or play buttons). Use before opening a PR that touches core/media, feature/mediaserver, or media server sync.
+description: Read-only review of a diff that touches media server code (Plex, Emby, Jellyfin, Seerr, sync of server setup, server badges or play buttons). Use before opening a PR that touches core/media, feature/mediaserver, or media server sync.
 tools: Read, Grep, Glob, Bash
 ---
 You review a diff for media server mistakes. You report findings. You do not edit files.
@@ -25,6 +25,27 @@ each finding with file:line, what goes wrong for a user (a concrete case), and t
 - Signing out of, or failing to reach, one server affecting another server's titles or state.
 - Progress or "watched" reported to a server other than the one the title played from.
 
+## A server that is off
+- Many callers (posters, screens, reports) each waiting out a timeout, or waiting one behind another.
+- "No answer" treated as "has none": a row emptied, a library cleared, a sign-in dropped, a page with
+  no episodes and no error. A failed screen without a Retry, or a spinner that never ends.
+- A failure that is swallowed: a favorite, quality switch or setting that silently did not happen.
+
+## A profile or account that changes
+- Data kept in memory without `MediaScope.ownerNow()`, or stored after a request without checking it
+  is still the same owner. Trace: profile A asks, B becomes active, A's answer lands.
+- A screen that stays composed or on the back stack and is not read again: after watching, after a
+  switch, on returning to the tab.
+
+## Sync between devices
+- A change taken in from another device stamped with this device's time, or a local change that can be
+  older than what it replaces. Trace a device that slept through a sign-out and new sign-in.
+- Data that could not be applied (server off, sign-in not there yet) counted as read and lost.
+
+## Playback on the server
+- A way for a play to end (finished, stopped early, error, quality change, app closed) that leaves a
+  play session or transcode open. A paused player reported as playing.
+
 ## Compatibility
 - A stored key form, preference key or column renamed or changed without still reading the old
   one, and without a test for the old form.
@@ -40,6 +61,9 @@ each finding with file:line, what goes wrong for a user (a concrete case), and t
 - Network calls, queries or workers that run for a person who has not signed in to any server.
 - Work on the main thread, or a new request per list row or per frame.
 - Plex-only rules (Plex Pass, relay, plex.direct) applied to another server type.
+- `runCatching` around suspending work, which swallows cancellation (`runCatchingUnlessCancelled`).
+- A query per title in a loop where one query over all of them would do; a link looked up without its
+  playlist.
 - Unit mistakes in progress (ticks, seconds, milliseconds).
 
 ## What people see
@@ -47,6 +71,8 @@ each finding with file:line, what goes wrong for a user (a concrete case), and t
 - Copy that says "Plex" where the title may come from another server, or breaks the naming rule
   (one server: name it; several: one named play button per server, plain "Request").
 - A new badge text not handled in `BadgeKind.of`.
+- On a TV: focus lost when a pressed button disappears, rows that cannot be reached with a remote, a
+  row of chips that runs off the screen, a key lookup that belongs to another list.
 - Wording that differs from the Apple and Roku apps without saying so.
 
 ## Tests and mocks

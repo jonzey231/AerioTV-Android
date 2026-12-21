@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
+import kotlinx.coroutines.flow.flatMapLatest
+import com.aeriotv.android.core.media.MediaServerLibrary
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aeriotv.android.core.data.db.dao.MediaServerDao
@@ -18,13 +20,19 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** Titles partly watched on the media server. Empty, and no work, when none is connected. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ServerContinueViewModel @Inject constructor(
     dao: MediaServerDao,
+    library: MediaServerLibrary,
     private val shows: ServerStartedShows,
     private val store: ServerContinueStore,
 ) : ViewModel() {
-    val movies = combine(dao.observeStarted(VodCatalogStore.KIND_MOVIE, LIMIT), store.hidden) { rows, hidden ->
+    val movies = combine(
+        // A link belongs to one playlist: another playlist's is a title this one does not have.
+        library.playlistKey.flatMapLatest { dao.observeStarted(it.orEmpty(), VodCatalogStore.KIND_MOVIE, LIMIT) },
+        store.hidden,
+    ) { rows, hidden ->
         rows.filter { ContinueHide.visible(it.lastViewedAt, hidden[ContinueHide.movieKey(it.ratingKey)]) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList<ServerStartedRow>())
 

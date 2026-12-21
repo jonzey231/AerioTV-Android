@@ -1,7 +1,6 @@
 package com.aeriotv.android.feature.mediaserver
 
 import com.aeriotv.android.core.media.state.ServerNaming
-
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -49,24 +48,6 @@ class RequestCopyViewModel @Inject constructor(
 
     private suspend fun findId(isMovie: Boolean, title: String, year: Int?): Int? =
         SeerrTitleLookup.idFor(repository, isMovie, title, year)
-}
-
-/**
- * Draws [content] on a playlist title's page when the media server does not have it and it can be
- * requested, or has been. [content] gets the button label and the route of the request page.
- */
-@Composable
-fun RequestCopy(
-    kind: String,
-    itemKey: String,
-    tmdbId: String?,
-    title: String,
-    year: Int?,
-    content: @Composable (label: String, route: String, isStatus: Boolean) -> Unit,
-) {
-    rememberRequestOffer(kind, itemKey, tmdbId, title, year)?.let {
-        content(it.label, SeerrRoutes.title(it.tmdbId, kind == "m"), it.isStatus)
-    }
 }
 
 /** The request for a playlist title the media server lacks, or null when there is none to show. */

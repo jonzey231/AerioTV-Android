@@ -47,6 +47,7 @@ class PlexAccountSync @Inject constructor(
             if (separateOff || PlexAccountPart.account(part) == null) return Result()
             plex.store.setPerProfile(true)
         }
+        val scope = MediaScope.suffixNow()
         val localAt = plex.store.accountStamp()
         val here = plex.store.plex.first()
         val remoteAt = PlexAccountPart.changedAt(part)
@@ -56,8 +57,7 @@ class PlexAccountSync @Inject constructor(
         val account = PlexAccountPart.account(part)
         if (account == null) {
             if (here == null || !PlexAccountPart.isRemoved(part)) return Result()
-            plex.signOut()
-            plex.store.setAccountStamp(remoteAt)
+            plex.signOut(at = remoteAt)
             library.clear()
             return Result()
         }
@@ -66,20 +66,25 @@ class PlexAccountSync @Inject constructor(
             if (here?.server?.id == id && here.accountToken == account.token) {
                 here.server
             } else {
-                plex.client().servers(account.token)?.firstOrNull { it.id == id } ?: return Result()
+                // No answer is not "no such server": the sign-in is tried again on the next pull.
+                val servers = plex.client().servers(account.token) ?: return Result(unanswered = true)
+                servers.firstOrNull { it.id == id } ?: return Result()
             }
         }
+        // Plex may take a while: another profile may be active by now, and this is not its sign-in.
+        if (MediaScope.suffixNow() != scope) return Result(unanswered = true)
         val changedAccount = here?.accountToken != account.token || here?.server?.id != server?.id
         if (changedAccount) {
-            plex.signOut()
-            plex.store.signIn(account.token, account.name, account.hasPass)
-            server?.let { plex.store.setServer(it) }
+            plex.signOut(at = null)
+            plex.store.signIn(account.token, account.name, account.hasPass, at = null)
+            server?.let { plex.store.setServer(it, at = null) }
             library.clear()
         }
-        plex.store.setLibraries(account.libraries)
+        plex.store.setLibraries(account.libraries, at = null)
         plex.store.setAccountStamp(remoteAt)
         return Result(signedIn = true)
     }
 
-    data class Result(val localIsNewer: Boolean = false, val signedIn: Boolean = false)
+    /** [unanswered]: Plex did not answer, so nothing was taken and it must be tried again. */
+    data class Result(val localIsNewer: Boolean = false, val signedIn: Boolean = false, val unanswered: Boolean = false)
 }

@@ -18,6 +18,14 @@ class ArrivalRechecks(private val limit: Int = LIMIT) {
         return worth.isNotEmpty()
     }
 
+    /** Every try so far, to keep across a restart: the background check starts a new process each time. */
+    @Synchronized
+    fun all(): Map<String, Int> = HashMap(tries)
+
+    /** Takes up what [all] gave, once, before the first check. */
+    @Synchronized
+    fun restore(kept: Map<String, Int>) = tries.putAll(kept)
+
     companion object {
         const val LIMIT = 5
     }

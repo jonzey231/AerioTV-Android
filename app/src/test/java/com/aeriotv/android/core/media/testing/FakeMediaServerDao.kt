@@ -172,23 +172,32 @@ class FakeMediaServerDao : MediaServerDao {
         lastSearch = query
         val plain = query.replace("\\%", "%").replace("\\_", "_").replace("\\\\", "\\")
         return serverRows(playlistKey, kind).filter { it.title.contains(plain, ignoreCase = true) }
-            .sortedBy { it.sortKey }.take(limit).map { ServerSearchRow(it.itemKey, it.title, it.year, it.posterUrl) }
+            .sortedBy { it.sortKey }.take(limit).map { ServerSearchRow(it.itemKey, it.title, it.year, it.posterUrl, it.tmdbId) }
     }
 
     override suspend fun serverTmdbId(ratingKey: String) = q("serverTmdbId").let { items[ratingKey]?.tmdbId }
 
+    override suspend fun serverCopies(kind: String, tmdbIds: List<String>) = q("serverCopies").let {
+        val ids = tmdbIds.toHashSet()
+        items.values.filter { it.kind == kind && it.tmdbId in ids }
+            .map { com.aeriotv.android.core.data.db.dao.ServerCopyRow(it.tmdbId!!, it.ratingKey) }
+    }
+
     override suspend fun serverRatingKeysByTmdb(kind: String, tmdbId: String) =
         q("serverRatingKeysByTmdb").let { items.values.filter { it.kind == kind && it.tmdbId == tmdbId }.map { it.ratingKey } }
 
-    override fun observeStarted(kind: String, limit: Int): Flow<List<MediaServerDao.ServerStartedRow>> = flowOf(emptyList())
+    override fun observeStarted(playlistKey: String, kind: String, limit: Int): Flow<List<MediaServerDao.ServerStartedRow>> = flowOf(emptyList())
 
-    override suspend fun serverViewedAt(kind: String, tmdbId: String) =
-        q("serverViewedAt").let { items.values.filter { it.kind == kind && it.tmdbId == tmdbId }.maxOfOrNull { it.lastViewedAt } }
+    override suspend fun serverViewedAt(kind: String, tmdbIds: List<String>) =
+        q("serverViewedAt").let {
+            items.values.filter { it.kind == kind && it.tmdbId in tmdbIds }.groupBy { it.tmdbId!! }
+                .map { (id, copies) -> com.aeriotv.android.core.data.db.dao.ServerViewedRow(id, copies.maxOf { it.lastViewedAt }) }
+        }
 
     override fun observeItemCount(kind: String): Flow<Int> = flowOf(items.values.count { it.kind == kind })
 
-    override suspend fun linkedItemKey(kind: String, ratingKey: String) =
-        q("linkedItemKey").let { links.firstOrNull { it.kind == kind && it.ratingKey == ratingKey }?.itemKey }
+    override suspend fun linkedItemKey(playlistKey: String, kind: String, ratingKey: String) =
+        q("linkedItemKey").let { links.firstOrNull { it.playlistKey == playlistKey && it.kind == kind && it.ratingKey == ratingKey }?.itemKey }
 
     companion object {
         const val M = VodCatalogStore.KIND_MOVIE

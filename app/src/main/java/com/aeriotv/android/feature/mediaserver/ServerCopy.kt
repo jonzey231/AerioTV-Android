@@ -43,19 +43,6 @@ class ServerCopyViewModel @Inject constructor(
         repository.sessionFor(showKey)?.episodes(showKey)?.let(ServerNextEpisode::pick)
 }
 
-/** The episode the server's Play button starts for a show, and whether it is part way through it. */
-@Composable
-fun rememberNextServerEpisode(showKey: String?): Pair<ServerItem, Boolean>? {
-    val viewModel: ServerCopyViewModel = hiltViewModel()
-    val next by produceState<Pair<ServerItem, Boolean>?>(null, showKey) { value = showKey?.let { viewModel.nextEpisode(it) } }
-    return next
-}
-
-/** The media server's copy of a playlist title, or null. [kind] is "m" or "s". */
-@Composable
-fun rememberServerCopy(kind: String, itemKey: String, tmdbId: String? = null): String? =
-    rememberServerCopies(kind, itemKey, tmdbId).firstOrNull()
-
 /** Every server's copy of a playlist title, one per server, alphabetical. [kind] is "m" or "s". */
 @Composable
 fun rememberServerCopies(kind: String, itemKey: String, tmdbId: String? = null): List<String> {
@@ -96,13 +83,4 @@ fun rememberNextServerEpisodes(showKeys: List<String>): List<Pair<ServerItem, Bo
         }
     }
     return next
-}
-
-/**
- * Draws [content] when the media server also has this playlist title, so its screen can offer the
- * server copy next to the playlist one. [kind] is "m" or "s". Draws nothing otherwise.
- */
-@Composable
-fun ServerCopy(kind: String, itemKey: String, tmdbId: String? = null, content: @Composable (ratingKey: String) -> Unit) {
-    rememberServerCopy(kind, itemKey, tmdbId)?.let { content(it) }
 }

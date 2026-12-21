@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.share
 
+import com.aeriotv.android.core.profiles.ProfileScope
 import android.util.Log
 import com.aeriotv.android.core.media.MediaScope
 import com.aeriotv.android.core.media.MediaServerRepository
@@ -31,6 +32,9 @@ class DriveMediaServers @Inject constructor(
     }
 
     private suspend fun run(drive: DriveAppDataClient, token: String, credentials: Boolean, mayWrite: Boolean) {
+        // The files are the default profile's. While another profile's own account is in use, reading or
+        // writing them would mix the two, so they wait. The active profile decides, not this sync's.
+        if (MediaScope.suffix(MediaScope.perProfile.value, ProfileScope.token.value).isNotEmpty()) return
         // Nothing set up here: a push has nothing to say, so it makes no request.
         if (mayWrite && share.current().isEmpty()) return
         val files = drive.listAll(token)
@@ -44,11 +48,12 @@ class DriveMediaServers @Inject constructor(
         if (credentials && arriving != null && plex.store.plex.first() == null &&
             !SharedSetup.isRemoved(share.current(), SharedSetup.PLEX)
         ) {
-            plex.store.signIn(arriving.token, arriving.accountName, arriving.hasPass)
+            // The file holds no time: kept as oldest, so any synced copy of the sign-in wins.
+            plex.store.signIn(arriving.token, arriving.accountName, arriving.hasPass, at = 0L)
             share.applyWaiting(ServerKind.PLEX)
         }
         // Other servers' sign-ins: only with credential sync on, and only the default profile's.
-        val accounts = credentials && MediaScope.suffixNow().isEmpty()
+        val accounts = credentials
         val accountsId = if (accounts) files.firstOrNull { it.second == DriveAccountsFile.FILE }?.first else null
         val accountsBody = if (accountsId == null) null else drive.download(token, accountsId)
         val accountsRemote = DriveAccountsFile.decode(accountsBody)

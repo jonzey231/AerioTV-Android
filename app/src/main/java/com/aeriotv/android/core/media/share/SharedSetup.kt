@@ -113,6 +113,19 @@ object SharedSetup {
 
     private fun changedAt(e: JsonElement?): Long = ((e as? JsonObject)?.get(CHANGED) as? JsonPrimitive)?.longOrNull ?: 0L
 
+    /** When [part] of [doc] last changed (Unix seconds, 0 not known). */
+    fun changedAt(doc: JsonObject, part: String): Long = changedAt(doc[part])
+
+    /**
+     * [value] as a change made here over what [doc] holds: always later than it, as the change it
+     * replaces may carry another device's faster clock, or this same second.
+     */
+    fun after(doc: JsonObject, part: String, value: JsonObject): JsonObject {
+        val before = doc[part] ?: return value
+        if (before == value || changedAt(value) > changedAt(before)) return value
+        return JsonObject(value + (CHANGED to JsonPrimitive(changedAt(before) + 1)))
+    }
+
     fun isRemoved(doc: JsonObject, part: String): Boolean =
         ((doc[part] as? JsonObject)?.get(REMOVED) as? JsonPrimitive)?.booleanOrNull == true
 

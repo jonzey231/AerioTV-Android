@@ -68,7 +68,7 @@ class ShareMixTest(@Suppress("unused") private val name: String, private val kin
         suspend fun takes(from: Device): Boolean {
             val setup = from.share.outgoing(null, isBase = true)
             val accounts = from.share.accountsOutgoing(null, isBase = true)
-            val a = setup != null && share.receiveSync(setup, isBase = true)
+            val a = setup != null && share.receiveSync(setup, isBase = true).sendBack
             val b = accounts != null && share.receiveAccounts(accounts, isBase = true)
             return a || b
         }

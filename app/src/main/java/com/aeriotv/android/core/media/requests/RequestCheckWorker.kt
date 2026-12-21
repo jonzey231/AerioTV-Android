@@ -29,12 +29,16 @@ class RequestCheckWorker @AssistedInject constructor(
     companion object {
         private const val NAME = "request_check"
 
-        fun schedule(context: Context) {
-            val request = PeriodicWorkRequestBuilder<RequestCheckWorker>(15, TimeUnit.MINUTES)
+        /**
+         * Every 15 minutes while something downloads, else every hour: a film not out yet can be waited
+         * for over months. Scheduling the same again keeps the time of the next check.
+         */
+        fun schedule(context: Context, downloading: Boolean) {
+            val request = PeriodicWorkRequestBuilder<RequestCheckWorker>(if (downloading) 15 else 60, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             WorkManager.getInstance(context)
-                .enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+                .enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
 
         fun cancel(context: Context) {

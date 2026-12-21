@@ -1,7 +1,9 @@
 package com.aeriotv.android.feature.mediaserver
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.focusable
 import com.aeriotv.android.core.media.state.ServerNaming
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,11 +60,17 @@ fun SeerrTitleScreen(onOpen: (String) -> Unit, viewModel: SeerrTitleViewModel = 
     val clearable by viewModel.clearable.collectAsStateWithLifecycle()
     val isTv = rememberIsTvDevice()
     val firstAction = remember { FocusRequester() }
-    LaunchedEffect(state.loading, state.action, state.playlistRoute, state.serverRoute) {
+    // The season whose Request was pressed: its button turns into a label, and the remote stays on that row.
+    var askedSeason by remember { mutableStateOf<Int?>(null) }
+    val seasonFocus = remember { FocusRequester() }
+    val openSeasons = state.detail?.seasons?.count { it.requestable }
+    LaunchedEffect(state.loading, state.action, state.playlistRoute, state.serverRoute, openSeasons) {
         if (isTv && !state.loading) {
             // The button that had focus may just have been replaced.
             withFrameNanos {}
-            runCatching { firstAction.requestFocus() }
+            if (askedSeason == null || runCatching { seasonFocus.requestFocus() }.isFailure) {
+                runCatching { firstAction.requestFocus() }
+            }
         }
     }
 
@@ -139,9 +147,15 @@ fun SeerrTitleScreen(onOpen: (String) -> Unit, viewModel: SeerrTitleViewModel = 
                 state.message?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(horizontal = inset, vertical = 8.dp)) }
             }
             items(detail.seasons, key = { it.number }) { season ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = inset, vertical = 4.dp)
+                        .then(if (season.number == askedSeason) Modifier.focusRequester(seasonFocus) else Modifier)
+                        // A row with nothing to press still takes the remote, or the list below it cannot be reached.
+                        .then(if (isTv && !season.requestable) Modifier.dpadFocusRing(RoundedCornerShape(8.dp)).focusable() else Modifier),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text("Season ${season.number}", Modifier.width(140.dp), color = MaterialTheme.colorScheme.onBackground)
-                    if (season.requestable) Action("Request") { viewModel.request(listOf(season.number)) }
+                    if (season.requestable) Action("Request") { askedSeason = season.number; viewModel.request(listOf(season.number)) }
                     else Text(seasonLabel(season), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

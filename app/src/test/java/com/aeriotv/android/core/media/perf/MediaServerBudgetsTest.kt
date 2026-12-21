@@ -43,7 +43,7 @@ class MediaServerBudgetsTest {
     private val setup = MutableStateFlow<PlexSetup?>(PlexSetup("acct", "n", false, MediaTesting.server(), null))
     private var session: FakeSession? = FakeSession()
     private var sessionCalls = 0
-    private val store = mockk<MediaServerStore> { every { plex } returns setup }
+    private val store = mockk<MediaServerStore> { every { plex } returns setup; coEvery { signInUnreadable() } returns false }
     private val repository = mockk<MediaServerRepository> {
         every { store } returns this@MediaServerBudgetsTest.store
         MediaTesting.stubSessions(this, this@MediaServerBudgetsTest.store.plex, onCall = { sessionCalls++ }) { session }

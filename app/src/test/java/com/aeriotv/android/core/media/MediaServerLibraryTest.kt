@@ -43,7 +43,7 @@ class MediaServerLibraryTest {
     private val setup = MutableStateFlow<PlexSetup?>(PlexSetup("acct", "n", false, MediaTesting.server(), null))
     private var session: FakeSession? = FakeSession()
     private var sessionCalls = 0
-    private val store = mockk<MediaServerStore> { every { plex } returns setup }
+    private val store = mockk<MediaServerStore> { every { plex } returns setup; coEvery { signInUnreadable() } returns false }
     private val repository = mockk<MediaServerRepository> {
         every { store } returns this@MediaServerLibraryTest.store
         MediaTesting.stubSessions(this, this@MediaServerLibraryTest.store.plex, onCall = { sessionCalls++ }) { session }
@@ -325,6 +325,29 @@ class MediaServerLibraryTest {
         val lib = attached()
         dao.playlistTitle(key, M, "uuid-only", "Only On Plex", 2020)
         assertTrue(lib.search(M, "only").isEmpty())
+    }
+
+    /** However many titles a search finds, the playlist is asked twice: by id, then by name. */
+    @Test fun aSearchDoesNotAskThePlaylistPerTitle() = runTest {
+        val lib = attached()
+        repeat(40) { i ->
+            dao.titles += dao.serverRows(key, M).first().copy(id = 10_000L + i, itemKey = "plex:9$i", title = "Same Word $i", cleanTitle = "same word $i", tmdbId = if (i % 2 == 0) "77$i" else null)
+        }
+        dao.queries.clear()
+        assertEquals(40, lib.search(M, "same word").size)
+        assertEquals(mapOf("searchServerRows" to 1, "playlistByTmdb" to 1, "playlistByTitle" to 1), dao.queries.filterValues { it > 0 })
+    }
+
+    @Test fun copiesOfAWholeScreenAreTheSameAsOneByOneInAFewReads() = runTest {
+        val lib = attached()
+        val wanted = listOf(
+            MediaServerLibrary.Wanted(M, 438631, "Dune", 2021), MediaServerLibrary.Wanted(M, 1, "Arrival", 2016),
+            MediaServerLibrary.Wanted(M, 2, "Nothing", 1999), MediaServerLibrary.Wanted(M, 3, "Arrival", 1950),
+        )
+        val each = wanted.associateWith { lib.copiesOf(it.kind, it.tmdbId, it.title, it.year) }
+        dao.queries.clear()
+        assertEquals(each, lib.copiesOfAll(wanted))
+        assertEquals(mapOf("serverCopies" to 1, "playlistByTmdb" to 1, "playlistByTitle" to 1), dao.queries.filterValues { it > 0 })
     }
 
     @Test fun searchHandsLiveHitsToThePlaylistCard() = runTest {

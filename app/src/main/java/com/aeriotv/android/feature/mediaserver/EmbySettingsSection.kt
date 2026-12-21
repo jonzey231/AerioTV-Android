@@ -36,7 +36,7 @@ fun EmbySettingsSection(viewModel: EmbyViewModel) {
             header = "Emby",
             footer = ui.error ?: when (step) {
                 EmbyViewModel.Step.Idle -> if (setup == null) "Browse and play your Emby libraries in AerioTV." else null
-                is EmbyViewModel.Step.Choosing ->
+                is EmbyViewModel.Step.Choosing -> (if (step.found.isEmpty() && !step.searching) "No Emby server answered on your network. " else "") +
                     "Emby Connect finds your servers through your emby.media account, including servers away from home."
                 EmbyViewModel.Step.Address -> "For example 192.168.1.20 or https://emby.example.com. Port 8096 is used when none is given."
                 is EmbyViewModel.Step.Users -> "A user with no password signs in at once. Otherwise the password is asked for once and never kept."
@@ -110,7 +110,7 @@ fun EmbySettingsSection(viewModel: EmbyViewModel) {
                 setup = signedIn,
                 route = viewModel.route(signedIn),
                 libraries = ui.libraries,
-                busy = ui.busy,
+                busy = ui.busy || ui.reading,
                 onReconnect = { viewModel.refresh() },
                 onChange = { viewModel.start() },
                 onToggleLibrary = { viewModel.toggleLibrary(it) },

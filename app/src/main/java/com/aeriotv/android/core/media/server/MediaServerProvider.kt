@@ -17,6 +17,9 @@ interface MediaServerProvider {
 
     /** Forgets the connection held in memory, so the next [session] connects afresh. */
     fun forget()
+
+    /** Something else just heard from the server: the next [session] asks it, however lately it was away. */
+    fun answered() = Unit
 }
 
 /**

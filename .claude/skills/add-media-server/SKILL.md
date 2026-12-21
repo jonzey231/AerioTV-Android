@@ -34,7 +34,7 @@ the client, so the client is written against real-shaped answers.
 `core/media/emby/` is the second worked example. Points it settled:
 - The tag is the kind's prefix plus the server's own id (`ServerKind.tag`), never the address.
 - A server that wants start/progress/stop under one session id keeps that id per title inside the
-  session, and a "stopped" with no start (a held report) opens one first (`EmbyMediaSession`).
+  session, and a "stopped" with no start (a held report) opens one first (extend `UserMediaSession`, which also ends transcodes).
 - Two lists the app treats as one (Emby's Resume and NextUp) are asked in parallel and joined
   without repeats; null only when neither answered.
 - The provider goes into `MediaServerRepository`'s `@Inject` constructor; with no sign-in it asks
@@ -60,6 +60,9 @@ type.
 - Existing Plex keys are never renamed or moved.
 - Sign-in should work from a TV remote: offer servers found on the home network and a user list
   where the server provides them, before asking anyone to type.
+- Go through every sign-in step on the TV emulator with D-pad keys only, never taps. A row that goes
+  away drops focus for a frame, and unit tests do not show what the rest of Settings does with that.
+  `adb logcat -s AerioFocus:I` prints where focus went.
 - Add the new token header, query name and JSON field to `LogSanitizer`, with a test.
 
 ## 5. Ids

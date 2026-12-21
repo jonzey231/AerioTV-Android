@@ -56,6 +56,10 @@ class TaggedSession(val inner: MediaServerSession) : MediaServerSession by inner
 
     override suspend fun markWatched(ratingKey: String, watched: Boolean): Boolean = inner.markWatched(local(ratingKey), watched)
 
+    override suspend fun finished(ratingKey: String, durationMs: Long) = inner.finished(local(ratingKey), durationMs)
+
+    override suspend fun endTranscode(ratingKey: String) = inner.endTranscode(local(ratingKey))
+
     override fun transcodeUrl(ratingKey: String, maxKbps: Int): String = inner.transcodeUrl(local(ratingKey), maxKbps)
 
     override suspend fun favorites(): List<ServerItem>? = inner.favorites()?.globalAll()

@@ -36,6 +36,14 @@ media-server-mocks skill.
   `plex-thumb:`, negative series ids), with a test.
 - Reading calls return `null` for "no answer" and an empty list for "answered, has none". Parsers
   never throw.
+- A server can be off. Never queue many callers behind one timeout, never clear what is shown because
+  it did not answer, and give a failed screen a Retry the remote can reach.
+- Anything kept in memory for an account is keyed by `MediaScope.ownerNow()` and checked again after
+  each request. A profile switch, sign-in or sign-out must never show the last account's data.
+- A change taken in by sync never gets the time "now", and one that could not be applied is tried
+  again. Every way playback ends closes the server's play session and transcode.
+- A link belongs to one playlist: pass its key. Lookups for a screenful of titles are one query.
+- Around suspending work use `runCatchingUnlessCancelled`, never `runCatching`.
 - Tokens go in headers, never in an address, a stored key, a log or a crash report. Encrypt stored
   tokens and addresses with `CredentialCipher`. Add any new token shape to `LogSanitizer` with a
   test.

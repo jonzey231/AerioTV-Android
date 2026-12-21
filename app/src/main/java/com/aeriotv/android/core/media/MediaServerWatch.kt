@@ -129,7 +129,7 @@ class MediaServerWatch internal constructor(
     fun showOpened(seriesId: String, refs: List<EpisodeRef>, tmdbId: String? = null) {
         if (!library.connected || !reportsForProfile() || refs.isEmpty()) return
         scope.launch {
-            runCatching {
+            runCatchingUnlessCancelled {
                 if (!repository.store.reportsPlaylistWatch()) return@launch
                 val shows = library.resolveCopies("s", seriesId, tmdbId?.toIntOrNull()).ifEmpty { return@launch }
                 // Each server's episodes, by season and episode.
@@ -161,7 +161,7 @@ class MediaServerWatch internal constructor(
     fun movieOpened(videoId: String, tmdbId: String? = null) {
         if (!library.connected || !reportsForProfile()) return
         scope.launch {
-            runCatching {
+            runCatchingUnlessCancelled {
                 if (!repository.store.reportsPlaylistWatch()) return@launch
                 val keys = library.resolveCopies("m", videoId, tmdbId?.toIntOrNull()).ifEmpty { return@launch }
                 // Live when a server answers, else what its last sync read; the one watched last wins.
@@ -280,7 +280,7 @@ class MediaServerWatch internal constructor(
     }
 
     /** A position from the player, every few seconds. */
-    fun progress(videoId: String, positionMs: Long, durationMs: Long, seriesId: String?, season: Int, episode: Int) {
+    fun progress(videoId: String, positionMs: Long, durationMs: Long, seriesId: String?, season: Int, episode: Int, paused: Boolean = false) {
         if (!reportsForProfile() || positionMs <= 0 || durationMs <= 0) return
         if (ServerKeys.videoRatingKey(videoId) != null) {
             offsets[videoId] = Offset(positionMs, durationMs)
@@ -302,20 +302,32 @@ class MediaServerWatch internal constructor(
             }
             if (now - target.lastSentMs < REPORT_EVERY_MS) return@launch
             target.lastSentMs = now
-            if (!watched) report(target, "playing", positionMs, durationMs, open)
+            if (!watched) report(target, if (paused) "paused" else "playing", positionMs, durationMs, open)
         }
     }
 
     /** The player closed. */
     fun stopped(videoId: String, positionMs: Long, durationMs: Long) {
         // A player torn down before it started has no position; sending 0 would lose the resume point.
-        if (!reportsForProfile() || positionMs <= 0 || durationMs <= 0) return
+        if (!reportsForProfile() || positionMs <= 0 || durationMs <= 0) {
+            // Nothing to report, but a stream the server prepared for it is no longer needed.
+            val key = ServerKeys.videoRatingKey(videoId)?.takeIf { ServerRef.tagOf(it) != ServerRef.PLEX_TAG } ?: return
+            scope.launch { runCatchingUnlessCancelled { repository.sessionFor(key)?.endTranscode(key) } }
+            return
+        }
         stops.merge(videoId, 1, Int::plus)
         // Dropped, so watching it again can mark it watched again.
         val target = targets.remove(videoId) ?: return
         scope.launch {
             target.lastSentMs = 0
-            if (!WatchRules.isWatched(positionMs, durationMs)) report(target, "stopped", positionMs, durationMs)
+            if (!WatchRules.isWatched(positionMs, durationMs)) return@launch report(target, "stopped", positionMs, durationMs)
+            // Already marked watched, so there is no position to keep, but the server still has the play open.
+            for (copy in target.copies) {
+                if (ServerRef.tagOf(copy.ratingKey) == ServerRef.PLEX_TAG) continue
+                sending.withLock {
+                    runCatchingUnlessCancelled { repository.sessionFor(copy.ratingKey)?.finished(copy.ratingKey, durationMs) }
+                }
+            }
         }
     }
 
@@ -358,7 +370,7 @@ class MediaServerWatch internal constructor(
         }
     }
 
-    private suspend fun deliver(session: MediaServerSession, report: PendingReports.Report, state: String): Boolean = runCatching {
+    private suspend fun deliver(session: MediaServerSession, report: PendingReports.Report, state: String): Boolean = runCatchingUnlessCancelled {
         val watched = report.watched
         if (watched != null) {
             session.markWatched(report.ratingKey, watched)

@@ -74,9 +74,8 @@ class EmbyAccess internal constructor(
         val setup = store.account(ServerKind.EMBY).first() ?: return null
         val client = client()
         return client.libraries(client.base(setup.server.address), setup.token, setup.userId)
+            ?.also { repository.answered(ServerKind.EMBY) }
     }
-
-    suspend fun setLibraries(keys: Set<String>?) = store.setLibraries(ServerKind.EMBY, keys)
 
     suspend fun signOut() = repository.signOut(ServerKind.EMBY)
 

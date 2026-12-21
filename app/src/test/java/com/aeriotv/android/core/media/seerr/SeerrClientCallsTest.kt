@@ -179,7 +179,7 @@ class SeerrClientCallsTest {
             if (s.url.endsWith("/auth/me")) ok("auth-me.json") else ok("requests.json")
         }
         val items = c.myRequests(session)!!
-        assertEquals(listOf("$api/auth/me", "$api/request?take=30&sort=added&requestedBy=1"), t.sent.map { it.url })
+        assertEquals(listOf("$api/auth/me", "$api/request?take=100&sort=added&requestedBy=1"), t.sent.map { it.url })
         assertEquals(listOf(900110, 900111, 900205, 900202, 900113), items.map { it.tmdbId })
         val (pending, downloading, show, seasonsDone, declined) = items
         assertEquals(2, pending.status)
@@ -224,6 +224,9 @@ class SeerrClientCallsTest {
     fun `only a refusal means signed out`() = runBlocking {
         assertTrue(client { SeerrResponse(401, "") }.second.signedOut(session))
         assertTrue(client { SeerrResponse(403, "") }.second.signedOut(session))
+        // A protection page refuses everything: the session may still be good.
+        assertFalse(client { SeerrResponse(403, "<!DOCTYPE html><title>Just a moment...</title>") }.second.signedOut(session))
+        assertFalse(client { SeerrResponse(403, "error code: 1010") }.second.signedOut(session))
         for (other in listOf(SeerrResponse(200, "{}"), SeerrResponse(500, ""), SeerrResponse(404, ""), null)) {
             assertFalse("$other", client { other }.second.signedOut(session))
         }
@@ -247,8 +250,10 @@ class SeerrClientCallsTest {
             204 to SeerrRequestResult.FAILED,
         )
         for ((status, result) in expected) {
-            assertEquals("$status", result, client { SeerrResponse(status, "{}") }.second.request(1, true, null, session))
+            assertEquals("$status", result, client { s -> SeerrResponse(if (s.url.endsWith("/auth/me")) 200 else status, "{}") }.second.request(1, true, null, session))
         }
+        // A session that has ended is refused in the same words as a person without the permission.
+        assertEquals(SeerrRequestResult.SIGNED_OUT, client { SeerrResponse(403, "{}") }.second.request(1, true, null, session))
         assertEquals(SeerrRequestResult.FAILED, client { null }.second.request(1, true, null, session))
         val (t, c) = client { SeerrResponse(201, "{}") }
         c.request(900110, true, null, session)

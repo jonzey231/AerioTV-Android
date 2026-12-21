@@ -1,7 +1,9 @@
 package com.aeriotv.android.core.media.plex
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
@@ -48,21 +50,28 @@ class PlexClient(
             .parsed(PlexParser::servers)
 
     /**
-     * Tries every address at once and returns the best one that answered, or null. Trying them
-     * together keeps an unreachable home address from delaying the one that works.
+     * Tries every address at once and returns the best one that answered, or null. Once one has
+     * answered, a better one gets [BETTER_MS] more: at home that is plenty, and away from home the
+     * address that cannot answer does not hold up the one that did.
      */
     suspend fun connect(server: PlexServer): PlexLink? = coroutineScope {
-        val attempts = PlexAccess.preferred(server.connections).map { connection ->
-            connection to async { ok("GET", "${connection.uri}/", server.accessToken, timeoutMs = PROBE_TIMEOUT_MS) }
+        val order = PlexAccess.preferred(server.connections)
+        val answers = Channel<Pair<Int, String?>>(Channel.UNLIMITED)
+        val attempts = order.mapIndexed { i, connection ->
+            launch { answers.send(i to ok("GET", "${connection.uri}/", server.accessToken, timeoutMs = PROBE_TIMEOUT_MS)) }
         }
-        var link: PlexLink? = null
-        for ((connection, answer) in attempts) {
-            val body = answer.await() ?: continue
-            link = PlexLink(connection, PlexParser.serverHasPass(body))
-            break
+        val heard = BooleanArray(order.size)
+        var best = -1
+        var body = ""
+        suspend fun next() {
+            val (i, answer) = answers.receive()
+            heard[i] = true
+            if (answer != null && (best == -1 || i < best)) { best = i; body = answer }
         }
-        attempts.forEach { it.second.cancel() }
-        link
+        while (best == -1 && !heard.all { it }) next()
+        if (best > 0) withTimeoutOrNull(BETTER_MS) { while (!(0 until best).all { heard[it] }) next() }
+        attempts.forEach { it.cancel() }
+        if (best == -1) null else PlexLink(order[best], PlexParser.serverHasPass(body))
     }
 
     suspend fun libraries(link: PlexLink, token: String): List<ServerLibrary>? =
@@ -190,6 +199,7 @@ class PlexClient(
         const val PRODUCT = "AerioTV"
         private const val LIBRARY = "com.plexapp.plugins.library"
         private const val PROBE_TIMEOUT_MS = 4_000L
+        private const val BETTER_MS = 750L
         private const val REQUEST_TIMEOUT_MS = 15_000L
     }
 }

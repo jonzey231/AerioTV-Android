@@ -5,6 +5,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -62,7 +63,8 @@ class ServerScreensTest {
         text("Shows").performClick()
         verify { browseVm.select("2") }
         // Near the end of the list the next page is asked for.
-        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Movie 20"))
+        // The library chips scroll too; the grid is below them.
+        compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Movie 20"))
         verify { browseVm.loadMore() }
     }
 

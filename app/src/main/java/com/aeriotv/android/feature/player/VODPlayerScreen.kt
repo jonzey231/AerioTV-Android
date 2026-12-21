@@ -198,6 +198,7 @@ internal fun saveVodProgress(
     positionMs: Long,
     durationMs: Long,
     meta: VodProgressMeta?,
+    paused: Boolean = false,
 ) {
     val seriesId = meta?.seriesId
     watchVm.save(
@@ -210,6 +211,7 @@ internal fun saveVodProgress(
         seriesId = seriesId,
         seasonNumber = if (seriesId != null) meta.seasonNumber else null,
         episodeNumber = if (seriesId != null) meta.episodeNumber else null,
+        paused = paused,
     )
 }
 
@@ -1805,7 +1807,7 @@ fun VODPlayerScreen(
                 val pos = player.contentPosition
                 val dur = player.contentDuration
                 if (pos <= 0L || dur <= 0L) continue
-                saveVodProgress(watchVm, videoId, latestTitle, latestPosterUrl, pos, dur, progressMeta)
+                saveVodProgress(watchVm, videoId, latestTitle, latestPosterUrl, pos, dur, progressMeta, paused = !player.playWhenReady)
             }
         }
 

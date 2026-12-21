@@ -10,6 +10,8 @@
         <exclude domain="file" path="datastore/aerio_prefs.preferences_pb"/>
         <exclude domain="file" path="datastore/aerio_media_server.preferences_pb"/>
         <exclude domain="file" path="datastore/aerio_seerr.preferences_pb"/>
+        <exclude domain="file" path="datastore/aerio_media_share.preferences_pb"/>
+        <exclude domain="file" path="datastore/aerio_requests.preferences_pb"/>
         <exclude domain="file" path="aerio_debug_logs.txt"/>
     </cloud-backup>
     <device-transfer>
@@ -19,6 +21,8 @@
         <exclude domain="file" path="datastore/aerio_prefs.preferences_pb"/>
         <exclude domain="file" path="datastore/aerio_media_server.preferences_pb"/>
         <exclude domain="file" path="datastore/aerio_seerr.preferences_pb"/>
+        <exclude domain="file" path="datastore/aerio_media_share.preferences_pb"/>
+        <exclude domain="file" path="datastore/aerio_requests.preferences_pb"/>
         <exclude domain="file" path="aerio_debug_logs.txt"/>
     </device-transfer>
 </data-extraction-rules>

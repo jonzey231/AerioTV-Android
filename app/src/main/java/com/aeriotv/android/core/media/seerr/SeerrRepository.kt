@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.seerr
 
+import com.aeriotv.android.core.media.MediaScope
 import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.MediaServerStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,7 +12,7 @@ import javax.inject.Singleton
 sealed interface SeerrConnect {
     data object Ok : SeerrConnect
     /** [needs] is the server whose password to ask for, when the request server uses that one instead. */
-    data class Failed(val message: String, val needs: ServerKind? = null) : SeerrConnect
+    data class Failed(val message: String, val needs: ServerKind? = null, val unreachable: Boolean = false) : SeerrConnect
 }
 
 /**
@@ -31,6 +32,13 @@ class SeerrRepository internal constructor(
     private data class Cached(val page: SeerrPage, val atMs: Long)
 
     private val cache = HashMap<SeerrList, Cached>()
+    private var cachedFor = ""
+
+    /** The lists, emptied when they were read for another profile or account. Call holding [cache]. */
+    private fun ownLists() = cache.also {
+        val owner = MediaScope.ownerNow()
+        if (cachedFor != owner) { it.clear(); cachedFor = owner }
+    }
     private val reach = SeerrReach(clock)
 
     private val _requested = MutableStateFlow(0)
@@ -160,7 +168,7 @@ class SeerrRepository internal constructor(
     private fun failedSignIn(result: SeerrSignIn, kind: String = "Plex") = when (result) {
         SeerrSignIn.Refused -> SeerrConnect.Failed("The server did not accept this $kind account.")
         SeerrSignIn.Blocked -> SeerrConnect.Failed("A protection service in front of the server blocked the sign-in.")
-        else -> SeerrConnect.Failed("The server cannot be reached right now.")
+        else -> SeerrConnect.Failed("The server cannot be reached right now.", unreachable = true)
     }
 
     private sealed interface Parsed {
@@ -183,14 +191,15 @@ class SeerrRepository internal constructor(
 
     /** The last list read, however old. Never calls the server. */
     fun cached(list: SeerrList): SeerrPage? =
-        if (com.aeriotv.android.core.profiles.ProfileRoles.isChild()) null else synchronized(cache) { cache[list]?.page }
+        if (com.aeriotv.android.core.profiles.ProfileRoles.isChild()) null else synchronized(cache) { ownLists()[list]?.page }
 
     suspend fun list(list: SeerrList): SeerrPage? {
-        synchronized(cache) { cache[list] }
+        val owner = MediaScope.ownerNow()
+        synchronized(cache) { ownLists()[list] }
             ?.takeIf { clock() - it.atMs < STALE_MS }
             ?.let { return it.page }
         val page = signedIn { client, session -> client.list(list, session) } ?: return cached(list)
-        synchronized(cache) { cache[list] = Cached(page, clock()) }
+        synchronized(cache) { if (MediaScope.ownerNow() == owner) ownLists()[list] = Cached(page, clock()) }
         return page
     }
 

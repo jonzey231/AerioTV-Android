@@ -84,6 +84,7 @@ class RequestWatcherTest {
     }
 
     @Before fun setUp() {
+        com.aeriotv.android.core.media.MediaScope.setPerProfile(false)
         WorkManagerImpl.setDelegate(null)
         val executor = Executors.newSingleThreadExecutor()
         WorkManager.initialize(context, Configuration.Builder().setExecutor(executor).setTaskExecutor(executor).build())

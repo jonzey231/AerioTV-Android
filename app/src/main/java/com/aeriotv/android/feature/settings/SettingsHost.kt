@@ -463,6 +463,12 @@ fun SettingsTvRailHost(
     androidx.compose.runtime.LaunchedEffect(pendingSeq) {
         val next = pending ?: return@LaunchedEffect
         kotlinx.coroutines.delay(RailSelectDebounceMs)
+        // A row that goes away in the pane (a sign-in step) drops focus on the rail's top row for a
+        // frame before the page takes it back. That is not the person choosing a page.
+        if (!railHasFocus) {
+            pending = null
+            return@LaunchedEffect
+        }
         // `pending` is cleared when the selection moves from outside the rail
         // (deep link); a commit launched before that must not undo it.
         if (pending == next && next != currentSelection) currentOnSelect(next)

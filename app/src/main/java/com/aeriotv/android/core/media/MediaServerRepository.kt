@@ -102,10 +102,10 @@ class MediaServerRepository internal constructor(
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             .getOrNull()?.let(::TaggedSession)
 
-    /** Signs out of the server of [kind] on this profile, keeping the others. */
-    suspend fun signOut(kind: ServerKind) {
+    /** Signs out of the server of [kind] on this profile, keeping the others. [at] as in [MediaServerStore.CHANGED_HERE]. */
+    suspend fun signOut(kind: ServerKind, at: Long? = MediaServerStore.CHANGED_HERE) {
         forget(kind)
-        store.signOut(kind)
+        store.signOut(kind, at)
     }
 
     /** Takes another device's sign-in to [kind]: one write, no request. A new token or server drops the cached session. */
@@ -115,11 +115,14 @@ class MediaServerRepository internal constructor(
         store.adopt(kind, server, signIn, libraries, stamp)
     }
 
+    /** The settings page just heard from the server of [kind]: its titles are asked for again at once. */
+    fun answered(kind: ServerKind) = providers.filter { it.kind == kind }.forEach { it.answered() }
+
     private fun forget(kind: ServerKind) = providers.filter { it.kind == kind }.forEach { it.forget() }
 
-    /** Signs out of Plex on this profile. */
-    suspend fun signOut() {
+    /** Signs out of Plex on this profile. [at] as in [MediaServerStore.CHANGED_HERE]. */
+    suspend fun signOut(at: Long? = MediaServerStore.CHANGED_HERE) {
         plex.forget()
-        store.signOut()
+        store.signOut(at)
     }
 }

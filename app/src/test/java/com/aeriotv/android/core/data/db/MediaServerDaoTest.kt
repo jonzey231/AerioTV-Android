@@ -105,8 +105,11 @@ class MediaServerDaoTest {
         // same copy again replaces itself.
         dao.insertLinks(listOf(MediaServerLinkEntity("p1", "m", "a", "r5"), MediaServerLinkEntity("p1", "m", "a", "r1")))
         assertEquals(setOf("r1", "r5"), dao.linkedRatingKeys("p1", "m", "a").toSet())
-        assertEquals("a", dao.linkedItemKey("m", "r5"))
-        assertNull(dao.linkedItemKey("s", "r5"))
+        assertEquals("a", dao.linkedItemKey("p1", "m", "r5"))
+        assertNull(dao.linkedItemKey("p1", "s", "r5"))
+        // Linked in another playlist only: not a title of this one.
+        assertNull(dao.linkedItemKey("p1", "m", "r9"))
+        assertEquals("a", dao.linkedItemKey("p2", "m", "r9"))
 
         dao.deleteLinks("p1", "m")
         assertTrue(dao.links("p1", "m").isEmpty())
@@ -206,11 +209,12 @@ class MediaServerDaoTest {
         assertEquals("100", dao.serverTmdbId("1"))
         assertNull(dao.serverTmdbId("4"))
         assertNull(dao.serverTmdbId("missing"))
+        assertEquals(listOf("100" to "1", "100" to "2"), dao.serverCopies("m", listOf("100", "none")).map { it.tmdbId to it.ratingKey })
         assertTrue(dao.serverRatingKeysByTmdb("m", "100").firstOrNull() in setOf("1", "2"))
         assertNull(dao.serverRatingKeysByTmdb("s", "100").firstOrNull())
         assertEquals("3", dao.serverRatingKeysByTmdb("s", "300").firstOrNull())
-        assertEquals(90L, dao.serverViewedAt("m", "100"))
-        assertNull(dao.serverViewedAt("m", "999"))
+        assertEquals(listOf("100" to 90L), dao.serverViewedAt("m", listOf("100", "999")).map { it.tmdbId to it.lastViewedAt })
+        assertTrue(dao.serverViewedAt("m", listOf("999")).isEmpty())
     }
 
     @Test
@@ -227,14 +231,15 @@ class MediaServerDaoTest {
             ),
         )
         dao.insertLinks(listOf(MediaServerLinkEntity("p1", "m", "uuid-half", "half")))
-        val started = dao.observeStarted("m", 10).first()
+        val started = dao.observeStarted("p1", "m", 10).first()
         assertEquals(listOf("justbefore", "nolength", "half"), started.map { it.ratingKey })
         assertEquals("uuid-half", started.last().linkedItemKey)
         assertNull(started.first().linkedItemKey)
+        assertNull(dao.observeStarted("p2", "m", 10).first().last().linkedItemKey)
         assertEquals(50 * min, started.last().viewOffsetMs)
         assertEquals("/thumb/half", started.last().thumb)
-        assertEquals(listOf("justbefore"), dao.observeStarted("m", 1).first().map { it.ratingKey })
-        assertEquals(listOf("show"), dao.observeStarted("s", 10).first().map { it.ratingKey })
+        assertEquals(listOf("justbefore"), dao.observeStarted("p1", "m", 1).first().map { it.ratingKey })
+        assertEquals(listOf("show"), dao.observeStarted("p1", "s", 10).first().map { it.ratingKey })
     }
 
     @Test
@@ -243,9 +248,9 @@ class MediaServerDaoTest {
         dao.insertItems(listOf(item("1"), item("2"), item("3", kind = "s")))
         assertEquals(2, dao.observeItemCount("m").first())
         assertEquals(1, dao.observeItemCount("s").first())
-        assertTrue(dao.observeStarted("m", 5).first().isEmpty())
+        assertTrue(dao.observeStarted("p1", "m", 5).first().isEmpty())
         dao.insertItems(listOf(item("1", duration = 1_000_000, offset = 1_000, viewedAt = 5)))
-        assertEquals(listOf("1"), dao.observeStarted("m", 5).first().map { it.ratingKey })
+        assertEquals(listOf("1"), dao.observeStarted("p1", "m", 5).first().map { it.ratingKey })
         dao.clearItems()
         assertEquals(0, dao.observeItemCount("m").first())
     }

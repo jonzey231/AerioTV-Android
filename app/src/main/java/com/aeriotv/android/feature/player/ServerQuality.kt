@@ -44,7 +44,13 @@ class ServerQualityViewModel @Inject constructor(private val repository: MediaSe
     /** The address that plays [ratingKey] at [quality], or null when the server does not answer. */
     suspend fun address(ratingKey: String, quality: Quality): String? {
         val session = repository.sessionFor(ratingKey) ?: return null
-        val kbps = quality.maxKbps ?: return session.item(ratingKey)?.partKey?.let(session::playbackUrl)
+        val kbps = quality.maxKbps
+        if (kbps == null) {
+            val original = session.item(ratingKey)?.partKey?.let(session::playbackUrl) ?: return null
+            // The server stops converting what nobody plays any more.
+            session.endTranscode(ratingKey)
+            return original
+        }
         return session.transcodeUrl(ratingKey, kbps)
     }
 }
@@ -112,7 +118,9 @@ fun rememberServerQuality(
     return ServerQuality(ratingKey != null, current, note) { picked ->
         chosen = true
         note = null
-        if (picked != current) scope.launch { switch(picked) }
+        if (picked != current) {
+            scope.launch { if (!switch(picked)) note = "That quality could not be loaded." }
+        }
     }
 }
 

@@ -5,6 +5,7 @@ import com.aeriotv.android.core.media.MediaScope
 import com.aeriotv.android.core.media.MediaServerLibrary
 import com.aeriotv.android.core.media.MediaServerRepository
 import com.aeriotv.android.core.media.MediaServerStore
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.plex.PlexEndpoints
 import com.aeriotv.android.core.media.plex.PlexResponse
 import com.aeriotv.android.core.media.seerr.SeerrRepository
@@ -284,18 +285,18 @@ class MediaServerShareTest {
 
     @Test fun aPayloadFromAnOlderBuildWithNoSignInIsTakenIn() = runBlocking {
         signedInOn()
-        val newer = share.receiveSync(doc("""{"plex":{"serverId":"srv2","serverName":"Cabin","changedAt":9000000}}"""), isBase = true)
+        val newer = share.receiveSync(doc("""{"plex":{"serverId":"srv2","serverName":"Cabin","changedAt":9000000}}"""), isBase = true).sendBack
         assertTrue("our sign-in is sent back", newer)
         assertEquals(cabin, store.plex.first()!!.server)
     }
 
     @Test fun anEmptyPayloadOnASignedOutDeviceAsksForNothing() = runBlocking {
-        assertFalse(share.receiveSync(JsonObject(emptyMap()), isBase = true))
+        assertFalse(share.receiveSync(JsonObject(emptyMap()), isBase = true).sendBack)
     }
 
     @Test fun anotherProfilesPayloadLeavesTheSharedSetupAlone() = runBlocking {
         activateProfile("p")
-        assertFalse(share.receiveSync(doc("""{"plex":{"serverId":"srv2","serverName":"Cabin","changedAt":9000000}}"""), isBase = false))
+        assertFalse(share.receiveSync(doc("""{"plex":{"serverId":"srv2","serverName":"Cabin","changedAt":9000000}}"""), isBase = false).sendBack)
         assertNull(share.document.first())
     }
 
@@ -317,7 +318,7 @@ class MediaServerShareTest {
             JsonObject(emptyMap()), PlexAccountPart.PART,
             PlexAccountPart.encode(PlexAccountPart.Account("p-acct", "P", false, null, null), 9_000_000),
         )
-        assertFalse(share.receiveSync(remote, isBase = false))
+        assertFalse(share.receiveSync(remote, isBase = false).sendBack)
         assertNull(store.plex.first())
     }
 
@@ -328,5 +329,100 @@ class MediaServerShareTest {
         val after = share.syncSource.first()
         assertTrue(before != after)
         assertNotNull(after.first)
+    }
+
+    /** Another device's side of the same sync, on its own store. */
+    private inner class Device {
+        val store = MediaTesting.store(clock = clock)
+        val repo = MediaServerRepository(store, plexTransport, PlexEndpoints("https://acct", "https://res"))
+        private val requests = SeerrStore(MediaTesting.dataStore(), MediaTesting.cipher())
+        val share = MediaServerShare(
+            mockk<Context>(relaxed = true), MediaTesting.dataStore(), repo, library,
+            SeerrRepository(seerrTransport, requests, store, clock), preferences,
+            PlexAccountSync(repo, library), UserAccountSync(repo, requests), clock,
+        ) { }
+    }
+
+    @Test fun `taking in shared libraries does not make a device's old sign-in the newest`() = runBlocking {
+        val tv = Device()
+        signedInOn()
+        store.setLibraries(setOf("1"))
+        share.plexChanged()
+        clock.advance(60_000)
+        tv.share.receiveSync(share.outgoing(null, true)!!, isBase = true)
+        assertEquals("acct", tv.store.plex.first()?.accountToken)
+        // While the TV is off, this device signs out and in again: a new token, all libraries.
+        clock.advance(3_600_000)
+        store.signOut()
+        share.plexRemoved()
+        clock.advance(10_000)
+        store.signIn("new", "Nick", false)
+        store.setServer(home)
+        share.plexChanged()
+        clock.advance(3_600_000)
+        tv.share.receiveSync(share.outgoing(null, true)!!, isBase = true)
+        assertEquals("new", tv.store.plex.first()?.accountToken)
+        tv.share.outgoing(share.outgoing(null, true), true)?.let { share.receiveSync(it, isBase = true) }
+        assertEquals("new", store.plex.first()?.accountToken)
+    }
+
+    @Test fun `a sign-in taken in while Plex does not answer is tried again`() = runBlocking {
+        val tv = Device()
+        signedInOn()
+        share.plexChanged()
+        val sent = share.outgoing(null, true)!!
+        val answer = plexTransport.answer
+        plexTransport.answer = { _, _ -> null }
+        assertTrue(tv.share.receiveSync(sent, isBase = true).tryAgain)
+        assertNull(tv.store.plex.first())
+        plexTransport.answer = answer
+        assertFalse(tv.share.receiveSync(sent, isBase = true).tryAgain)
+        assertEquals("srv1", tv.store.plex.first()?.server?.id)
+    }
+
+    @Test fun `a request server that does not answer holds nothing up and is tried again later`() = runBlocking {
+        signedInOn()
+        val sent = doc("""{"seerr":{"url":"$seerrUrl","changedAt":9000000}}""")
+        val answer = seerrTransport.answer
+        seerrTransport.answer = { _, _, _ -> null }
+        val received = share.receiveSync(sent, isBase = true)
+        assertFalse("this device's own changes can still be sent", received.tryAgain)
+        assertTrue(received.sendBack)
+        assertNull(seerrStore.setup.first())
+        share.retryUnapplied()
+        assertNull(seerrStore.setup.first())
+        seerrTransport.answer = answer
+        share.retryUnapplied()
+        assertEquals(seerrUrl, seerrStore.setup.first()?.baseUrl)
+        val asked = seerrTransport.calls.size
+        share.retryUnapplied()
+        assertEquals("nothing is left to try", asked, seerrTransport.calls.size)
+    }
+
+    @Test fun `a change left over for the shared account is not applied to a profile's own`() = runBlocking {
+        signedInOn()
+        val answer = plexTransport.answer
+        plexTransport.answer = { _, _ -> null }
+        share.receive(doc("""{"plex":{"serverId":"srv2","serverName":"Cabin","changedAt":9000000}}"""))
+        assertEquals(home, store.plex.first()?.server)
+        plexTransport.answer = answer
+        store.setPerProfile(true)
+        activateProfile("p")
+        store.signIn("p-acct", "P", false)
+        store.setServer(home)
+        share.applyWaiting(ServerKind.EMBY)
+        share.retryUnapplied()
+        assertEquals("the profile's own server stays", home, store.plex.first()?.server)
+        activateProfile("")
+        share.retryUnapplied()
+        assertEquals("the default profile gets its change", cabin, store.plex.first()?.server)
+    }
+
+    @Test fun `a change made here is newer than one from a device whose clock runs ahead`() = runBlocking {
+        val ahead = clock() / 1000 + 9_000
+        signedInOn()
+        store.setAccountStamp(ahead)
+        store.signOut()
+        assertTrue(store.accountStamp() > ahead)
     }
 }

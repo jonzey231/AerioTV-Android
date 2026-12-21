@@ -22,6 +22,7 @@ abstract class UserServerProvider(final override val kind: ServerKind, private v
     protected abstract suspend fun link(): Link
 
     private val mutex = Mutex()
+    internal var away = AwayMemory()
 
     /** The server id and address that last answered, so a session is not probed every time. */
     @Volatile private var reached: Pair<String, String>? = null
@@ -42,12 +43,18 @@ abstract class UserServerProvider(final override val kind: ServerKind, private v
     final override suspend fun session(reconnect: Boolean): MediaServerSession? = mutex.withLock {
         val setup = store.account(kind).first() ?: return null
         val server = setup.server
+        val account = "${server.id}|${server.address}|${setup.token.hashCode()}"
+        if (!reconnect && away.isAway(account)) return null
         val link = link()
         val known = reached?.takeIf { !reconnect && it == (server.id to server.address) }
         if (known == null) {
             // The same address can come to hold another server: only the one signed in to counts.
-            val info = link.serverInfo(server.address) ?: return null
-            if (!info.id.equals(server.id, ignoreCase = true)) return null
+            val info = link.serverInfo(server.address)
+            if (info == null || !info.id.equals(server.id, ignoreCase = true)) {
+                away.away(account)
+                return null
+            }
+            away.back()
             reached = server.id to server.address
         }
         // A new server or account starts with no open play sessions.
@@ -61,5 +68,8 @@ abstract class UserServerProvider(final override val kind: ServerKind, private v
 
     final override fun forget() {
         reached = null
+        away.back()
     }
+
+    final override fun answered() = away.back()
 }

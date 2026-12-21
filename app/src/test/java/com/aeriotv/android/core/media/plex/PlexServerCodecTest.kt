@@ -33,7 +33,7 @@ class PlexServerCodecTest {
 
     @Test
     fun `what plex sent, once chosen and stored, decodes the same`() {
-        val fromPlex = PlexParser.servers(MediaFixtures.plex("resources.json"))
+        val fromPlex = PlexParser.servers(MediaFixtures.plex("resources.json"))!!
         for (server in fromPlex) assertEquals(server, PlexServerCodec.decode(PlexServerCodec.encode(server)))
     }
 

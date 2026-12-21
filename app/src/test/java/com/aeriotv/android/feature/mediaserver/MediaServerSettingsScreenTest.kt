@@ -82,7 +82,7 @@ class MediaServerSettingsScreenTest {
 
     private val jellyfinSetup = MutableStateFlow<UserServerSetup?>(null)
     private val jellyfinVm = mockk<JellyfinViewModel>(relaxed = true) {
-        every { this@mockk.ui } returns MutableStateFlow(JellyfinViewModel.Ui())
+        every { this@mockk.ui } returns MutableStateFlow(UserServerUi<JellyfinViewModel.Step>(JellyfinViewModel.Step.Idle))
         every { this@mockk.setup } returns jellyfinSetup
         every { route(any()) } returns ServerRoute.LOCAL
     }

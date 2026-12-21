@@ -24,6 +24,7 @@ class ServerPlaybackViewModelsTest {
         coEvery { item("9") } returns ServerItem("9", ServerItemType.MOVIE, "Heat", 1995, null, null, "/parts/9.mkv", null, null)
         coEvery { item("8") } returns ServerItem("8", ServerItemType.MOVIE, "No file", 1995, null, null, null, null, null)
         coEvery { introMarker("9") } returns (10_000L to 70_000L)
+        coEvery { endTranscode(any()) } returns Unit
     }
     private val repository = mockk<MediaServerRepository> { MediaTesting.stubSessions(this, null) { session } }
 
@@ -32,6 +33,8 @@ class ServerPlaybackViewModelsTest {
         val vm = ServerQualityViewModel(repository)
         assertEquals("http://srv/parts/9.mkv", vm.address("9", Quality.ORIGINAL))
         assertEquals("http://srv/transcode/9?kbps=4000", vm.address("9", Quality.all[2]))
+        // Back to the file itself: the server is told to stop converting.
+        coVerify(exactly = 1) { session.endTranscode("9") }
         assertNull(vm.address("8", Quality.ORIGINAL))
         assertEquals("http://srv/transcode/8?kbps=1500", vm.address("8", Quality.all[3]))
         MediaTesting.stubSessions(repository) { null }

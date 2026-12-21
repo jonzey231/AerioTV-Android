@@ -106,6 +106,7 @@ class ServerMixTest(@Suppress("unused") private val name: String, private val pl
         coEvery { pendingReports() } answers { pending }
         coEvery { updatePending(any()) } answers { pending = firstArg<(List<PendingReports.Report>) -> List<PendingReports.Report>>()(pending) }
         coEvery { reportsPlaylistWatch() } returns true
+        coEvery { signInUnreadable() } returns false
     }
     private val repository = mockk<MediaServerRepository> {
         every { store } returns this@ServerMixTest.store

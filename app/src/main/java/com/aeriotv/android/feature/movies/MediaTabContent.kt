@@ -118,7 +118,10 @@ fun MediaTabContent(
     // same row, once each. Matched by TMDB id only, so a look-alike name never lands there.
     val plexWatch by watchlistVm.plexItems.collectAsStateWithLifecycle()
     var plexResolved by remember { mutableStateOf<List<Pair<WatchlistStore.Entry, String>>>(emptyList()) }
-    LaunchedEffect(Unit) { watchlistVm.refreshPlex() }
+    // Read again when another profile or media server account takes over: their lists are not these.
+    val serverOwner by com.aeriotv.android.core.media.MediaScope.owner
+        .collectAsStateWithLifecycle(com.aeriotv.android.core.media.MediaScope.ownerNow())
+    LaunchedEffect(serverOwner) { watchlistVm.refreshPlex() }
     LaunchedEffect(plexWatch, state.catalogMovies.size, state.catalogSeries.size) {
         plexResolved = if (plexWatch.isEmpty()) emptyList() else listOf(true, false).flatMap { isMovie ->
             val wanted = plexWatch.filter { it.isMovie == isMovie && it.tmdbId?.toIntOrNull() != null }
@@ -169,7 +172,11 @@ fun MediaTabContent(
     val plexContinue = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel<com.aeriotv.android.feature.mediaserver.ServerContinueViewModel>()
     val plexStarted by plexContinue.movies.collectAsStateWithLifecycle()
     val plexEpisodes by plexContinue.episodes.collectAsStateWithLifecycle()
-    if (kind == MediaKind.TVShows) LaunchedEffect(Unit) { plexContinue.showsTabShown() }
+    if (kind == MediaKind.TVShows) {
+        // Each time the tab is shown, not only the first: a visited tab stays composed while hidden.
+        val shown = com.aeriotv.android.feature.main.LocalTabIsActive.current
+        LaunchedEffect(shown, serverOwner) { if (shown) plexContinue.showsTabShown() }
+    }
     val heroPages: List<MediaHeroPage> = remember(recentProgress, plexStarted, plexEpisodes, state.catalogMovies, state.catalogSeries, state.resolvedMovies, state.resolvedSeries, kind, hiddenTitles) {
         val rows = com.aeriotv.android.feature.watchprogress.continueWatching(recentProgress)
         if (kind == MediaKind.Movies) {
@@ -185,7 +192,7 @@ fun MediaTabContent(
                     genre = m?.genre, rating = m?.rating, positionMs = r.positionMs, durationMs = r.durationMs,
                     item = m?.toMediaItem() ?: MediaItem(key = "m:" + r.videoId, title = r.title, year = null, rating = null,
                         posterUrl = r.posterUrl, category = null, movieUuid = r.videoId),
-                    tmdbId = m?.tmdbId, isMovie = true, plot = m?.plot,
+                    tmdbId = m?.tmdbId, isMovie = true, plot = m?.plot, watchedAtMs = r.updatedAt,
                 )
             }.filter { it.item?.key !in hiddenTitles }.let { local ->
                 val listed = local.mapNotNull { it.item?.movieUuid }.toSet()
@@ -201,9 +208,10 @@ fun MediaTabContent(
                         item = m?.toMediaItem() ?: MediaItem(key = "m:$id", title = p.row.title, year = p.row.year, rating = null,
                             posterUrl = poster, category = null, movieUuid = id),
                         tmdbId = m?.tmdbId ?: p.row.tmdbId, isMovie = true, plot = m?.plot,
+                        watchedAtMs = p.row.lastViewedAt * 1000L,
                     )
                 }.filter { it.item?.key !in hiddenTitles }
-                (local + fromServer).distinctBy { it.key }.take(12)
+                (local + fromServer).distinctBy { it.key }.sortedByDescending { it.watchedAtMs }.take(12)
             }
         } else {
             rows.filter { it.vodType == "episode" && it.seriesId != null }
@@ -218,6 +226,7 @@ fun MediaTabContent(
                         durationSecs = (r.durationMs / 1000L).toInt().takeIf { it > 0 },
                         genre = series.genre, rating = series.rating, positionMs = r.positionMs, durationMs = r.durationMs,
                         item = series.toMediaItem(), tmdbId = series.tmdbId, isMovie = false, plot = series.plot,
+                        watchedAtMs = r.updatedAt,
                     )
                 }.filter { it.item?.key !in hiddenTitles }.let { local ->
                     val listed = local.mapNotNull { it.item?.seriesId?.toString() }.toSet()
@@ -234,9 +243,10 @@ fun MediaTabContent(
                             item = series?.toMediaItem() ?: MediaItem(key = "s:$sid", title = e.showTitle, year = null, rating = null,
                                 posterUrl = poster, category = null, seriesId = sid),
                             tmdbId = series?.tmdbId, isMovie = false, plot = series?.plot,
+                            watchedAtMs = e.lastViewedAt * 1000L,
                         )
                     }.filter { it.item?.key !in hiddenTitles }
-                    (local + fromServer).distinctBy { it.key }.take(12)
+                    (local + fromServer).distinctBy { it.key }.sortedByDescending { it.watchedAtMs }.take(12)
                 }
         }
     }
@@ -537,9 +547,10 @@ fun MediaTabContent(
         else com.aeriotv.android.feature.mediaserver.RequestableResults.extras(visibleResults, requestable)
     }
     // A studio's or network's titles: the playlist's copies and the ones to request.
-    suspend fun titlesOf(picked: com.aeriotv.android.core.media.seerr.Brand): Pair<List<MediaItem>, List<MediaItem>> {
+    // Null when the request server did not answer.
+    suspend fun titlesOf(picked: com.aeriotv.android.core.media.seerr.Brand): Pair<List<MediaItem>, List<MediaItem>>? {
         val isMovie = kind == MediaKind.Movies
-        val titles = suggestions.branded(picked)
+        val titles = suggestions.branded(picked) ?: return null
         val copies = viewModel.playlistCopies(isMovie, titles.associate { it.tmdbId to it.title })
         val mine = titles.mapNotNull { copies[it.tmdbId]?.item }.distinctBy { it.key }.filterNot { it.key in hiddenTitles }
         val others = com.aeriotv.android.feature.mediaserver.RequestableResults.cards(titles.filterNot { it.tmdbId in copies })
@@ -547,7 +558,11 @@ fun MediaTabContent(
     }
     var brandBuilt by memory.brandBuilt
     LaunchedEffect(brand, hiddenTitles) {
-        brandBuilt = brand?.let { it to titlesOf(it) }
+        val picked = brand
+        val titles = picked?.let { titlesOf(it) }
+        // No answer keeps the titles already shown for it.
+        if (picked == null) brandBuilt = null
+        else if (titles != null || brandBuilt?.first != picked) brandBuilt = picked to (titles ?: Pair(emptyList(), emptyList()))
     }
     val brandItems: List<MediaItem>? = activeBrand?.let { picked ->
         brandBuilt?.takeIf { it.first == picked }?.second?.let { (mine, others) ->
@@ -562,7 +577,7 @@ fun MediaTabContent(
         if (query.isBlank()) return@LaunchedEffect
         kotlinx.coroutines.delay(BRAND_TYPING_PAUSE_MS)
         val match = suggestions.brandNamed(query, kind == MediaKind.Movies) ?: return@LaunchedEffect
-        val (mine, others) = titlesOf(match)
+        val (mine, others) = titlesOf(match) ?: return@LaunchedEffect
         named = query to mine + others
     }
     val searchItems = remember(visibleResults, requestCards, namedCards, selectedProviderId, selectedGenre, sortOrder) {
@@ -953,12 +968,19 @@ fun MediaTabContent(
             railIndexOf = libraryBuilt.indexOfLetter,
             // Search hits are a plain list; only the catalog window needs the
             // indexed key lookup for the return-from-detail restore.
-            gridIndexOfKey = if (isSearching || activeCollection != null) null else libraryBuilt.indexOfKey,
+            // It must be the index of the list on screen: a collection has its own, and one with
+            // titles to request mixed in is a plain list, like a studio's.
+            gridIndexOfKey = when {
+                isSearching || activeBrand != null -> null
+                activeCollection != null -> collectionBuilt
+                    ?.takeIf { it.first == activeCollection && it.second.items === collectionItems }?.second?.indexOfKey
+                else -> libraryBuilt.indexOfKey
+            },
             posterUrlFor = cardPosterUrlFor,
             metaFor = cardMetaFor,
             heroMetaFor = heroMetaFor,
             // A collection hides the genre pills and the rail, like a search.
-            isSearching = isSearching || filtered, searchActive = searchActive, query = query,
+            isSearching = isSearching || filtered, filtered = filtered, searchActive = searchActive, query = query,
             onQueryChange = { submitQuery(it) },
             onSearchToggle = { searchActive = !searchActive; if (!searchActive) clearSearch() },
             onClearSearch = { clearSearch() },

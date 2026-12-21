@@ -71,18 +71,6 @@ class ServerComposablesTest {
     }
 
     @Test
-    fun `play buttons sit side by side, a missing one left out`() {
-        var played = ""
-        compose.setContent {
-            PlayFromRow(PlayFrom("Play from Playlist") { played = "playlist" }, PlayFrom("Play from Plex") { played = "plex" })
-        }
-        text("Play from Plex").performClick()
-        assertEquals("plex", played)
-        text("Play from Playlist").performClick()
-        assertEquals("playlist", played)
-    }
-
-    @Test
     fun `the sign in card asks or is put off`() {
         var signIn = 0
         var later = 0
@@ -152,6 +140,7 @@ class ServerComposablesTest {
     fun `new arrivals load when shown`() {
         val arrivals = mockk<NewArrivalsViewModel>(relaxed = true) {
             every { rows } returns MutableStateFlow(mapOf(true to listOf(item("m:plex:9", "Heat"))))
+            every { revision } returns MutableStateFlow(0)
         }
         var shown: List<MediaItem> = emptyList()
         var hidden: List<MediaItem> = listOf(item("x"))
@@ -213,10 +202,10 @@ class ServerComposablesTest {
         var none: Pair<ServerItem, Boolean>? = episode to false
         compose.setContent {
             owner.Provide {
-                ServerCopy("m", "uuid", "42") { Text("Play from Plex $it") }
-                ServerCopy("m", "none") { Text("never") }
-                next = rememberNextServerEpisode("5")
-                none = rememberNextServerEpisode(null)
+                rememberServerCopies("m", "uuid", "42").forEach { Text("Play from Plex $it") }
+                rememberServerCopies("m", "none").forEach { _ -> Text("never") }
+                next = rememberNextServerEpisodes(listOf("5")).firstOrNull()
+                none = rememberNextServerEpisodes(emptyList()).firstOrNull()
             }
         }
         compose.waitForIdle()
@@ -235,13 +224,13 @@ class ServerComposablesTest {
         val owner = TestViewModels(vm(offers))
         compose.setContent {
             owner.Provide {
-                RequestCopy("m", "uuid", "42", "Heat", 1995) { label, route, status -> Text("$label|$route|$status") }
-                RequestCopy("s", "7", "x", "Lost", null) { label, route, status -> Text("$label|$route|$status") }
+                rememberRequestOffer("m", "uuid", "42", "Heat", 1995)?.let { Text("${it.label}|${it.tmdbId}|${it.isStatus}") }
+                rememberRequestOffer("s", "7", "x", "Lost", null)?.let { Text("${it.label}|${it.tmdbId}|${it.isStatus}") }
             }
         }
         compose.waitForIdle()
-        text("Request for Plex|media/seerr/movie/42|false").assertExists()
-        text("Requested for Plex|media/seerr/tv/9|true").assertExists()
+        text("Request for Plex|42|false").assertExists()
+        text("Requested for Plex|9|true").assertExists()
     }
 
     @Test

@@ -39,6 +39,15 @@ interface MediaServerSession {
     suspend fun markWatched(ratingKey: String, watched: Boolean): Boolean
 
     /**
+     * Playback of a title that was watched to the end has stopped. [markWatched] says it was seen; this
+     * closes what the server still holds open for it. Nothing to do where the server keeps nothing.
+     */
+    suspend fun finished(ratingKey: String, durationMs: Long) = Unit
+
+    /** The player went back to the original file or closed: the server can stop preparing a stream for it. */
+    suspend fun endTranscode(ratingKey: String) = Unit
+
+    /**
      * The account's favorite movies and shows, which the app shows as its watchlist; null when this
      * server keeps no watchlist of its own (Plex's lives on plex.tv, see `PlexWatchlist`) or did not
      * answer.

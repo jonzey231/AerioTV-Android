@@ -37,7 +37,7 @@ class SeerrClient(private val transport: SeerrTransport, private val baseUrl: St
         val session = response.session
         return when {
             response.status in 200..299 && session != null -> SeerrSignIn.Ok(session)
-            response.body.trimStart().startsWith("<") || "error code: 1010" in response.body -> SeerrSignIn.Blocked
+            protectionPage(response.body) -> SeerrSignIn.Blocked
             else -> SeerrSignIn.Refused
         }
     }
@@ -55,7 +55,7 @@ class SeerrClient(private val transport: SeerrTransport, private val baseUrl: St
         val session = response.session
         return when {
             response.status in 200..299 && session != null -> SeerrSignIn.Ok(session)
-            response.body.trimStart().startsWith("<") || "error code: 1010" in response.body -> SeerrSignIn.Blocked
+            protectionPage(response.body) -> SeerrSignIn.Blocked
             else -> SeerrSignIn.Refused
         }
     }
@@ -119,10 +119,14 @@ class SeerrClient(private val transport: SeerrTransport, private val baseUrl: St
     suspend fun reachable(): Boolean =
         send("GET", "/status", null, null, REACH_TIMEOUT_MS)?.status in 200..299
 
+    /** A protection page in front of the server answers 403 to everything; that is not a sign-out. */
     suspend fun signedOut(session: String): Boolean {
-        val status = send("GET", "/auth/me", session, null)?.status
-        return status == 401 || status == 403
+        val response = send("GET", "/auth/me", session, null) ?: return false
+        return response.status == 401 || (response.status == 403 && !protectionPage(response.body))
     }
+
+    private fun protectionPage(body: String): Boolean =
+        body.trimStart().startsWith("<") || "error code: 1010" in body
 
     /** [seasons] is for shows only; null asks for every season. */
     suspend fun request(tmdbId: Int, isMovie: Boolean, seasons: List<Int>?, session: String): SeerrRequestResult {
@@ -140,7 +144,8 @@ class SeerrClient(private val transport: SeerrTransport, private val baseUrl: St
             // 202: nothing left to request.
             202, 409 -> SeerrRequestResult.ALREADY_REQUESTED
             401 -> SeerrRequestResult.SIGNED_OUT
-            403 -> SeerrRequestResult.NOT_ALLOWED
+            // Also what an ended session gets: only a person still signed in was refused.
+            403 -> if (signedOut(session)) SeerrRequestResult.SIGNED_OUT else SeerrRequestResult.NOT_ALLOWED
             else -> SeerrRequestResult.FAILED
         }
     }
@@ -163,6 +168,6 @@ class SeerrClient(private val transport: SeerrTransport, private val baseUrl: St
     private companion object {
         const val TIMEOUT_MS = 15_000L
         const val REACH_TIMEOUT_MS = 2_500L
-        const val REQUESTS = 30
+        const val REQUESTS = 100
     }
 }

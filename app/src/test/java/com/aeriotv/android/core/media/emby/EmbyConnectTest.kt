@@ -208,7 +208,7 @@ class EmbyAccessTest {
         store.signInTo(ServerKind.EMBY, EmbyServer("8d3c2f6a9b1e4c7d", "Home Emby", "http://192.168.1.20:8096"), EmbySignIn("tok", "user-1", "alex", "8d3c2f6a9b1e4c7d"))
         assertEquals(listOf("lib-movies", "lib-shows"), a.libraries()!!.map { it.key })
         assertEquals("tok", t.sent.single().headers["X-Emby-Token"])
-        a.setLibraries(setOf("lib-movies"))
+        store.setLibraries(ServerKind.EMBY, setOf("lib-movies"))
         assertEquals(setOf("lib-movies"), store.account(ServerKind.EMBY).first()!!.libraryKeys)
         a.signOut()
         assertNull(store.account(ServerKind.EMBY).first())

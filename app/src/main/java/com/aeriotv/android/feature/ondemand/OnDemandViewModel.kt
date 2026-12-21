@@ -338,6 +338,9 @@ class OnDemandViewModel @Inject constructor(
         com.aeriotv.android.core.media.state.ServerLibraryKey.readKey(own, m, s, c, mediaServerLibrary.standaloneKey)
     }
 
+    /** [readKeyFlow] now. Whatever a tab is built from has to come from the catalog the tab shows. */
+    private suspend fun readKey(isMovie: Boolean): String? = readKeyFlow(isMovie).first()
+
     private fun kindOf(isMovie: Boolean) = if (isMovie) VodCatalogStore.KIND_MOVIE else VodCatalogStore.KIND_SERIES
 
     /**
@@ -578,7 +581,7 @@ class OnDemandViewModel @Inject constructor(
         tmdbIds: Set<String> = emptySet(),
         words: Boolean = true,
     ): MediaLibrary {
-        val key = movieCatalogKey.value ?: return MediaLibrary()
+        val key = readKey(isMovie = true) ?: return MediaLibrary()
         val list = catalogStore.buildCollection(
             VodCatalogStore.CollectionQuery(
                 playlistKey = key, kind = VodCatalogStore.KIND_MOVIE,
@@ -605,7 +608,7 @@ class OnDemandViewModel @Inject constructor(
 
     /** TMDB ids of the playlist titles behind [keys], in order; titles without one are skipped. */
     suspend fun seedTmdbIds(isMovie: Boolean, keys: List<String>): List<Int> {
-        val catalog = catalogKeyFlow(isMovie).value ?: return emptyList()
+        val catalog = readKey(isMovie) ?: return emptyList()
         return keys.distinct().take(RECOMMEND_SEEDS).mapNotNull { key ->
             val itemKey = key.substringAfter(':')
             val tmdbId = if (isMovie) catalogStore.movie(catalog, itemKey)?.tmdbId
@@ -619,7 +622,7 @@ class OnDemandViewModel @Inject constructor(
 
     /** The playlist's copies of [titles] (TMDB id to name), by id or by cleaned name. */
     suspend fun playlistCopies(isMovie: Boolean, titles: Map<Int, String>): Map<Int, PlaylistCopy> {
-        val catalog = catalogKeyFlow(isMovie).value ?: return emptyMap()
+        val catalog = readKey(isMovie) ?: return emptyMap()
         if (titles.isEmpty()) return emptyMap()
         val ids = titles.keys.map { it.toString() }
         val names = titles.values.map { cleanArtTitle(it) }
@@ -669,7 +672,7 @@ class OnDemandViewModel @Inject constructor(
         watchlistKeys: List<String>,
         excludeKeys: Set<String>,
     ): List<com.aeriotv.android.feature.movies.MediaItem> {
-        val catalog = catalogKeyFlow(isMovie).value ?: return emptyList()
+        val catalog = readKey(isMovie) ?: return emptyList()
         val kind = kindOf(isMovie)
         val skip = excludeKeys + watchedKeys + watchlistKeys
         val out = LinkedHashMap<String, com.aeriotv.android.feature.movies.MediaItem>()

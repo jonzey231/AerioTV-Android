@@ -42,10 +42,17 @@ object RequestRules {
      * so signing in does not announce everything that ever arrived. An arrived title stays until it
      * is dismissed or played; [playedAtMs] is when the media server last saw each one watched.
      */
-    fun update(board: ReadyBoard, requests: List<OpenRequest>, playedAtMs: Map<String, Long>, nowMs: Long): Update {
+    fun update(
+        board: ReadyBoard,
+        requests: List<OpenRequest>,
+        playedAtMs: Map<String, Long>,
+        nowMs: Long,
+        /** Requests whose name could not be read this time: one that was waited for still is. */
+        unread: Set<String> = emptySet(),
+    ): Update {
         // One title can have several requests (seasons); it has arrived when none is still waiting.
         val byKey = requests.groupBy { it.title.key }
-        val waiting = byKey.filterValues { list -> list.any { isWaiting(it.state) } }.keys
+        val waiting = byKey.filterValues { list -> list.any { isWaiting(it.state) } }.keys + (board.waiting intersect unread)
         val arrived = byKey.filter { (key, list) -> key !in waiting && list.any { it.state == RequestState.READY } }
         val dismissed = board.dismissed - waiting
         val newly = arrived.filterKeys { it in board.waiting && it !in dismissed }

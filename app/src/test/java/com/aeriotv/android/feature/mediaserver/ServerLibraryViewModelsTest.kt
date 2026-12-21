@@ -209,6 +209,40 @@ class ServerLibraryViewModelsTest {
     }
 
     @Test
+    fun `retrying the episodes while the server is away offers Retry again, and asks the server anew`() = runTest(main.dispatcher) {
+        coEvery { session.item("5") } returns serverItem("5", ServerItemType.SHOW, part = null, thumb = null)
+        coEvery { session.episodes("5") } returns null
+        val vm = detail("5")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.episodesFailed)
+        MediaTesting.stubSessions(repository) { null }
+        vm.load()
+        advanceUntilIdle()
+        assertFalse("no endless spinner", vm.state.value.loading)
+        assertTrue(vm.state.value.episodesFailed)
+        coVerify { repository.sessionFor("5", true) }
+        MediaTesting.stubSessions(repository) { session }
+        coEvery { session.episodes("5") } returns listOf(serverItem("51", ServerItemType.EPISODE))
+        vm.load()
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.episodes.size)
+        assertFalse(vm.state.value.episodesFailed)
+    }
+
+    @Test
+    fun `opening a page reads it once, coming back to it reads it again`() = runTest(main.dispatcher) {
+        coEvery { session.item("9") } returns serverItem("9")
+        val vm = detail("9")
+        advanceUntilIdle()
+        vm.shownAgain()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { session.item("9") }
+        vm.shownAgain()
+        advanceUntilIdle()
+        coVerify(exactly = 2) { session.item("9") }
+    }
+
+    @Test
     fun `a show's page lists its episodes and finds the playlist series`() = runTest(main.dispatcher) {
         val show = serverItem("5", ServerItemType.SHOW, part = null, thumb = null)
         val episodes = listOf(serverItem("51", ServerItemType.EPISODE), serverItem("52", ServerItemType.EPISODE))

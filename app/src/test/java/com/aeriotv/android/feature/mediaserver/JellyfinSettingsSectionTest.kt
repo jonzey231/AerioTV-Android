@@ -38,7 +38,7 @@ class JellyfinSettingsSectionTest {
     @get:Rule(order = 1) val compose = createComposeRule()
 
     private val server = UserServer("7c1d9e5b", "Home Jellyfin", "http://192.168.1.20:8096")
-    private val ui = MutableStateFlow(JellyfinViewModel.Ui())
+    private val ui = MutableStateFlow(UserServerUi<JellyfinViewModel.Step>(JellyfinViewModel.Step.Idle))
     private val setup = MutableStateFlow<UserServerSetup?>(null)
     private val vm = mockk<JellyfinViewModel>(relaxed = true) {
         every { this@mockk.ui } returns this@JellyfinSettingsSectionTest.ui
@@ -47,7 +47,7 @@ class JellyfinSettingsSectionTest {
     }
 
     private fun show(step: Step = Step.Idle) {
-        ui.value = JellyfinViewModel.Ui(step = step)
+        ui.value = UserServerUi<JellyfinViewModel.Step>(step = step)
         compose.setContent { JellyfinSettingsSection(vm) }
     }
 
@@ -75,7 +75,7 @@ class JellyfinSettingsSectionTest {
     @Test fun `looking says so, and finding nothing points to the address`() {
         show(Step.Choosing(emptyList(), searching = true))
         text("Looking on your network...").assertExists()
-        ui.value = JellyfinViewModel.Ui(step = Step.Choosing(emptyList(), searching = false))
+        ui.value = UserServerUi<JellyfinViewModel.Step>(step = Step.Choosing(emptyList(), searching = false))
         compose.waitForIdle()
         text("No Jellyfin server answered on your network. Enter its address instead.").assertExists()
     }
@@ -109,7 +109,7 @@ class JellyfinSettingsSectionTest {
         text("Another User").performClick()
         verify { vm.anotherUser(server) }
 
-        ui.value = JellyfinViewModel.Ui(step = Step.Password(server, "alex"), error = "Jellyfin did not accept that name and password.")
+        ui.value = UserServerUi<JellyfinViewModel.Step>(step = Step.Password(server, "alex"), error = "Jellyfin did not accept that name and password.")
         compose.waitForIdle()
         text("Jellyfin did not accept").assertExists()
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("pass")
@@ -127,7 +127,7 @@ class JellyfinSettingsSectionTest {
     @Test fun `signed in it shows the server and its libraries`() {
         setup.value = UserServerSetup(server, "user-1", "alex", "t", null)
         show()
-        ui.value = JellyfinViewModel.Ui(libraries = listOf(ServerLibrary("lib-movies", "Movies", ServerLibraryType.MOVIE)))
+        ui.value = UserServerUi<JellyfinViewModel.Step>(JellyfinViewModel.Step.Idle, libraries = listOf(ServerLibrary("lib-movies", "Movies", ServerLibraryType.MOVIE)))
         compose.waitForIdle()
         verify(exactly = 1) { vm.refresh() }
         text("alex").assertExists()
@@ -162,10 +162,10 @@ class JellyfinSettingsSectionTest {
     @Config(qualifiers = "w960dp-h1600dp-television")
     fun `on a TV each step puts the remote on its first choice`() {
         show()
-        ui.value = JellyfinViewModel.Ui(step = Step.Code(server, "482913"))
+        ui.value = UserServerUi<JellyfinViewModel.Step>(step = Step.Code(server, "482913"))
         compose.waitForIdle()
         compose.onNode(isFocused().and(hasText("Use a Password Instead").or(hasAnyDescendant(hasText("Use a Password Instead"))))).assertIsFocused()
-        ui.value = JellyfinViewModel.Ui(step = Step.Users(server, listOf(ServerUser("user-2", "kid", false))))
+        ui.value = UserServerUi<JellyfinViewModel.Step>(step = Step.Users(server, listOf(ServerUser("user-2", "kid", false))))
         compose.waitForIdle()
         compose.onNode(isFocused().and(hasText("kid").or(hasAnyDescendant(hasText("kid"))))).assertIsFocused()
     }

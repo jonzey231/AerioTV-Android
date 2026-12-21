@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.requests
 
+import kotlinx.coroutines.flow.first
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -43,9 +44,26 @@ class RequestStore internal constructor(private val dataStore: DataStore<Prefere
 
     suspend fun clearBoard() {
         val key = MediaScope.stringKey("ready_board")
-        dataStore.edit { it.remove(key) }
+        val memory = MediaScope.stringKey("request_memory")
+        dataStore.edit { it.remove(key); it.remove(memory) }
+    }
+
+    /** What a check learned that the next one, often in a new process, would otherwise ask for again. */
+    suspend fun memory(): RequestMemory {
+        val text = dataStore.data.first()[MediaScope.stringKey("request_memory")] ?: return RequestMemory()
+        return runCatching { json.decodeFromString(RequestMemory.serializer(), text) }.getOrDefault(RequestMemory())
+    }
+
+    suspend fun remember(memory: RequestMemory) {
+        val key = MediaScope.stringKey("request_memory")
+        val text = json.encodeToString(RequestMemory.serializer(), memory)
+        dataStore.edit { if (it[key] != text) it[key] = text }
     }
 
     private fun decode(text: String?): ReadyBoard =
         text?.let { runCatching { json.decodeFromString(ReadyBoard.serializer(), it) }.getOrNull() } ?: ReadyBoard()
 }
+
+/** The names of requested titles by key, and how often the library was read again for each that had arrived. */
+@kotlinx.serialization.Serializable
+data class RequestMemory(val names: Map<String, RequestedTitle> = emptyMap(), val rechecks: Map<String, Int> = emptyMap())

@@ -71,6 +71,6 @@ class ServerNamingTest {
         assertEquals("Emby and Seerr", mediaServerSubtitle(setOf(ServerKind.EMBY), seerr = true))
         assertEquals("Plex and Emby", mediaServerSubtitle(setOf(ServerKind.PLEX, ServerKind.EMBY), seerr = false))
         assertEquals("Plex, Emby and Seerr", mediaServerSubtitle(setOf(ServerKind.PLEX, ServerKind.EMBY), seerr = true))
-        assertEquals("Plex", mediaServerSubtitle(setOf(), seerr = true))
+        assertEquals("Plex, Emby or Jellyfin", mediaServerSubtitle(setOf(), seerr = true))
     }
 }

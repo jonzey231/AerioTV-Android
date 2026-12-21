@@ -125,7 +125,7 @@ class SeerrRepositoryTest {
         assertEquals(SeerrConnect.Failed("A protection service in front of the server blocked the sign-in."), repo.connect(remote))
         up = emptySet()
         transport.calls.clear()
-        assertEquals(SeerrConnect.Failed("The server cannot be reached right now."), repo.connect(remote, home))
+        assertEquals(SeerrConnect.Failed("The server cannot be reached right now.", unreachable = true), repo.connect(remote, home))
         assertEquals(2, transport.calls.size)
         assertNull(store.setup.first())
     }

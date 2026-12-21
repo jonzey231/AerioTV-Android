@@ -50,7 +50,11 @@ class JellyfinViewModelTest {
         coEvery { libraries() } returns listOf(ServerLibrary("lib-movies", "Movies", ServerLibraryType.MOVIE))
     }
     private val setup = MutableStateFlow<UserServerSetup?>(null)
-    private val store = mockk<MediaServerStore> { every { account(ServerKind.JELLYFIN) } returns setup }
+    private val store = mockk<MediaServerStore> {
+        every { account(ServerKind.JELLYFIN) } returns setup
+        coEvery { setLibraries(ServerKind.JELLYFIN, any(), any()) } returns Unit
+    }
+    private val signedIn = UserServerSetup(server, "user-1", "alex", "t", null)
     private val share = mockk<MediaServerShare>(relaxed = true)
     private val seerrSetup = MutableStateFlow<SeerrSetup?>(null)
     private val seerrStore = mockk<SeerrStore> { every { setup } returns seerrSetup }
@@ -64,7 +68,7 @@ class JellyfinViewModelTest {
     }
 
     @Test fun `nothing is asked of any server until the person starts`() = runTest(main.dispatcher) {
-        assertEquals(JellyfinViewModel.Ui(), vm().ui.value)
+        assertEquals(UserServerUi<JellyfinViewModel.Step>(JellyfinViewModel.Step.Idle), vm().ui.value)
         advanceUntilIdle()
         coVerify(exactly = 0) { access.find() }
         coVerify(exactly = 0) { access.libraries() }
@@ -90,7 +94,7 @@ class JellyfinViewModelTest {
         codes(code)
         coEvery { access.codeState(server, code) } returnsMany
             listOf(JellyfinCodeState.WAITING, JellyfinCodeState.UNREACHABLE, JellyfinCodeState.APPROVED)
-        coEvery { access.signIn(server, code) } returns true
+        coEvery { access.signIn(server, code) } answers { setup.value = signedIn; true }
         val vm = vm()
         vm.choose(server)
         advanceTimeBy(JellyfinViewModel.POLL_MS * 2 + 1)
@@ -247,12 +251,13 @@ class JellyfinViewModelTest {
     }
 
     @Test fun `library choices are stored and shared, all of them as no choice`() = runTest(main.dispatcher) {
+        setup.value = signedIn
         val vm = vm()
         vm.refresh()
         advanceUntilIdle()
         vm.toggleLibrary("lib-movies")
         advanceUntilIdle()
-        coVerify { access.setLibraries(emptySet()) }
+        coVerify { store.setLibraries(ServerKind.JELLYFIN, emptySet(), any()) }
         coVerify(exactly = 1) { share.serverChanged(ServerKind.JELLYFIN) }
     }
 
@@ -264,7 +269,7 @@ class JellyfinViewModelTest {
         coVerify(exactly = 1) { access.signOut() }
         coVerify(exactly = 1) { share.serverRemoved(ServerKind.JELLYFIN) }
         coVerify(exactly = 0) { seerr.disconnect() }
-        assertEquals(JellyfinViewModel.Ui(), vm.ui.value)
+        assertEquals(UserServerUi<JellyfinViewModel.Step>(JellyfinViewModel.Step.Idle), vm.ui.value)
         seerrSetup.value = SeerrSetup("https://r", "s", serverKind = "Jellyfin")
         vm.signOut()
         advanceUntilIdle()

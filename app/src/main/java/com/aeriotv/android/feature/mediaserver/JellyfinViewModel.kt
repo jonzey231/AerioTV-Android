@@ -1,14 +1,11 @@
 package com.aeriotv.android.feature.mediaserver
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import com.aeriotv.android.core.media.MediaServerStore
 import com.aeriotv.android.core.media.jellyfin.JellyfinAccess
 import com.aeriotv.android.core.media.jellyfin.JellyfinCode
 import com.aeriotv.android.core.media.jellyfin.JellyfinCodeState
 import com.aeriotv.android.core.media.seerr.SeerrRepository
 import com.aeriotv.android.core.media.server.ServerKind
-import com.aeriotv.android.core.media.server.ServerLibrary
 import com.aeriotv.android.core.media.server.ServerPlayback
 import com.aeriotv.android.core.media.server.ServerRoute
 import com.aeriotv.android.core.media.server.ServerUser
@@ -16,16 +13,9 @@ import com.aeriotv.android.core.media.server.UserServer
 import com.aeriotv.android.core.media.server.UserServerSetup
 import com.aeriotv.android.core.media.share.MediaServerShare
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -37,9 +27,9 @@ import javax.inject.Inject
 class JellyfinViewModel @Inject constructor(
     private val access: JellyfinAccess,
     store: MediaServerStore,
-    private val share: MediaServerShare,
-    private val seerr: SeerrRepository,
-) : ViewModel() {
+    share: MediaServerShare,
+    seerr: SeerrRepository,
+) : UserServerViewModel<JellyfinViewModel.Step>(ServerKind.JELLYFIN, Step.Idle, store, share, seerr) {
     /** Where the sign-in stands. [Idle] is signed out, or signed in when [setup] is set. */
     sealed interface Step {
         data object Idle : Step
@@ -50,28 +40,13 @@ class JellyfinViewModel @Inject constructor(
         data class Password(val server: UserServer, val userName: String?) : Step
     }
 
-    data class Ui(
-        val step: Step = Step.Idle,
-        val busy: Boolean = false,
-        val error: String? = null,
-        val libraries: List<ServerLibrary> = emptyList(),
-    )
-
-    private val _ui = MutableStateFlow(Ui())
-    val ui: StateFlow<Ui> = _ui.asStateFlow()
-
-    val setup: StateFlow<UserServerSetup?> =
-        store.account(ServerKind.JELLYFIN).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    private var job: Job? = null
-
     /** The route of the server signed in to, from its address. */
     fun route(setup: UserServerSetup): ServerRoute = ServerPlayback.route(setup.server.address)
 
     /** "Sign In to Jellyfin": look on the home network first. */
     fun start() = run(Step.Choosing(emptyList(), searching = true)) {
         val found = access.find()
-        _ui.update { it.copy(step = Step.Choosing(found, searching = false)) }
+        state.update { it.copy(step = Step.Choosing(found, searching = false)) }
     }
 
     fun typeAddress() = show(Step.Address)
@@ -94,7 +69,7 @@ class JellyfinViewModel @Inject constructor(
     }
 
     /** Jellyfin hides its users unless the owner shows them: with none to pick, the name is asked for. */
-    private fun showUsers(server: UserServer, users: List<ServerUser>) = _ui.update {
+    private fun showUsers(server: UserServer, users: List<ServerUser>) = state.update {
         it.copy(
             step = if (users.isEmpty()) Step.Password(server, null) else Step.Users(server, users),
             busy = false,
@@ -105,7 +80,7 @@ class JellyfinViewModel @Inject constructor(
     private suspend fun waitFor(server: UserServer, first: JellyfinCode) {
         var code = first
         var shown = 1
-        _ui.update { it.copy(step = Step.Code(server, code.code), busy = false, error = null) }
+        state.update { it.copy(step = Step.Code(server, code.code), busy = false, error = null) }
         while (true) {
             delay(POLL_MS)
             when (access.codeState(server, code)) {
@@ -117,13 +92,13 @@ class JellyfinViewModel @Inject constructor(
                         return fail("That code expired. Sign in with a password, or start again for a new code.")
                     }
                     code = access.newCode(server) ?: return showUsers(server, access.users(server).orEmpty())
-                    _ui.update { it.copy(step = Step.Code(server, code.code)) }
+                    state.update { it.copy(step = Step.Code(server, code.code)) }
                 }
                 // No answer: keep waiting; the person may still be typing it in.
                 JellyfinCodeState.WAITING, JellyfinCodeState.UNREACHABLE -> Unit
             }
         }
-        _ui.update { it.copy(busy = true) }
+        state.update { it.copy(busy = true) }
         if (access.signIn(server, code)) return finish()
         // The code is used up, so there is nothing left on that step to try again with.
         showUsers(server, access.users(server).orEmpty())
@@ -148,75 +123,11 @@ class JellyfinViewModel @Inject constructor(
         finish()
     }
 
-    private fun finish() {
-        _ui.update { Ui() }
-        // Not the sign-in's job: leaving the page must not stop this half way.
-        viewModelScope.launch {
-            // Other devices pick the sign-in up, and what they shared that waited for Jellyfin is taken.
-            share.serverChanged(ServerKind.JELLYFIN)
-            share.applyWaiting(ServerKind.JELLYFIN)
-            loadLibraries()
-        }
-    }
+    override suspend fun readLibraries() = access.libraries()
 
-    fun cancel() {
-        job?.cancel()
-        _ui.update { Ui(libraries = it.libraries) }
-    }
+    override suspend fun answers(address: String) = access.serverAt(address) != null
 
-    fun signOut() {
-        job?.cancel()
-        _ui.update { it.copy(busy = true, error = null) }
-        // Not the sign-in's job: leaving the page must not stop a sign-out half way.
-        viewModelScope.launch { forget() }
-    }
-
-    private suspend fun forget() {
-        // The request server signed in with the Jellyfin account goes too.
-        if (seerr.store.setup.first()?.serverKind == ServerKind.JELLYFIN.label) {
-            share.seerrRemoved()
-            seerr.disconnect()
-        }
-        share.serverRemoved(ServerKind.JELLYFIN)
-        access.signOut()
-        _ui.update { Ui() }
-    }
-
-    /** Reads the server's libraries for the choice below the sign-in; nothing when signed out. */
-    fun refresh() = viewModelScope.launch { loadLibraries() }
-
-    private suspend fun loadLibraries() {
-        val libraries = access.libraries() ?: return
-        _ui.update { it.copy(libraries = libraries) }
-    }
-
-    fun toggleLibrary(key: String) = viewModelScope.launch {
-        val all = _ui.value.libraries.map { it.key }.toSet()
-        val current = setup.value?.libraryKeys ?: all
-        val next = if (key in current) current - key else current + key
-        // The library reads the new choice from the setup; all chosen is stored as "all".
-        access.setLibraries(next.takeUnless { it == all })
-        share.serverChanged(ServerKind.JELLYFIN)
-    }
-
-    private fun show(step: Step) {
-        job?.cancel()
-        _ui.update { it.copy(step = step, busy = false, error = null) }
-    }
-
-    private fun fail(message: String) {
-        _ui.update { it.copy(busy = false, error = message) }
-    }
-
-    private fun run(step: Step? = null, busy: Boolean = false, block: suspend () -> Unit) {
-        job?.cancel()
-        _ui.update { it.copy(step = step ?: it.step, busy = busy, error = null) }
-        job = viewModelScope.launch { block() }
-    }
-
-    override fun onCleared() {
-        job?.cancel()
-    }
+    override suspend fun forgetSignIn() = access.signOut()
 
     companion object {
         /** How often to ask whether the code was approved. */

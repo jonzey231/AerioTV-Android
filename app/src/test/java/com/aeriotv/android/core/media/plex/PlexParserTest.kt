@@ -29,7 +29,7 @@ class PlexParserTest {
             {"name":"Den","provides":"server","clientIdentifier":"d","accessToken":"t","owned":false,
              "connections":[{"uri":"https://a","local":true,"relay":false}]}
         ]"""
-        val server = PlexParser.servers(body).single()
+        val server = PlexParser.servers(body)!!.single()
         assertEquals("Den", server.name)
         assertFalse(server.owned)
         assertTrue(server.connections.single().local)
@@ -59,6 +59,7 @@ class PlexParserTest {
     fun `unreadable bodies are not errors`() {
         assertNull(PlexParser.page("<html>"))
         assertNull(PlexParser.pin("[]"))
-        assertEquals(emptyList<PlexServer>(), PlexParser.servers("{}"))
+        assertNull("no answer, which is not an account with no server", PlexParser.servers("{}"))
+        assertEquals(emptyList<PlexServer>(), PlexParser.servers("[]"))
     }
 }

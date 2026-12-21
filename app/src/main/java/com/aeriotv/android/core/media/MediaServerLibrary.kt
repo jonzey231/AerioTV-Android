@@ -106,6 +106,13 @@ class MediaServerLibrary internal constructor(
      */
     val standaloneKey: String get() = STANDALONE_KEY
 
+    /** The playlist catalog the library is matched with; null before a tab has opened. */
+    val playlistKey: StateFlow<String?> = playlist.asStateFlow()
+
+    /** The active playlist's title a server title is linked to, or null. Another playlist's link is not it. */
+    suspend fun playlistItemKey(kind: String, ratingKey: String): String? =
+        playlist.value?.let { dao.linkedItemKey(it, kind, ratingKey) }
+
     /** Rises when the library's rows changed and the grids should read them again. */
     val revision: StateFlow<Int> = _revision.asStateFlow()
 
@@ -119,6 +126,8 @@ class MediaServerLibrary internal constructor(
             // Each setup carries its account: two profiles on one server see different watch state.
             combine(repository.setups, playlist.filterNotNull()) { setups, key -> setups to key }
                 .collectLatest { (setups, key) ->
+                    // A sign-in that cannot be read this moment is not a sign-out: its titles stay.
+                    if (setups.isEmpty() && repository.store.signInUnreadable()) return@collectLatest
                     connected = setups.isNotEmpty()
                     ServerNaming.setUp(setups.map { it.kind })
                     if (setups.isEmpty()) {
@@ -182,6 +191,9 @@ class MediaServerLibrary internal constructor(
     suspend fun refreshNow(playlistKey: String) {
         if (clock() - lastAttemptMs >= RECHECK_MS) refresh(playlistKey)
     }
+
+    /** A refresh would wait for playback to stop, so nobody should wait for one now. */
+    val busyPlaying: Boolean get() = playbackActive()
 
     /** After the playlist changed: match again against what was already read from the server. */
     fun rematch(playlistKey: String) {
@@ -340,6 +352,49 @@ class MediaServerLibrary internal constructor(
         Unit
     }
 
+    /** A title to look for in [copiesOfAll]. */
+    data class Wanted(val kind: String, val tmdbId: Int, val title: String?, val year: Int?)
+
+    /** [copiesOf] for a whole screen of titles, in a few reads however many there are. By TMDB id within a kind. */
+    suspend fun copiesOfAll(wanted: List<Wanted>): Map<Wanted, Copies> = withContext(Dispatchers.IO) {
+        buildMap {
+            for ((kind, titles) in wanted.distinct().groupBy { it.kind }) {
+                val ids = titles.map { it.tmdbId.toString() }.distinct()
+                val onServers = ids.chunked(VodCatalogStore.MAX_BIND).flatMap { dao.serverCopies(kind, it) }
+                    .groupBy({ it.tmdbId }, { it.ratingKey })
+                val inPlaylist = playlist.value?.let { key ->
+                    playlistCopies(key, kind, titles.map { MatchTitle("${it.tmdbId}", "${it.tmdbId}", it.title?.let(::cleanArtTitle).orEmpty(), it.year) })
+                }.orEmpty()
+                titles.forEach { t ->
+                    val id = t.tmdbId.toString()
+                    put(t, Copies(inPlaylist[id], onePerServer(onServers[id].orEmpty())))
+                }
+            }
+        }
+    }
+
+    /**
+     * The playlist's copy of each of [titles], by [MatchTitle.id]: by TMDB id, else by name and year with
+     * the same rules as the match, since many playlists carry no ids. Two reads for a screenful.
+     */
+    private suspend fun playlistCopies(playlistKey: String, kind: String, titles: List<MatchTitle>): Map<String, String> {
+        val byId = HashMap<String, String>()
+        titles.mapNotNull { it.tmdbId }.distinct().chunked(VodCatalogStore.MAX_BIND)
+            .forEach { ids -> dao.playlistByTmdb(playlistKey, kind, ids).forEach { row -> row.tmdbId?.let { byId.putIfAbsent(it, row.itemKey) } } }
+        val found = HashMap<String, String>()
+        val byName = ArrayList<MatchTitle>()
+        titles.forEach { t -> byId[t.tmdbId]?.let { found[t.id] = it } ?: byName.add(t) }
+        val rows = byName.map { it.cleanTitle }.filter { it.isNotEmpty() }.distinct().chunked(VodCatalogStore.MAX_BIND)
+            .flatMap { names -> dao.playlistByTitle(playlistKey, kind, names) }
+            .groupBy({ it.cleanTitle }, { MatchTitle(it.itemKey, it.tmdbId?.ifBlank { null }, it.cleanTitle, it.year) })
+        for (t in byName) {
+            val candidates = rows[t.cleanTitle] ?: continue
+            // One at a time, as a title on its own: two titles of one name must not rule each other out.
+            TitleMatcher.match(listOf(t.copy(id = "")), candidates).links.keys.firstOrNull()?.let { found[t.id] = it }
+        }
+        return found
+    }
+
     /** Where a TMDB title can be played from here: the playlist's item and the server's. */
     suspend fun copiesOf(kind: String, tmdbId: Int, title: String? = null, year: Int? = null): Copies = withContext(Dispatchers.IO) {
         val id = tmdbId.toString()
@@ -387,9 +442,9 @@ class MediaServerLibrary internal constructor(
         // A server-only row the playlist has since caught up with would show the title twice, so it
         // is left out. Search never re-runs the match: a title the match refuses (two server copies
         // of one name, neither with a TMDB id) would look caught up on every keystroke.
-        var rows = dao.searchServerRows(key, kind, escaped, SEARCH_LIMIT).filter { row ->
-            copiesOf(kind, row.tmdbIdOrNone(kind), row.title, row.year).playlistItemKey == null
-        }
+        val found = dao.searchServerRows(key, kind, escaped, SEARCH_LIMIT)
+        val caughtUp = playlistCopies(key, kind, found.map { MatchTitle(it.itemKey, it.matchId, cleanArtTitle(it.title), it.year) })
+        var rows = found.filter { it.itemKey !in caughtUp }
         rows = withoutLiveHits(key, kind, rows, live)
         rows.map { row ->
             val movie = kind == VodCatalogStore.KIND_MOVIE
@@ -414,10 +469,7 @@ class MediaServerLibrary internal constructor(
         live: List<MatchTitle>,
     ): List<ServerSearchRow> {
         if (live.isEmpty() || rows.isEmpty()) return rows
-        val server = rows.map {
-            val id = it.tmdbIdOrNone(kind).takeIf { n -> n != NO_ID }?.toString()
-            MatchTitle(it.itemKey, id, cleanArtTitle(it.title), it.year)
-        }
+        val server = rows.map { MatchTitle(it.itemKey, it.matchId, cleanArtTitle(it.title), it.year) }
         val links = TitleMatcher.match(server, live).links
         val added = links.mapNotNull { (itemKey, serverKey) ->
             val ratingKey = ratingKeyOf(kind, serverKey) ?: return@mapNotNull null
@@ -438,10 +490,8 @@ class MediaServerLibrary internal constructor(
         if (kind == VodCatalogStore.KIND_MOVIE) ServerKeys.movieRatingKey(itemKey)
         else itemKey.toIntOrNull()?.let(ServerKeys::seriesRatingKey)
 
-    private suspend fun ServerSearchRow.tmdbIdOrNone(kind: String): Int {
-        val ratingKey = ratingKeyOf(kind, itemKey)
-        return ratingKey?.let { dao.serverTmdbId(it) }?.toIntOrNull() ?: NO_ID
-    }
+    /** The TMDB id to match by; null when there is none or it is not a number. */
+    private val ServerSearchRow.matchId: String? get() = tmdbId?.toIntOrNull()?.toString()
 
     /**
      * Everything in one server's chosen libraries, with global keys, or null if any page failed: a
@@ -517,10 +567,9 @@ class MediaServerLibrary internal constructor(
                         playlistKey, kind, r.itemKey, r.title, r.sortKey, r.bucket, r.year, r.posterUrl,
                         r.tmdbId, r.cleanTitle, r.normTitle, r.artKey,
                     )
-                    if (updated == 0) {
-                        dao.insertServerRow(r)
-                        changed = true
-                    }
+                    if (updated == 0) dao.insertServerRow(r)
+                    // A new name or poster shows too, not only a new title.
+                    changed = true
                 }
             }
         }

@@ -9,13 +9,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object ScreenFakes {
     /** Emby not set up and no sign-in under way. */
     fun idleEmby(): EmbyViewModel = mockk(relaxed = true) {
-        every { ui } returns MutableStateFlow(EmbyViewModel.Ui())
+        every { ui } returns MutableStateFlow(UserServerUi<EmbyViewModel.Step>(EmbyViewModel.Step.Idle))
         every { setup } returns MutableStateFlow(null)
     }
 
     /** Jellyfin not set up and no sign-in under way. */
     fun idleJellyfin(): JellyfinViewModel = mockk(relaxed = true) {
-        every { ui } returns MutableStateFlow(JellyfinViewModel.Ui())
+        every { ui } returns MutableStateFlow(UserServerUi<JellyfinViewModel.Step>(JellyfinViewModel.Step.Idle))
         every { setup } returns MutableStateFlow(null)
     }
 

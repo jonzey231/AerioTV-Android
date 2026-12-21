@@ -18,12 +18,18 @@ class PlexWatchlist @Inject constructor(private val repository: MediaServerRepos
     private val _items = MutableStateFlow<List<PlexWatch>>(emptyList())
     val items: StateFlow<List<PlexWatch>> = _items.asStateFlow()
 
+    /** Whose list [items] is; see [MediaScope.ownerNow]. */
+    @Volatile private var owner = ""
+
     private suspend fun token(): String? = repository.store.plex.first()?.accountToken
 
     suspend fun refresh() {
+        val now = MediaScope.ownerNow()
+        // Another profile's or account's list is not this one's, even if Plex does not answer below.
+        if (owner != now) { owner = now; _items.value = emptyList() }
         val token = token()
         if (token == null) { _items.value = emptyList(); return }
-        repository.client().watchlist(token)?.let { _items.value = it }
+        repository.client().watchlist(token)?.let { if (MediaScope.ownerNow() == now) _items.value = it }
     }
 
     /** Puts a title on (or takes it off) the Plex watchlist. [key] is its Plex catalog id when known. */

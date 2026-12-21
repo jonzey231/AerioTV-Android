@@ -67,6 +67,8 @@ data class MediaHeroPage(
     val isMovie: Boolean = true,
     /** Plot for the TV hero (tvOS shows three lines under the meta row). */
     val plot: String? = null,
+    /** When it was last watched (Unix ms), here or on a media server: Continue Watching is in this order. */
+    val watchedAtMs: Long = 0L,
 ) {
     val hasProgress: Boolean get() = positionMs > 0L
     val remainingLabel: String? get() {

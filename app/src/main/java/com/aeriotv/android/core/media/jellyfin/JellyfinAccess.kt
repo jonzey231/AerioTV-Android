@@ -72,9 +72,8 @@ class JellyfinAccess @Inject constructor(
         val setup = store.account(ServerKind.JELLYFIN).first() ?: return null
         val client = client()
         return client.libraries(client.base(setup.server.address), setup.token, setup.userId)
+            ?.also { repository.answered(ServerKind.JELLYFIN) }
     }
-
-    suspend fun setLibraries(keys: Set<String>?) = store.setLibraries(ServerKind.JELLYFIN, keys)
 
     suspend fun signOut() = repository.signOut(ServerKind.JELLYFIN)
 

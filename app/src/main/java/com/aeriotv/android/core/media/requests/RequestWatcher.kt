@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.requests
 
+import com.aeriotv.android.core.media.MediaScope
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -18,7 +19,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -70,7 +70,8 @@ class RequestWatcher internal constructor(
         scope.launch {
             var wasConnected = false
             var first = true
-            val server = seerr.store.setup.map { it?.baseUrl }.distinctUntilChanged()
+            // With the profile beside it: another profile's requests on the same server are other requests.
+            val server = combine(seerr.store.setup, MediaScope.changes) { setup, profile -> setup?.let { it.baseUrl to profile } }.distinctUntilChanged()
             combine(foreground, server, seerr.requested) { front, url, asked -> Triple(front, url, asked) }
                 .collectLatest { (front, url, _) ->
                     if (url == null) {
@@ -106,7 +107,21 @@ class RequestWatcher internal constructor(
             notifier.notify(newly)
             announce(newly)
         }
-        if (tell && repository.waiting()) RequestCheckWorker.schedule(context) else RequestCheckWorker.cancel(context)
+        background(if (tell && repository.waiting()) (if (repository.downloading()) Background.OFTEN else Background.HOURLY) else Background.OFF)
+    }
+
+    private enum class Background { OFF, HOURLY, OFTEN }
+
+    /** What the background check was last set to; null until this process has set it. */
+    private var background: Background? = null
+
+    /** The system stores each change, so it is told only when there is one. */
+    @Synchronized
+    private fun background(wanted: Background) {
+        if (background == wanted) return
+        background = wanted
+        if (wanted == Background.OFF) RequestCheckWorker.cancel(context)
+        else RequestCheckWorker.schedule(context, downloading = wanted == Background.OFTEN)
     }
 
     suspend fun dismiss(key: String) {

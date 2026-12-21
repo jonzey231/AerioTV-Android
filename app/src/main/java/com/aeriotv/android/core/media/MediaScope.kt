@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media
 
+import kotlinx.coroutines.flow.update
 import com.aeriotv.android.core.profiles.ProfileScope
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -43,6 +44,21 @@ object MediaScope {
 
     /** The suffix for whoever is asking now. */
     fun suffixNow(): String = suffix(_perProfile.value, ProfileScope.current())
+
+    private val signIns = MutableStateFlow(0)
+
+    /** Someone signed in or out, or picked another server: what was read for the last account is not this one's. */
+    fun signInChanged() = signIns.update { it + 1 }
+
+    /**
+     * Names whose sign-ins are in use, and changes with the active profile, the "own accounts" setting
+     * and every sign-in. Anything kept in memory for an account is kept under this and dropped when it moves.
+     */
+    fun ownerNow(): String = "${suffixNow()}#${signIns.value}"
+
+    /** [ownerNow] as it changes. */
+    val owner: Flow<String> =
+        combine(_perProfile, ProfileScope.token, signIns) { on, token, n -> "${suffix(on, token)}#$n" }.distinctUntilChanged()
 
     /** Emits again whenever the setting or the active profile changes, so a store re-reads its own keys. */
     val changes: Flow<String> =

@@ -69,7 +69,7 @@ class MediaServerBenchmarkTest {
             pages["1"] = (1..n).map { i -> FakeSession.movie("m$i", "Movie $i", 1990 + i % 30, tmdb = if (i % 5 == 0) null else "t$i") }
         }
         val setup = MutableStateFlow<PlexSetup?>(PlexSetup("acct", "n", false, MediaTesting.server(), null))
-        val store = mockk<MediaServerStore> { every { plex } returns setup }
+        val store = mockk<MediaServerStore> { every { plex } returns setup; coEvery { signInUnreadable() } returns false }
         val repository = mockk<MediaServerRepository> {
             every { this@mockk.store } returns store
             MediaTesting.stubSessions(this, setup) { session }

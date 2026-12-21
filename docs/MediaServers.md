@@ -5,7 +5,7 @@ How AerioTV talks to a person's own media servers. Read this before changing any
 
 Two kinds of server take part:
 
-- **Media server** (Plex, Emby; one, the other or both): the person's own library. Its movies and shows
+- **Media server** (Plex, Emby, Jellyfin; any one or any mix): the person's own library. Its movies and shows
   appear in Movies and TV Shows beside the playlist's, play from the server, and keep their watch
   state on the server.
 - **Request server** (Seerr, also Overseerr and Jellyseerr): asks for a title the person does not
@@ -33,7 +33,7 @@ Paths below are under `app/src/main/java/com/aeriotv/android/` unless they start
 
 | Package | What it holds |
 |---|---|
-| `core/media/server/` | The server-neutral contract: `MediaServerSession`, `ServerModels.kt` (`ServerItem`, `ServerLibrary`, `ServerPage`, `ServerRoute`, `ServerFix`), `QualitySteps`, `ServerKind`, and the records of a server signed in to with a user of its own (`UserServer`, `UserSignIn`, `UserServerSetup`): every kind but Plex. Also what Emby and Jellyfin share, coming from the same code: `ServerTransport` (HTTP), `MediaBrowserParser` (their answers), `UserServerProvider` (stored sign-in to session), `ServerPlays` (play sessions), `ServerPlayback` (error to fix, home or away), `ServerSearch` (home network), `ServerAddress` (typed addresses) |
+| `core/media/server/` | The server-neutral contract: `MediaServerSession`, `ServerModels.kt` (`ServerItem`, `ServerLibrary`, `ServerPage`, `ServerRoute`, `ServerFix`), `QualitySteps`, `ServerKind`, and the records of a server signed in to with a user of its own (`UserServer`, `UserSignIn`, `UserServerSetup`): every kind but Plex. Also what Emby and Jellyfin share, coming from the same code: `ServerTransport` (HTTP), `MediaBrowserParser` (their answers), `UserServerProvider` (stored sign-in to session), `ServerPlays` (play sessions), `ServerPlayback` (error to fix, home or away), `ServerSearch` (home network), `ServerAddress` (typed addresses), `LocalHost` (home or internet address), `UserMediaSession` (what is playing, as start, progress and stop), `AwayMemory` (a server that did not answer is left alone for a moment) |
 | `core/media/plex/` | Plex only: `PlexTransport` (HTTP), `PlexClient` (calls), `PlexParser`, `PlexMediaSession` (the contract for Plex), `PlexAccess` (addresses, routes), `PlexPlayback` (error to fix), `PlexServerCodec` (stored server), watchlist parsing |
 | `core/media/emby/` | Emby only: `EmbyTransport` (HTTP), `EmbyClient` (calls, under `<address>/emby`), `EmbyParser`, `EmbyMediaSession` (the contract for Emby, play sessions), `EmbyPlayback` (error to fix, home or away), `EmbyProvider` (stored sign-in to session) |
 | `core/media/jellyfin/` | Jellyfin only: `JellyfinClient` (calls), `JellyfinParser`, `JellyfinMediaSession`, `JellyfinProvider`, `JellyfinAccess` (sign-in, Quick Connect), `JellyfinFinder`. Screens: `JellyfinSettingsSection`, `JellyfinViewModel` |
@@ -56,9 +56,8 @@ server. A server type supplies:
    (`PlexTransport` / `KtorPlexTransport`).
 2. **Client and parser**: the calls, and parsing that never throws. The rule for a reading call:
    `null` when the server did not answer, answered with an error, or sent something unreadable; an
-   empty list means "answered, has none". Callers rely on that difference. Two Plex parsers break
-   it today (`PlexParser.libraries` and `servers` return an empty list for an unreadable body); new
-   code follows the rule.
+   empty list means "answered, has none". Callers rely on that difference: a sync that takes "no
+   answer" for "no such server" drops a sign-in for good.
 3. **Session**: a class implementing `MediaServerSession` that maps the server's ideas onto the
    app's: `ratingKey` is the server's id for a title, `partKey` the file to play,
    `timeline(state, ...)` the progress report, `fixFor(...)` what to do on a playback error,
@@ -164,7 +163,8 @@ and sign-in for another server are added (do not add new ones):
   watchlist). Search for `store.plex` to list them.
 - The library browser and the sign-in prompt (`PlexSignInPrompt`) are Plex's. Emby and Jellyfin sign
   in from their sections of Media Server Integration (`EmbySettingsSection` with `EmbyViewModel`,
-  `JellyfinSettingsSection` with `JellyfinViewModel`; the rows both use are in `UserServerSteps.kt`)
+  `JellyfinSettingsSection` with `JellyfinViewModel`; the rows both use are in `UserServerSteps.kt`,
+  the signed-in part of both view models in `UserServerViewModel`)
   and from their buttons in the first-run step. The step then looks for a request server,
   whichever server was signed in to, and offers the servers not signed in to yet.
 - Text that names "the media server" goes through `ServerNaming` (badges, request wording, the
@@ -172,8 +172,21 @@ and sign-in for another server are added (do not add new ones):
   alone, "Media Server" with several. Plex rows in `SettingsScreen`, `SyncSettingsScreen` and
   `PlexSignInPrompt` still say Plex. Play labels name the title's own server (`PlayLabels.nameOf`).
   Search for `"Plex` and `Plex"` before assuming a list is complete.
-- Routes are `media/plex/...` (`ServerRoutes`, `Navigation.kt`). `BadgeKind.of` maps "Plex", "Emby"
-  and "Media Server" badges to available.
+- Routes are `media/plex/...` (`ServerRoutes`, `Navigation.kt`). `BadgeKind.of` maps "Plex", "Emby",
+  "Jellyfin" and "Media Server" badges to available.
+
+## 3a. A server that is off, and an account that changes
+
+- Everything that needs a session asks the repository, and many ask at once (each poster does). A
+  provider probes one at a time and remembers a server that did not answer for `AwayMemory.RETRY_MS`,
+  so nobody queues behind someone else's timeout. Only `reconnect = true` (a person pressing
+  Reconnect) asks sooner. Posters already on the device are drawn from the image cache meanwhile.
+- Whatever is kept in memory for an account (watchlists, started shows, request lists, new arrivals,
+  poster sessions) is kept under `MediaScope.ownerNow()` and dropped when it changes: a profile
+  switch, a sign-in or out, or another server. Collect `MediaScope.owner` to re-read a screen. Check it again
+  after a request: the profile may have changed while the server was answering.
+- A stored sign-in that cannot be decrypted this moment is not a sign-out
+  (`MediaServerStore.signInUnreadable`): nothing read for it is cleared.
 
 ## 4. Library data
 
@@ -185,6 +198,10 @@ and sign-in for another server are added (do not add new ones):
 - Rows in `vod_title` with `generation = MediaServerDao.SERVER_GENERATION` for titles only the
   server has, so the Movies and TV grids read one table. When the playlist has no On Demand, they sit
   under `standaloneKey`.
+
+A link belongs to one playlist. Look a server title up with `MediaServerLibrary.playlistItemKey`, or
+pass the playlist's key; for a screenful of titles use `copiesOfAll` or a query over all of them,
+never a lookup per title.
 
 Matching (`TitleMatcher`) runs here, by TMDB id and then by title and year, never while a screen
 draws. A changed entity or index bumps the database version with a `Migration`; users must not lose
@@ -227,6 +244,17 @@ without this feature). An app without the feature must ignore everything here an
 - Never put server-only titles, tokens or new setting names into existing shared categories or Drive
   files. Watchlist and hidden-title lists pass through `SyncableMarks` both ways;
   `SyncableMarksGuardTest` fails the build if sync code reads them another way.
+- The newest change wins, so times must be honest. A change the person makes is stamped now, and
+  always later than the change it replaces (`MediaServerStore.CHANGED_HERE`, `SharedSetup.after`).
+  A change taken in from another device never stamps now: it passes that device's time, or null.
+  Stamped now, an old sign-in on a device that was asleep would win over a new one everywhere.
+- A part that could not be applied because a server did not answer is kept (`UNAPPLIED`) and tried
+  again on later pulls (`retryUnapplied`). It belongs to the shared setup: never apply it while a
+  profile's own account is in use. `tryAgain` is only for plex.tv not answering about an account:
+  it stops this device sending its own changes until the data is read, so a request server that is
+  unreachable away from home must not cause it.
+- The Google Drive files are the default profile's. They wait while another profile's own account
+  is in use.
 - Cross-app cases live in `app/src/test/resources/media-server/sync-cases.json` and
   `title-match-cases.json`. The same files are in the Apple and Roku repos; change all three together.
 
@@ -251,8 +279,9 @@ without this feature). An app without the feature must ignore everything here an
   an Emby Connect token:
   - Found on the home network: `UdpEmbyFinder` sends "who is EmbyServer?" to UDP 7359 on every
     broadcast address and reads each JSON reply once per server id.
-  - A typed address: no scheme means http, no port means 8096 (`EmbyAccess.normalize`); it must
-    answer `/System/Info/Public`.
+  - A typed address: on the home network no scheme means http and no port means 8096; on the internet
+    no scheme means https on its own port, so a password is never sent readable unless the person
+    typed http:// (`EmbyAccess.normalize`, `LocalHost`). It must answer `/System/Info/Public`.
   - Emby Connect: `EmbyConnect` asks connect.emby.media for a code, shows it (enter it at
     emby.media/pin), asks every 5 seconds whether it was entered, lists the account's servers and
     joins one with `/Connect/Exchange` and the server's access key, trying the home address first
@@ -266,10 +295,12 @@ without this feature). An app without the feature must ignore everything here an
   answer null and are never asked.
 - The tag is `emby-<server id>` (`ServerKind.tag`), so a server keeps its titles across address changes.
   `EmbyProvider` checks `/System/Info/Public` answers with that id before giving a session.
-- Progress: the app reports Plex's way. `EmbyMediaSession.timeline` sends the first report of a
+- Progress: the app reports Plex's way. `UserMediaSession.timeline` sends the first report of a
   title to `/Sessions/Playing` with a new play session id, later ones to `/Sessions/Playing/Progress`,
   and "stopped" to `/Sessions/Playing/Stopped` with the same id. A stop with no start (a held
-  report) opens a play session first.
+  report) opens a play session first. A title watched to the end is marked watched, and `finished`
+  then closes the play session at its full length; without it the server keeps converting the video.
+  Every way a play ends (stopped, finished, back to original quality) must end a transcode.
 - Continue watching is Resume (episodes, newest first) then NextUp, without repeats. Recently added
   is `/Items/Latest` with `GroupItems=false`.
 - Transcode is `/Videos/{id}/master.m3u8` (h264/aac, `VideoBitRate=` the step's kbps × 1000).
@@ -319,7 +350,7 @@ media-server-mocks skill (`.claude/skills/media-server-mocks/SKILL.md`).
   loopback.
 - **Fakes of the contract**: `core/media/testing/FakeSession` (a server in memory that records every
   report), `FakeMediaServerDao`, and `MediaTesting` (in-memory DataStore, readable cipher, clock,
-  profile switching, `resetGlobals()`).
+  profile switching, `resetGlobals()`). `ServerTroubleTest` holds the cases of section 3a.
 
 Coverage floors per area are in `scripts/media-server-coverage.py`: 95% for clients, parsers and
 rules (including `core/media/server`), 95% for `core/media/share`, 90% for `core/media` itself, 85%
