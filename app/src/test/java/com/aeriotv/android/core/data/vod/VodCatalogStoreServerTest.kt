@@ -202,4 +202,13 @@ class VodCatalogStoreServerTest {
         other.listFiles()!!.filter { it.name.endsWith(".bin") }.forEach { it.writeText("junk") }
         assertNull(CollectionCache(other).get("z"))
     }
+
+    @Test
+    fun `the prune leaves the server's own catalog only while it is on screen`() = runTest {
+        add("a", "Alpha", playlist = "media-server")
+        store.pruneIdentities(setOf("x"), "v2|x|url|me", keepKey = "media-server")
+        assertEquals(1, store.count("media-server", "m"))
+        store.pruneIdentities(setOf("x"), "v2|x|url|me")
+        assertEquals(0, store.count("media-server", "m"))
+    }
 }

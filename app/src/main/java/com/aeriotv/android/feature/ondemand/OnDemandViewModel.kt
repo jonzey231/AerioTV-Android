@@ -321,11 +321,19 @@ class OnDemandViewModel @Inject constructor(
     @Volatile private var lastMovieCatalogBumpAt = 0L
     @Volatile private var lastSeriesCatalogBumpAt = 0L
 
+    /**
+     * False from the start of a restore until it knows whether the playlist has a catalog. The
+     * media server's own catalog waits for that: shown first, it filled the grid with only the
+     * server's titles and was pruned while on screen (Chromecast HD 2026-12-21).
+     */
+    private val catalogDecided = MutableStateFlow(false)
+    private val standaloneAllowed = kotlinx.coroutines.flow.combine(mediaServerLibrary.serverConnected, catalogDecided) { c, d -> c && d }
+
     private fun catalogKeyFlow(isMovie: Boolean) = if (isMovie) movieCatalogKey else seriesCatalogKey
 
     /** The catalog a tab reads: the playlist's, or the media server's own when the playlist has none. */
     private fun readKeyFlow(isMovie: Boolean) = kotlinx.coroutines.flow.combine(
-        catalogKeyFlow(isMovie), movieCatalogKey, seriesCatalogKey, mediaServerLibrary.serverConnected,
+        catalogKeyFlow(isMovie), movieCatalogKey, seriesCatalogKey, standaloneAllowed,
     ) { own, m, s, c ->
         com.aeriotv.android.core.media.state.ServerLibraryKey.readKey(own, m, s, c, mediaServerLibrary.standaloneKey)
     }
@@ -459,7 +467,7 @@ class OnDemandViewModel @Inject constructor(
     /** Titles from a connected media server join the grids; see MediaServerLibrary. */
     private fun followMediaServer() {
         viewModelScope.launch {
-            kotlinx.coroutines.flow.combine(movieCatalogKey, seriesCatalogKey, mediaServerLibrary.serverConnected) { m, s, c ->
+            kotlinx.coroutines.flow.combine(movieCatalogKey, seriesCatalogKey, standaloneAllowed) { m, s, c ->
                 com.aeriotv.android.core.media.state.ServerLibraryKey.writeKey(m, s, c, mediaServerLibrary.standaloneKey)
             }.collect { key -> if (key != null) mediaServerLibrary.attach(key) }
         }
@@ -742,6 +750,7 @@ class OnDemandViewModel @Inject constructor(
         val generation = ++restoreGeneration
         val profileSwitch = profileSwitchRestore
         profileSwitchRestore = false
+        catalogDecided.value = false
         viewModelScope.launch {
             // Open from the stored catalog at once; re-sweep the provider only
             // when a kind's last finished sweep is older than the user's cadence
@@ -782,6 +791,7 @@ class OnDemandViewModel @Inject constructor(
                 if (playlist == null || seriesDenied) releaseLibraryHold(isMovie = false, clear = true)
             }
             if (playlist == null || identity == null) {
+                catalogDecided.value = true
                 launchRestoreDone.complete(Unit)
                 // Network sweep: parked behind the launch picker / PIN gate.
                 com.aeriotv.android.core.app.LaunchWorkHold.awaitStage(com.aeriotv.android.core.app.LaunchWorkHold.STAGE_VOD, com.aeriotv.android.core.app.LaunchWorkHold.STAGE_VOD_NAME, "VOD first sweep", com.aeriotv.android.core.app.LaunchWorkHold.IDLE_VOD_MS)
@@ -789,15 +799,19 @@ class OnDemandViewModel @Inject constructor(
                 refreshSeries()
                 return@launch
             }
+            val movieCount = catalogStore.count(identity, VodCatalogStore.KIND_MOVIE)
+            val seriesCount = catalogStore.count(identity, VodCatalogStore.KIND_SERIES)
             // Only at launch and on a playlist switch: a profile switch keeps
             // the same playlists, so the prune would find nothing new.
             if (!profileSwitch) {
-                runCatching { catalogStore.pruneIdentities(playlistRepository.allOnce().mapTo(HashSet()) { it.id }, identity) }
+                // With nothing of its own to show, the playlist leaves the server's catalog on screen.
+                val attached = (movieCount > 0 || seriesCount > 0) && !(moviesDenied && seriesDenied)
+                val keep = if (attached) null else mediaServerLibrary.standaloneKey
+                runCatching { catalogStore.pruneIdentities(playlistRepository.allOnce().mapTo(HashSet()) { it.id }, identity, keep) }
                     .onFailure { warnUnlessCancelled("VOD catalog prune failed", it) }
             }
-            val movieCount = catalogStore.count(identity, VodCatalogStore.KIND_MOVIE)
-            val seriesCount = catalogStore.count(identity, VodCatalogStore.KIND_SERIES)
             if (movieCount == 0 && seriesCount == 0) {
+                catalogDecided.value = true
                 // Nothing stored: there is nothing to show instantly, so this
                 // one sweep stays on the launch path.
                 launchRestoreDone.complete(Unit)
@@ -814,6 +828,7 @@ class OnDemandViewModel @Inject constructor(
             com.aeriotv.android.core.app.LaunchWorkHold.awaitPinPad("VOD library index")
             if (!moviesDenied) movieCatalogKey.value = identity
             if (!seriesDenied) seriesCatalogKey.value = identity
+            catalogDecided.value = true
             val movieGroups = if (moviesDenied) emptyList() else meta?.movieGroupNames.orEmpty()
                 .ifEmpty { catalogStore.distinctCategories(identity, VodCatalogStore.KIND_MOVIE) }
             val seriesGroups = if (seriesDenied) emptyList() else meta?.seriesGroupNames.orEmpty()

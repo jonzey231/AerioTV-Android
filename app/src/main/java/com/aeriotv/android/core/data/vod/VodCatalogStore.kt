@@ -241,8 +241,9 @@ class VodCatalogStore @Inject constructor(
      * Drop catalogs of playlists that no longer exist, and older identities
      * of [activeKey]'s playlist (a URL, account or key change re-sweeps into a
      * new identity and would otherwise leave the old rows behind forever).
+     * [keepKey] is a catalog on screen that belongs to no playlist.
      */
-    suspend fun pruneIdentities(validPlaylistIds: Set<String>, activeKey: String?) = withContext(Dispatchers.IO) {
+    suspend fun pruneIdentities(validPlaylistIds: Set<String>, activeKey: String?, keepKey: String? = null) = withContext(Dispatchers.IO) {
         writeLock.withLock {
             val keys = (dao.titlePlaylistKeys() + dao.knownPlaylistKeys()).toSet()
             val activeId = activeKey?.let(::playlistIdOf)
@@ -253,6 +254,7 @@ class VodCatalogStore @Inject constructor(
             // and forced a full foreground refill (Streamer 2026-10-26).
             val activeUser = activeKey?.let(::userOf)
             for (k in keys) {
+                if (k == keepKey) continue
                 val id = playlistIdOf(k)
                 val stale = id == null || id !in validPlaylistIds ||
                     (activeId != null && id == activeId && k != activeKey && userOf(k) == activeUser)
