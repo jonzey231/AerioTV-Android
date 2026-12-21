@@ -37,7 +37,8 @@ fun seriesTarget(
         compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: Int.MAX_VALUE }),
     )
     if (ordered.isEmpty()) return null
-    val newest = progress.maxByOrNull { it.updatedAt }
+    // A season marked as watched gives its episodes one time: the last of them is the newest.
+    val newest = progress.maxWithOrNull(compareBy({ it.updatedAt }, { it.seasonNumber }, { it.episodeNumber }))
     val index = newest?.let { row -> ordered.indexOfFirst { it.uuid == row.videoId } } ?: -1
     if (newest != null && index >= 0) {
         if (!newest.isFinished) {

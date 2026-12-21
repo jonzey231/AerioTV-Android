@@ -16,6 +16,12 @@ class PendingReportsTest {
         assertEquals(listOf("2"), PendingReports.without(list, "s1", "1").map { it.ratingKey })
     }
 
+    @Test fun aSeasonReplacesWhatWasHeldForItsEpisodes() {
+        val held = listOf(report("1", 10, 1), report("9", 10, 1))
+        val list = PendingReports.addAll(held, listOf(report("1", 0, 2, true), report("2", 0, 2, true)))
+        assertEquals(listOf("9" to null, "1" to true, "2" to true), list.map { it.ratingKey to it.watched })
+    }
+
     @Test fun aNewerViewOnTheServerWins() {
         val held = report("1", 10, at = 5_000)
         assertTrue(PendingReports.isStale(held, serverSeenSec = 6, nowMs = 7_000))

@@ -1,5 +1,11 @@
 # EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
 
+## WatchProgressDao.rowsIn
+  SEARCH watch_progress USING INDEX sqlite_autoindex_watch_progress_1 (videoId=? AND profileScope=?)
+
+## WatchProgressDao.deleteAllIn
+  SEARCH watch_progress USING INDEX sqlite_autoindex_watch_progress_1 (videoId=? AND profileScope=?)
+
 ## WatchProgressDao.getOnceIn
   SEARCH watch_progress USING INDEX sqlite_autoindex_watch_progress_1 (videoId=? AND profileScope=?)
 

@@ -287,6 +287,21 @@ class MultiServerTest {
         assertEquals(listOf("7" to true), other.marks)
     }
 
+    @Test fun aMarkedSeasonReachesEveryServerAndIsHeldOnlyForTheOneAway() = runTest {
+        plex.pages["2"] = listOf(FakeSession.show("200", "Shared Show", 2020, tmdb = "888"))
+        other.pages["b"] = listOf(FakeSession.show("9", "Shared Show", 2020, tmdb = "888"))
+        dao.playlistTitle(key, S, "77", "Shared Show", 2020, tmdbId = "888")
+        plex.episodes["200"] = (1..3).map { FakeSession.episode("20$it", "200", 1, it) }
+        other.episodes["9"] = (1..3).map { FakeSession.episode("9$it", "9", 1, it) }
+        val lib = attached()
+        val watch = MediaServerWatch(repository, lib, dao, foreground(), clock) { owner.registry }
+        other.accepts = false
+        watch.seasonMarked("77", (1..3).map { MediaServerWatch.EpisodeRef("ep-$it", 1, it) }, watched = true); settle()
+        assertEquals(listOf("201", "202", "203"), plex.marks.map { it.first })
+        assertEquals(listOf("$emby:91", "$emby:92", "$emby:93"), pending.map { it.ratingKey })
+        assertTrue(pending.all { it.serverId == emby && it.watched == true })
+    }
+
     @Test fun aReportForAServerThatDoesNotAnswerIsHeldForItAlone() = runTest {
         val lib = attached()
         val watch = MediaServerWatch(repository, lib, dao, foreground(), clock) { owner.registry }

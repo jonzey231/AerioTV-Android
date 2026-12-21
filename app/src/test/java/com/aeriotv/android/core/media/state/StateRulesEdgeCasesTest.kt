@@ -50,12 +50,12 @@ class StateRulesEdgeCasesTest {
     }
 
     @Test
-    fun `pending reports keep the newest fifty`() {
+    fun `pending reports keep the newest five hundred`() {
         var list = emptyList<PendingReports.Report>()
-        for (i in 1..60) list = PendingReports.add(list, PendingReports.Report("s", "$i", 0, 0, null, i.toLong()))
-        assertEquals(50, list.size)
+        for (i in 1..510) list = PendingReports.add(list, PendingReports.Report("s", "$i", 0, 0, null, i.toLong()))
+        assertEquals(500, list.size)
         assertEquals("11", list.first().ratingKey)
-        assertEquals("60", list.last().ratingKey)
+        assertEquals("510", list.last().ratingKey)
         // Another server's title with the same key is a different title.
         val two = PendingReports.add(PendingReports.add(emptyList(), PendingReports.Report("a", "1", 0, 0, null, 1)), PendingReports.Report("b", "1", 0, 0, null, 2))
         assertEquals(listOf("a", "b"), two.map { it.serverId })

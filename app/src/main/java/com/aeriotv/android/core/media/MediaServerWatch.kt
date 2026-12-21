@@ -70,6 +70,8 @@ class MediaServerWatch internal constructor(
     private class Offset(val positionMs: Long, val durationMs: Long)
 
     private val sending = Mutex()
+    /** One "Mark as Watched" at a time, so marking a season and then one of its episodes ends on the last choice. */
+    private val marking = Mutex()
     private val targets = ConcurrentHashMap<String, Target>()
     private val offsets = ConcurrentHashMap<String, Offset>()
     /**
@@ -177,13 +179,65 @@ class MediaServerWatch internal constructor(
     fun episodeMarked(videoId: String, seriesId: String?, season: Int, episode: Int, watched: Boolean) {
         if (seriesId == null || !library.connected || !reportsForProfile()) return
         scope.launch {
-            unknown.remove(videoId)
-            val target = targetFor(videoId, seriesId, season, episode) ?: return@launch
-            targets.remove(videoId)
-            // The position read earlier no longer holds.
-            episodes.remove(videoId)
-            _marks.update { it - videoId }
-            target.copies.forEach { send(it.ratingKey, 0, it.durationMs, watched) }
+            marking.withLock {
+                unknown.remove(videoId)
+                val target = targetFor(videoId, seriesId, season, episode) ?: return@launch
+                targets.remove(videoId)
+                // The position read earlier no longer holds.
+                episodes.remove(videoId)
+                _marks.update { it - videoId }
+                target.copies.forEach { send(it.ratingKey, 0, it.durationMs, watched) }
+            }
+        }
+    }
+
+    /**
+     * "Mark Season as Watched" or "Mark Season as Unwatched" on a playlist show the servers also have.
+     * [refs] are the episodes the playlist lists: a server's season can hold others, so those are
+     * marked one by one. Each server's episodes are read once, and only the ones it has differently are sent.
+     */
+    fun seasonMarked(seriesId: String, refs: List<EpisodeRef>, watched: Boolean) {
+        if (refs.isEmpty() || !library.connected || !reportsForProfile()) return
+        scope.launch {
+            if (!repository.store.reportsPlaylistWatch()) return@launch
+            marking.withLock {
+                val ids = refs.mapTo(HashSet()) { it.videoId }
+                // Read when the show was opened: what to mark on a server that does not answer now.
+                val read = refs.mapNotNull { ref -> episodes.remove(ref.videoId)?.copies }.flatten()
+                    .groupBy { ServerRef.tagOf(it.ratingKey) }
+                ids.forEach { targets.remove(it); unknown.remove(it) }
+                // A server's own "watched" still stands when that is what was asked for.
+                _marks.update { all -> all.filterNot { (id, mark) -> id in ids && !(watched && mark.watched) } }
+                val shows = library.ratingKeysFor("s", seriesId)
+                val answers = shows.associate { ServerRef.tagOf(it) to repository.sessionFor(it)?.episodes(it) }
+                (answers.keys + read.keys).forEach { tag ->
+                    val now = answers[tag]?.groupBy { it.season to it.episode }
+                    val copies = if (now == null) read[tag].orEmpty() else refs.mapNotNull { ref ->
+                        now[ref.season to ref.episode]?.singleOrNull()
+                            ?.takeUnless { if (watched) it.viewCount > 0 && it.viewOffsetMs == 0L else it.viewCount == 0 && it.viewOffsetMs == 0L }
+                            ?.let { Copy(it.ratingKey, it.durationMs, checkLength = true) }
+                    }
+                    markAll(copies, watched)
+                }
+            }
+        }
+    }
+
+    /** Marks one server's [copies]. Once it has failed twice running the rest are held, not tried one by one. */
+    private suspend fun markAll(copies: List<Copy>, watched: Boolean) {
+        var failures = 0
+        copies.forEachIndexed { i, copy ->
+            failures = if (send(copy.ratingKey, 0, copy.durationMs, watched)) 0 else failures + 1
+            if (failures == 2) {
+                val rest = copies.drop(i + 1)
+                val tag = ServerRef.tagOf(copy.ratingKey)
+                val serverId = repository.setups.first().firstOrNull { it.tag == tag }?.serverId ?: return
+                val at = clock()
+                repository.store.updatePending { held ->
+                    PendingReports.addAll(held, rest.map { PendingReports.Report(serverId, it.ratingKey, 0, it.durationMs, watched, at) })
+                }
+                return
+            }
         }
     }
 
@@ -273,6 +327,7 @@ class MediaServerWatch internal constructor(
         }
     }
 
+    /** False when the server did not take it, so it is held for later. */
     private suspend fun send(
         ratingKey: String,
         positionMs: Long,
@@ -281,12 +336,12 @@ class MediaServerWatch internal constructor(
         state: String = "stopped",
         /** Asked just before sending: false drops the report, whose playback has since ended. */
         current: () -> Boolean = { true },
-    ) {
+    ): Boolean {
         // In order, so a late "playing" cannot undo a "stopped".
-        sending.withLock {
-            if (!current()) return@withLock
+        return sending.withLock {
+            if (!current()) return@withLock true
             val tag = ServerRef.tagOf(ratingKey)
-            val serverId = repository.setups.first().firstOrNull { it.tag == tag }?.serverId ?: return@withLock
+            val serverId = repository.setups.first().firstOrNull { it.tag == tag }?.serverId ?: return@withLock true
             val report = PendingReports.Report(serverId, ratingKey, positionMs, durationMs, watched, clock())
             val session = repository.sessionFor(ratingKey)
             val ok = session != null && deliver(session, report, state)
@@ -299,6 +354,7 @@ class MediaServerWatch internal constructor(
                 repository.store.updatePending { PendingReports.without(it, serverId, ratingKey) }
                 flush()
             }
+            ok
         }
     }
 

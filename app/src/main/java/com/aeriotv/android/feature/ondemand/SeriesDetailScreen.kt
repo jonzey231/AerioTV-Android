@@ -17,6 +17,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -443,6 +444,27 @@ fun SeriesDetailScreen(
         )
     }
 
+    // Long press on a season. A show with one season has no season button, so its episodes' menu
+    // carries the same row.
+    val seasonWatched: (Int) -> Boolean = { season ->
+        SeasonMarking.allWatched(seasons[season].orEmpty(), progressByEpisode)
+    }
+    val markSeason: (Int, Boolean) -> Unit = { season, watched ->
+        watchVm.setSeasonWatched(
+            seriesId.toString(), SeasonMarking.episodes(seasons[season].orEmpty(), progressByEpisode), watched,
+        )
+    }
+    val seasonMenuGuard = rememberTvMenuGuard()
+    var seasonMenu by remember { mutableStateOf<Int?>(null) }
+    var confirmUnwatched by remember { mutableStateOf<Int?>(null) }
+    var episodeMenu by remember { mutableStateOf<DispatcharrVODEpisode?>(null) }
+    val seasonAction: (Int) -> TvMenuAction = { season ->
+        val watched = seasonWatched(season)
+        TvMenuAction(SeasonMarking.label(watched)) {
+            if (watched) confirmUnwatched = season else markSeason(season, true)
+        }
+    }
+
     val isTv = rememberLiveTvFormFactor().isTv
     val edgeInset = if (isTv) TV_DETAIL_INSET else 16.dp
 
@@ -725,6 +747,7 @@ fun SeriesDetailScreen(
                             seasons = seasons.keys.toList(),
                             selected = selectedSeason,
                             onSelect = { pickedSeason = it },
+                            onLongPress = { pickedSeason = it; seasonMenuGuard.arm(); seasonMenu = it },
                             edgeInset = edgeInset,
                             isTv = isTv,
                             entry = seasonRow.entry,
@@ -801,6 +824,7 @@ fun SeriesDetailScreen(
                                     progress = progressByEpisode[ep.uuid],
                                     onClick = { playEpisode(ep, false) },
                                     onToggleWatched = { toggleWatched(ep) },
+                                    menuExtras = if (seasons.size == 1) listOf(seasonAction(selectedSeason)) else emptyList(),
                                     modifier = Modifier
                                         .then(if (ep.id == entryEpisodeId) Modifier.focusRequester(episodeRow.entry) else Modifier)
                                         .then(if (ep.id == lastEpisodeId) Modifier.focusRequester(episodeRow.back) else Modifier)
@@ -826,6 +850,7 @@ fun SeriesDetailScreen(
                             progress = progressByEpisode[ep.uuid],
                             isTv = false,
                             onClick = { playEpisode(ep, false) },
+                            onLongClick = { episodeMenu = ep },
                             modifier = Modifier
                                 .padding(horizontal = 12.dp)
                                 .then(
@@ -952,6 +977,42 @@ fun SeriesDetailScreen(
                 caption = link.caption,
                 url = link.url,
                 onDismiss = { qrLink = null },
+            )
+        }
+
+        seasonMenu?.let { season ->
+            TvActionMenuDialog(
+                title = "Season $season",
+                actions = listOf(seasonAction(season)),
+                guard = seasonMenuGuard,
+                onDismiss = { seasonMenu = null },
+            )
+        }
+
+        // It clears where every episode was left off, so it is asked first.
+        confirmUnwatched?.let { season ->
+            TvActionMenuDialog(
+                title = "Clear all Season $season progress?",
+                actions = listOf(
+                    TvMenuAction("Mark as Unwatched", destructive = true) { markSeason(season, false) },
+                ),
+                guard = rememberTvMenuGuard(),
+                onDismiss = { confirmUnwatched = null },
+                focusCancel = true,
+            )
+        }
+
+        // Phone: an episode's long press (the TV cards open their own).
+        episodeMenu?.let { ep ->
+            val watched = progressByEpisode[ep.uuid]?.isFinished == true
+            TvActionMenuDialog(
+                title = episodeTitle(ep),
+                actions = listOfNotNull(
+                    TvMenuAction(if (watched) "Mark as Unwatched" else "Mark as Watched") { toggleWatched(ep) },
+                    if (seasons.size == 1) seasonAction(selectedSeason) else null,
+                ),
+                guard = rememberTvMenuGuard(),
+                onDismiss = { episodeMenu = null },
             )
         }
 
@@ -1330,6 +1391,7 @@ internal fun SeasonPicker(
     seasons: List<Int>,
     selected: Int,
     onSelect: (Int) -> Unit,
+    onLongPress: (Int) -> Unit,
     edgeInset: androidx.compose.ui.unit.Dp = 16.dp,
     isTv: Boolean = false,
     /** Lands on the selected season when the row takes focus (TV). */
@@ -1355,6 +1417,7 @@ internal fun SeasonPicker(
                     label = "Season $season",
                     selected = isSelected,
                     onClick = { onSelect(season) },
+                    onLongClick = { onLongPress(season) },
                     modifier = if (isSelected) Modifier.focusRequester(entry) else Modifier,
                 )
                 return@items
@@ -1364,7 +1427,11 @@ internal fun SeasonPicker(
                     .clip(RoundedCornerShape(50))
                     // Phone: iOS unselected pill sits on the elevated background.
                     .background(if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { onSelect(season) }
+                    .combinedClickable(
+                        onLongClickLabel = "Season options",
+                        onLongClick = { onLongPress(season) },
+                        onClick = { onSelect(season) },
+                    )
                     .padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
                 // Phone: always "Season N" (iOS VODDetailView 1557); selected
@@ -1393,6 +1460,7 @@ private fun EpisodeRow(
     title: String,
     stillUrl: String?,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     // Phone: watch-progress chrome (iOS TVEpisodeRowButton 2467-2508).
     progress: com.aeriotv.android.core.data.db.entity.WatchProgressEntity? = null,
@@ -1415,7 +1483,11 @@ private fun EpisodeRow(
                 color = if (focused) Color.White else Color.Transparent,
                 shape = RoundedCornerShape(10.dp),
             )
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onLongClickLabel = "Episode options",
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
             // Phone: 4 + the call site's 12 = 16 horizontal, 10 vertical
             // (iOS VODDetailView 2519).
             .padding(horizontal = 4.dp, vertical = if (isTv) 6.dp else 10.dp),

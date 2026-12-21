@@ -14,7 +14,8 @@ import kotlinx.serialization.json.longOrNull
  * report of each title is kept.
  */
 object PendingReports {
-    private const val LIMIT = 50
+    /** Room for a few long seasons marked at once while several servers are away. */
+    private const val LIMIT = 500
     private const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
 
     /** [watched] null is a resume position; otherwise the title was marked watched or unwatched. */
@@ -28,7 +29,13 @@ object PendingReports {
     )
 
     fun add(list: List<Report>, report: Report): List<Report> =
-        (without(list, report.serverId, report.ratingKey) + report).takeLast(LIMIT)
+        addAll(list, listOf(report))
+
+    /** [reports] are for different titles, oldest first. */
+    fun addAll(list: List<Report>, reports: List<Report>): List<Report> {
+        val titles = reports.mapTo(HashSet()) { it.serverId to it.ratingKey }
+        return (list.filterNot { (it.serverId to it.ratingKey) in titles } + reports).takeLast(LIMIT)
+    }
 
     fun without(list: List<Report>, serverId: String, ratingKey: String): List<Report> =
         list.filterNot { it.serverId == serverId && it.ratingKey == ratingKey }

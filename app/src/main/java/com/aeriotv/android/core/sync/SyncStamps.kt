@@ -88,6 +88,14 @@ object SyncStamps {
         save("removed", cat)
     }
 
+    /** [removed] for many at once, saved once. */
+    fun removed(cat: Cat, ids: Collection<String>, at: Long = now()) {
+        if (ids.isEmpty() || !recordable()) return
+        val map = map("removed", cat)
+        ids.forEach { map[it] = at }
+        save("removed", cat)
+    }
+
     /** [id] changed locally (default profile only); clears any tombstone it had. */
     fun touched(cat: Cat, id: String, at: Long = now()) {
         if (!recordable()) return

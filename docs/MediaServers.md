@@ -131,6 +131,8 @@ Rules:
   looked for when more than one server is set up; a copy of another length is told only whether it
   was watched. Held reports stay while their server is set up and are dropped once it is not
   (nothing set up at all keeps them: sign-out clears them itself).
+- Marking a season (`seasonMarked`) reads each server's episodes of the show once and sends only the
+  episodes the playlist lists that the server has differently, never the server's whole season.
 - The library is read again 8 seconds after every launch and once it is stale. The first read
   compares with the stored rows and writes only what differs (`MediaServerLibrary.store`), so an
   unchanged library writes nothing while someone starts browsing.

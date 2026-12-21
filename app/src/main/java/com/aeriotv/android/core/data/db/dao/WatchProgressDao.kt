@@ -15,6 +15,17 @@ interface WatchProgressDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: WatchProgressEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<WatchProgressEntity>)
+
+    /** At most [MAX_IDS] ids. */
+    @Query("SELECT * FROM watch_progress WHERE videoId IN (:videoIds) AND profileScope = :scope")
+    suspend fun rowsIn(videoIds: List<String>, scope: String): List<WatchProgressEntity>
+
+    /** At most [MAX_IDS] ids. */
+    @Query("DELETE FROM watch_progress WHERE videoId IN (:videoIds) AND profileScope = :scope")
+    suspend fun deleteAllIn(videoIds: List<String>, scope: String)
+
     @Query("SELECT * FROM watch_progress WHERE videoId = :videoId AND profileScope = :scope LIMIT 1")
     suspend fun getOnceIn(videoId: String, scope: String): WatchProgressEntity?
     suspend fun getOnce(videoId: String): WatchProgressEntity? = getOnceIn(videoId, ProfileScope.current())
@@ -48,4 +59,9 @@ interface WatchProgressDao {
     @Query("DELETE FROM watch_progress WHERE profileScope = :scope")
     suspend fun deleteScope(scope: String)
     suspend fun clear() = deleteScope(ProfileScope.current())
+
+    companion object {
+        /** Older SQLite takes 999 values in one statement. */
+        const val MAX_IDS = 900
+    }
 }

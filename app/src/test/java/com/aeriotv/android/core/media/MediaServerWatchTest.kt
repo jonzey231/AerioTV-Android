@@ -399,6 +399,77 @@ class MediaServerWatchTest {
         assertEquals(1, session!!.marks.size)
     }
 
+    private fun season(vararg e: Int) = e.map { MediaServerWatch.EpisodeRef("ep-$it", 1, it) }
+
+    @Test fun markingASeasonReadsTheShowOnceAndSendsOnlyWhatDiffers() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        session!!.episodes["500"] = listOf(
+            FakeSession.episode("501", "500", 1, 1, viewCount = 1, seenSec = 5),
+            FakeSession.episode("502", "500", 1, 2, offsetMs = 10, seenSec = 6),
+            FakeSession.episode("503", "500", 1, 3),
+            FakeSession.episode("504", "500", 1, 4),
+            FakeSession.episode("601", "500", 2, 1),
+        )
+        w.showOpened("77", season(1, 2, 3)); advanceUntilIdle()
+        session!!.calls.clear()
+        w.seasonMarked("77", season(1, 2, 3), watched = true); advanceUntilIdle()
+        assertEquals("episode 4 is not in the playlist and season 2 was not marked",
+            listOf("502" to true, "503" to true), session!!.marks)
+        assertEquals(mapOf("episodes" to 1, "markWatched" to 2), session!!.calls.toMap())
+        assertEquals("the server's own watched mark stands", setOf("ep-1"), w.marks.value.keys)
+    }
+
+    @Test fun unmarkingASeasonClearsWatchedAndPartWay() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        session!!.episodes["500"] = listOf(
+            FakeSession.episode("501", "500", 1, 1, viewCount = 1, seenSec = 5),
+            FakeSession.episode("502", "500", 1, 2, offsetMs = 10, seenSec = 6),
+            FakeSession.episode("503", "500", 1, 3),
+        )
+        w.showOpened("77", season(1, 2, 3)); advanceUntilIdle()
+        w.seasonMarked("77", season(1, 2, 3), watched = false); advanceUntilIdle()
+        assertEquals(listOf("501" to false, "502" to false), session!!.marks)
+        assertTrue(w.marks.value.isEmpty())
+    }
+
+    @Test fun aSeasonMarkedWhileTheServerIsAwayIsHeldWithoutTryingEachEpisode() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        val all = (1..60).toList().toIntArray()
+        session!!.episodes["500"] = all.map { FakeSession.episode("${500 + it}", "500", 1, it) }
+        w.showOpened("77", season(*all)); advanceUntilIdle()
+        session!!.episodes.clear()
+        session!!.accepts = false
+        session!!.calls.clear()
+        w.seasonMarked("77", season(*all), watched = true); advanceUntilIdle()
+        assertEquals(2, session!!.calls["markWatched"])
+        assertEquals((1..60).map { "${500 + it}" }.toSet(), pending.map { it.ratingKey }.toSet())
+        assertTrue(pending.all { it.watched == true })
+    }
+
+    @Test fun anEpisodeMarkedRightAfterItsSeasonKeepsTheLastChoice() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        session!!.episodes["500"] = listOf(FakeSession.episode("501", "500", 1, 1), FakeSession.episode("502", "500", 1, 2))
+        w.seasonMarked("77", season(1, 2), watched = true)
+        w.episodeMarked("ep-2", "77", 1, 2, watched = false); advanceUntilIdle()
+        assertEquals(listOf("501" to true, "502" to true, "502" to false), session!!.marks)
+    }
+
+    @Test fun aSeasonIsNotSentWhenPlaylistReportingIsOffOrNothingIsConnected() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        session!!.episodes["500"] = listOf(FakeSession.episode("501", "500", 1, 1))
+        reportsPlaylist = false
+        w.seasonMarked("77", season(1), watched = true); advanceUntilIdle()
+        reportsPlaylist = true
+        connected = false
+        w.seasonMarked("77", season(1), watched = true); advanceUntilIdle()
+        assertEquals(0, session!!.totalCalls)
+    }
+
     @Test fun anotherProfileStartsWithNothingReadForTheLastOne() = runTest {
         val w = watch()
         w.start(); runCurrent()

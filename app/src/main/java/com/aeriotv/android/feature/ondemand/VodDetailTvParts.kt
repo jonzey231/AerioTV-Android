@@ -158,6 +158,8 @@ internal fun TvEpisodeCard(
     onClick: () -> Unit,
     onToggleWatched: () -> Unit,
     modifier: Modifier = Modifier,
+    /** More rows under "Mark as Watched" in the long-press menu. */
+    menuExtras: List<TvMenuAction> = emptyList(),
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -280,7 +282,7 @@ internal fun TvEpisodeCard(
             title = title,
             actions = listOf(
                 TvMenuAction(if (watched) "Mark as Unwatched" else "Mark as Watched") { onToggleWatched() },
-            ),
+            ) + menuExtras,
             guard = guard,
             onDismiss = { menuOpen = false },
         )
