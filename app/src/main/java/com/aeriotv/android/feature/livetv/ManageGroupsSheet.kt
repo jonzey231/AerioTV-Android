@@ -684,6 +684,12 @@ fun TvGroupPicker(
                 LaunchedEffect(manualReorder, listGroups) {
                     if (!orderDirty && movingGroup == null) workingOrder = listGroups
                 }
+                // The list keeps its first visible row when rows are added
+                // above it, so after switching to Manual the newly listed All
+                // Channels sat just out of view. Show the top of the list.
+                LaunchedEffect(manualReorder) {
+                    if (manualReorder) runCatching { listState.scrollToItem(0) }
+                }
                 val displayGroups = if (manualReorder) workingOrder else listGroups
                 LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
                 // Keep the D-pad cursor pinned on the moving row as it changes
