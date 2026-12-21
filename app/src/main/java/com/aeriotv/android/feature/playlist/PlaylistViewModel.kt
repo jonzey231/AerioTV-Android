@@ -871,6 +871,8 @@ class PlaylistViewModel @Inject constructor(
             com.aeriotv.android.core.app.LaunchWorkHold.awaitPinPad("cached channels")
             val cachedChannels = runCatching { repository.loadCachedChannels(saved.id) }
                 .getOrDefault(emptyList())
+            // The guide sorts this list while it draws: have the costly part ready.
+            withContext(Dispatchers.Default) { com.aeriotv.android.feature.livetv.ChannelSortKeys.of(cachedChannels) }
             // A pad that opened during the read: hold the paint until it closes.
             com.aeriotv.android.core.app.LaunchWorkHold.awaitPinPad("cached channel paint")
             val hasChannelCache = cachedChannels.isNotEmpty()

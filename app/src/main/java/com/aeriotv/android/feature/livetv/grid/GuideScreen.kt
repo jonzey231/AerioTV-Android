@@ -362,21 +362,17 @@ fun GuideScreen(
     }
     // Program search (Logan 2026-11-01): phones and tablets also match
     // program titles from the loaded guide map; TV keeps its Search tab.
-    val guideSearch by produceState(
-        initialValue = com.aeriotv.android.feature.livetv.computeLiveSearch(
-            state.channels, state.selectedGroup, state.searchQuery, state.sortMode,
-            allGroupNames, groupSortMode, effectiveHidden, favoriteIds, collections, recentChannelIds,
-        ),
+    val guideSearch by com.aeriotv.android.feature.livetv.produceOffMain(
         state.channels, state.selectedGroup, state.searchQuery, state.sortMode,
         allGroupNames, groupSortMode, effectiveHidden, favoriteIds, collections, recentChannelIds,
+        // Per-keystroke search with a short debounce: a newer keystroke
+        // restarts the producer and cancels the pending pass.
+        debounceMs = if (state.searchQuery.isNotBlank()) com.aeriotv.android.feature.livetv.LIVE_SEARCH_DEBOUNCE_MS else 0L,
     ) {
-        if (state.searchQuery.isNotBlank()) kotlinx.coroutines.delay(com.aeriotv.android.feature.livetv.LIVE_SEARCH_DEBOUNCE_MS)
-        value = withContext(Dispatchers.Default) {
-            com.aeriotv.android.feature.livetv.computeLiveSearch(
-                state.channels, state.selectedGroup, state.searchQuery, state.sortMode,
-                allGroupNames, groupSortMode, effectiveHidden, favoriteIds, collections, recentChannelIds,
-            )
-        }
+        com.aeriotv.android.feature.livetv.computeLiveSearch(
+            state.channels, state.selectedGroup, state.searchQuery, state.sortMode,
+            allGroupNames, groupSortMode, effectiveHidden, favoriteIds, collections, recentChannelIds,
+        )
     }
     val groupedChannels = guideSearch.channels
     // The half-folded player's Guide panel follows this order (active group

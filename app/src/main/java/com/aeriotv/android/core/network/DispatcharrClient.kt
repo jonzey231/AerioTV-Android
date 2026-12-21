@@ -16,6 +16,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -160,7 +161,15 @@ class DispatcharrClient @Inject constructor() {
         coerceInputValues = true
     }
 
-    private val client = HttpClient(OkHttp) {
+    /** Lazy, and first built off the main thread: Ktor's plugins go through Kotlin reflection, 0.15 to
+     *  0.2 s on a Chromecast HD while profiled, and this class is injected before the first frame. */
+    private val client by lazy { newClient() }
+
+    init {
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { runCatching { client } }
+    }
+
+    private fun newClient() = HttpClient(OkHttp) {
         installSanitizedLogging()
         // 429 pause and (later) the rejected-key gate: DispatcharrRequestGate.
         install(DispatcharrGatePlugin)
@@ -212,13 +221,15 @@ class DispatcharrClient @Inject constructor() {
      * hangs when both `followRedirects = false` and the HttpRedirect plugin
      * are configured, so we drop down to OkHttp directly for this one call.
      */
-    private val noRedirectOkHttp: OkHttpClient = OkHttpClient.Builder()
-        .addInterceptor(HeldRouteGate.interceptor)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val noRedirectOkHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .addInterceptor(HeldRouteGate.interceptor)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
 
     /**
      * POST /api/accounts/token/ - exchanges admin username + password for a JWT pair.

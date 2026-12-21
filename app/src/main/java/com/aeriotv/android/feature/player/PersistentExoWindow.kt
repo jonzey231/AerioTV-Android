@@ -326,10 +326,9 @@ fun BoxScope.PersistentExoWindow(
     val lifecycleOwner = LocalLifecycleOwner.current
     var surfaceEpoch by remember { mutableIntStateOf(0) }
     DisposableEffect(lifecycleOwner) {
+        val restart = HiddenWindowRestart()
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START &&
-                state.mode.value == ExoWindowState.Mode.Hidden
-            ) {
+            if (restart.needsNewView(event, hidden = state.mode.value == ExoWindowState.Mode.Hidden)) {
                 surfaceEpoch++
                 Log.i(TAG, "window restarted while Hidden; recreating PlayerView (epoch=$surfaceEpoch)")
             }
@@ -498,7 +497,8 @@ fun BoxScope.PersistentExoWindow(
             factory = { ctx ->
                 Log.i(TAG, "PersistentExoWindow factory: building PlayerView + binding player")
                 val player = holder.acquireOrCreate(ctx)
-                PlayerView(ctx).apply {
+                (android.view.LayoutInflater.from(ctx)
+                    .inflate(com.aeriotv.android.R.layout.persistent_player_view, null) as PlayerView).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -523,8 +523,7 @@ fun BoxScope.PersistentExoWindow(
                     isFocusable = false
                     isFocusableInTouchMode = false
                     descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                    // Surface mode is set via the bundled layout
-                    // exo_player_view.xml's surface_type=surface_view default.
+                    // Surface mode is set in persistent_player_view.xml.
                     setPlayer(player)
                     // Seamless content frame-rate matching (UHD judder fix).
                     // Requests a refresh-rate match on THIS SurfaceView's Surface
