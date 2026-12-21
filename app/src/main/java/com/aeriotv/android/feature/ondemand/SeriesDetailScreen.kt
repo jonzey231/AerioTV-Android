@@ -106,6 +106,9 @@ import com.aeriotv.android.feature.movies.tmdbArtKey
 import com.aeriotv.android.feature.movies.tmdbSearchTitle
 import com.aeriotv.android.feature.watchprogress.UpNextEntry
 import com.aeriotv.android.feature.watchprogress.WatchProgressViewModel
+import com.aeriotv.android.ui.tv.TvFocusRow
+import com.aeriotv.android.ui.tv.TvKeepEntryOnScreen
+import com.aeriotv.android.ui.tv.tvFocusRow
 import com.aeriotv.android.ui.tv.tvFocusScale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -304,19 +307,10 @@ fun SeriesDetailScreen(
 
     // Apple seats the season that holds the resume target (seatSelectedSeason,
     // VODDetailView 904-911) rather than defaulting to the first non-special.
-    var selectedSeason by remember(seasons.keys) {
-        mutableStateOf(seasons.keys.firstOrNull { it != 0 } ?: seasons.keys.firstOrNull() ?: 0)
-    }
-    // Reset together with selectedSeason: when the season list changes (episodes arriving in
-    // more than one pass) the tab falls back to the first season and must be seated again.
-    var seasonSeated by remember(seriesId, seasons.keys) { mutableStateOf(false) }
-    LaunchedEffect(target?.episode?.uuid, seasons.keys) {
-        val season = target?.episode?.seasonNumber ?: return@LaunchedEffect
-        if (!seasonSeated && seasons.containsKey(season)) {
-            selectedSeason = season
-            seasonSeated = true
-        }
-    }
+    // It follows the target until a season is picked: the watch history can arrive after the
+    // episodes, and until then the target is the first episode.
+    var pickedSeason by remember(seriesId) { mutableStateOf<Int?>(null) }
+    val selectedSeason = activeSeason(seasons.keys, pickedSeason, target?.episode?.seasonNumber)
 
     val episodesInSeason = remember(seasons, selectedSeason) {
         seasons[selectedSeason]
@@ -543,6 +537,27 @@ fun SeriesDetailScreen(
         }
     }
 
+    // TV: Up and Down step through these rows one at a time.
+    val heroRow = remember(seriesId) { TvFocusRow(entry = firstActionFocus) }
+    val seasonRow = remember(seriesId) { TvFocusRow() }
+    val episodeRow = remember(seriesId) { TvFocusRow() }
+    val castRow = remember(seriesId) { TvFocusRow() }
+    val relatedRow = remember(seriesId) { TvFocusRow() }
+    val seasonRowShown = seasonRow.takeIf { seasons.size > 1 }
+    val episodeRowShown = episodeRow.takeIf { episodes.isNotEmpty() }
+    val castRowShown = castRow.takeIf { castCrewPeople.isNotEmpty() }
+    // Down into the strip lands on the episode to watch next; Up from the cast returns to the card
+    // that was left.
+    var lastEpisodeId by remember(seriesId) { mutableStateOf<Int?>(null) }
+    val entryIndex = remember(episodesInSeason, episodeProgress) {
+        upNextIndex(episodesInSeason, episodeProgress) ?: 0
+    }
+    val entryEpisodeId = episodesInSeason.getOrNull(entryIndex)?.id
+    var aboveStrip by remember(seriesId) { mutableStateOf(true) }
+    val stripState = rememberLazyListState()
+    // Never while the strip itself is in use: marking a card watched moves the entry.
+    TvKeepEntryOnScreen(stripState, entryIndex, enabled = isTv && aboveStrip, selectedSeason, episodesInSeason.size)
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (series == null) {
             Box(
@@ -613,6 +628,9 @@ fun SeriesDetailScreen(
                             ?: info?.effectivePlot?.takeIf { it.isNotBlank() }
                             ?: series.plot?.takeIf { it.isNotBlank() }
                         TvDetailHero(
+                            modifier = Modifier
+                                .onFocusChanged { if (it.hasFocus) aboveStrip = true }
+                                .tvFocusRow(heroRow, down = seasonRowShown ?: episodeRowShown),
                             artUrl = tmdbHeroArt ?: info?.backdropUrl ?: tmdbPosterArt ?: series.posterUrl ?: tmdbPosterUrl,
                             // tvOS shows VODDisplayItem.displayName, which
                             // drops every trailing "(YYYY)" group
@@ -706,9 +724,17 @@ fun SeriesDetailScreen(
                         SeasonPicker(
                             seasons = seasons.keys.toList(),
                             selected = selectedSeason,
-                            onSelect = { selectedSeason = it },
+                            onSelect = { pickedSeason = it },
                             edgeInset = edgeInset,
                             isTv = isTv,
+                            entry = seasonRow.entry,
+                            modifier = if (isTv) {
+                                Modifier
+                                    .onFocusChanged { if (it.hasFocus) aboveStrip = true }
+                                    .tvFocusRow(seasonRow, up = heroRow, down = episodeRowShown)
+                            } else {
+                                Modifier
+                            },
                         )
                         Spacer(Modifier.height(8.dp))
                     }
@@ -756,6 +782,10 @@ fun SeriesDetailScreen(
                     // and 36 pt vertical headroom for the focus scale.
                     item(key = "episode-strip") {
                         LazyRow(
+                            state = stripState,
+                            modifier = Modifier
+                                .onFocusChanged { if (it.hasFocus) aboveStrip = false }
+                                .tvFocusRow(episodeRow, up = seasonRowShown ?: heroRow, down = castRowShown),
                             contentPadding = PaddingValues(horizontal = edgeInset, vertical = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
@@ -771,9 +801,18 @@ fun SeriesDetailScreen(
                                     progress = progressByEpisode[ep.uuid],
                                     onClick = { playEpisode(ep, false) },
                                     onToggleWatched = { toggleWatched(ep) },
-                                    modifier = Modifier.onFocusChanged {
-                                        if (it.isFocused) peopleEpisodeNumber = ep.episodeNumber
-                                    },
+                                    modifier = Modifier
+                                        .then(if (ep.id == entryEpisodeId) Modifier.focusRequester(episodeRow.entry) else Modifier)
+                                        .then(if (ep.id == lastEpisodeId) Modifier.focusRequester(episodeRow.back) else Modifier)
+                                        .onFocusChanged {
+                                            if (it.isFocused) {
+                                                peopleEpisodeNumber = ep.episodeNumber
+                                                lastEpisodeId = ep.id
+                                                // Marking an episode watched can move the resume target
+                                                // on; the strip must not change under the remote.
+                                                pickedSeason = selectedSeason
+                                            }
+                                        },
                                 )
                             }
                         }
@@ -814,6 +853,7 @@ fun SeriesDetailScreen(
                             isTv = true,
                             profileUrl = viewModel::tmdbProfileImageUrl,
                             onPersonClick = { bioPerson = it },
+                            modifier = Modifier.tvFocusRow(castRow, up = episodeRowShown),
                         )
                     }
                 }
@@ -868,6 +908,7 @@ fun SeriesDetailScreen(
                                     item.movieUuid?.let(onOpenMovie) ?: item.seriesId?.let(onOpenSeries)
                                 },
                                 onToggleWatchlist = { watchlistVm.toggle(it) },
+                                modifier = Modifier.tvFocusRow(relatedRow, up = castRowShown ?: episodeRowShown),
                             )
                         } else {
                             RelatedSection(items = relatedItems, onOpenMovie = onOpenMovie, onOpenSeries = onOpenSeries)
@@ -1285,15 +1326,21 @@ private fun MetaRow(label: String, value: String) {
 }
 
 @Composable
-private fun SeasonPicker(
+internal fun SeasonPicker(
     seasons: List<Int>,
     selected: Int,
     onSelect: (Int) -> Unit,
     edgeInset: androidx.compose.ui.unit.Dp = 16.dp,
     isTv: Boolean = false,
+    /** Lands on the selected season when the row takes focus (TV). */
+    entry: FocusRequester = remember { FocusRequester() },
     modifier: Modifier = Modifier,
 ) {
+    val rowState = rememberLazyListState()
+    // A show resumed in a late season opens with that pill off the end of the row.
+    TvKeepEntryOnScreen(rowState, seasons.indexOf(selected), enabled = isTv, seasons)
     LazyRow(
+        state = rowState,
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = edgeInset),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1308,6 +1355,7 @@ private fun SeasonPicker(
                     label = "Season $season",
                     selected = isSelected,
                     onClick = { onSelect(season) },
+                    modifier = if (isSelected) Modifier.focusRequester(entry) else Modifier,
                 )
                 return@items
             }

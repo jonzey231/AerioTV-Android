@@ -60,6 +60,29 @@ fun seriesTarget(
         }
 }
 
+/**
+ * Where the episode strip is entered: the episode after the one of [episodes] watched last, or that
+ * one while it is unfinished, whatever is unwatched before it. Episodes marked together share one
+ * time, and the furthest of them counts. The last episode stands when nothing follows it. Null
+ * when none has been watched.
+ */
+internal fun upNextIndex(episodes: List<DispatcharrVODEpisode>, progress: List<WatchProgressEntity>): Int? {
+    val rows = progress.associateBy { it.videoId }
+    val newest = episodes.indices
+        .filter { episodes[it].uuid in rows }
+        .maxWithOrNull(compareBy({ rows.getValue(episodes[it].uuid).updatedAt }, { it })) ?: return null
+    val finished = rows.getValue(episodes[newest].uuid).isFinished
+    return if (finished) (newest + 1).coerceAtMost(episodes.lastIndex) else newest
+}
+
+/** The season a series page shows: the one picked, else the one being watched, else the first that is not Specials. */
+internal fun activeSeason(seasons: Set<Int>, picked: Int?, watching: Int?): Int =
+    picked?.takeIf { it in seasons }
+        ?: watching?.takeIf { it in seasons }
+        ?: seasons.firstOrNull { it != 0 }
+        ?: seasons.firstOrNull()
+        ?: 0
+
 /** Proves which row (if any) the hero / detail label came from. */
 private fun logTarget(seriesId: String?, target: SeriesTarget, reason: String) {
     Log.i(
