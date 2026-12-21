@@ -164,6 +164,8 @@ class AerioTVApplication : Application(), Configuration.Provider, SingletonImage
         profileManager.start()
         // Dispatcharr Sync: idle unless Settings > Sync uses Dispatcharr.
         dispatcharrSync.start()
+        // Audio Sync: the live player's per-channel values.
+        com.aeriotv.android.core.playback.AudioSyncChannelStore.init(this)
         // Drive backup update: finish categories that waited for the VOD catalog.
         driveSync.startIdUpdateRetry()
         appScope.launch { driveSync.launchCredentialsPull() }

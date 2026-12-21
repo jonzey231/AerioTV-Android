@@ -2600,6 +2600,7 @@ private fun PlayerSheets(
                 audioTracks = null
             },
             onDismiss = { audioTracks = null },
+            audioSyncPerChannel = true,
         )
     }
     switchStream?.let { state ->

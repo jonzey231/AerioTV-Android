@@ -70,6 +70,9 @@ fun aerioRenderersFactory(
     // is untouched; a single finite VOD stream is a few % of one core, video
     // stays hardware-decoded. MUST stay false for the live holder + multiview.
     preferSoftwareAudio: Boolean = false,
+    // Live holder only: apply the per-channel Audio Sync value
+    // (AudioSyncOffset.channelMs) instead of the session one.
+    audioSyncPerChannel: Boolean = false,
     // Multiview tiles only: a gate that swallows audio while the tile is not
     // the audio-focused one, so the audio TRACK stays selected (no track
     // re-selection, no source re-load on a focus switch) while no AudioTrack
@@ -94,12 +97,12 @@ fun aerioRenderersFactory(
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
                 tileAudioSinkWrapper?.let { return it(tileSink) }
-                return GatedTileAudioSink(AudioSyncShiftSink(PtsSmoothingAudioSink(tileSink)), tileAudioGate)
+                return GatedTileAudioSink(AudioSyncShiftSink(PtsSmoothingAudioSink(tileSink), perChannel = false), tileAudioGate)
             }
             if (audioPassthrough) {
                 android.util.Log.i("AerioPlayerDiag", "audio sink -> stock context sink (passthrough on)")
                 return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
-                    ?.let { AudioSyncShiftSink(it) }
+                    ?.let { AudioSyncShiftSink(it, audioSyncPerChannel) }
             }
             android.util.Log.i("AerioPlayerDiag", "audio sink -> forced-PCM no-context sink + PTS-smoothing (passthrough off)")
             @Suppress("DEPRECATION")
@@ -108,7 +111,7 @@ fun aerioRenderersFactory(
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .build()
-            return AudioSyncShiftSink(PtsSmoothingAudioSink(pcmSink))
+            return AudioSyncShiftSink(PtsSmoothingAudioSink(pcmSink), audioSyncPerChannel)
         }
 
         override fun buildAudioRenderers(
@@ -262,21 +265,68 @@ fun aerioRenderersFactory(
 }
 
 /**
- * Task #184: session-wide user audio sync offset (positive = audio later),
- * mirrored on iOS/tvOS as mpv's audio-delay. Shared by every player built
- * from [aerioRenderersFactory] and reset only on app restart - matching
- * the Apple side, where the offset lives on the warm mpv instance. Not
- * persisted to disk.
+ * Task #184: the user's Audio Sync offset (positive = audio later), mirrored on
+ * iOS/tvOS as mpv's audio-delay. Shared by every player built from
+ * [aerioRenderersFactory].
+ *
+ * Two values. [channelMs] is the live player's and belongs to the channel
+ * playing: a feed whose sound is off is off on every device (measured
+ * 2026-12-20: TSN 3's sound was ahead of the picture on a phone and on the
+ * Chromecast alike, with passthrough on or off), so the fix is per channel.
+ * [tuned] loads the value saved for a channel, and setting [channelMs] saves it
+ * for that channel through [store]. [sessionMs] is for on-demand playback
+ * (movies, episodes, recordings): it lasts until the app closes.
+ *
+ * Range +/-3000 ms: the old +/-1000 ms could not bring TSN 3 back in sync.
  */
 object AudioSyncOffset {
-    const val MIN_MS = -1000L
-    const val MAX_MS = 1000L
+    const val MIN_MS = -3000L
+    const val MAX_MS = 3000L
 
-    @Volatile
-    var offsetMs: Long = 0L
-        set(value) {
-            field = value.coerceIn(MIN_MS, MAX_MS)
+    /** Where per-channel values are kept; see [AudioSyncChannelStore]. */
+    interface Store {
+        fun load(key: String): Long
+        fun save(key: String, ms: Long)
+    }
+
+    @Volatile var store: Store? = null
+
+    private val _session = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private val _channel = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    @Volatile private var channelKey: String? = null
+
+    val session: kotlinx.coroutines.flow.StateFlow<Long> = _session
+    val channel: kotlinx.coroutines.flow.StateFlow<Long> = _channel
+
+    var sessionMs: Long
+        get() = _session.value
+        set(value) { _session.value = value.coerceIn(MIN_MS, MAX_MS) }
+
+    /** The live channel's offset. Setting it saves it for that channel. */
+    var channelMs: Long
+        get() = _channel.value
+        @Synchronized set(value) {
+            val ms = value.coerceIn(MIN_MS, MAX_MS)
+            _channel.value = ms
+            channelKey?.let { store?.save(it, ms) }
         }
+
+    /** The live player moved to channel [key]: use the value saved for it.
+     *  A null key (the player stopping between tunes) keeps the current one. */
+    @Synchronized fun tuned(key: String?) {
+        if (key.isNullOrBlank() || key == channelKey) return
+        channelKey = key
+        _channel.value = (store?.load(key) ?: 0L).coerceIn(MIN_MS, MAX_MS)
+    }
+
+    internal fun offsetFor(perChannel: Boolean): Long = if (perChannel) channelMs else sessionMs
+
+    internal fun resetForTest() {
+        store = null
+        channelKey = null
+        _channel.value = 0L
+        _session.value = 0L
+    }
 }
 
 /**
@@ -286,14 +336,17 @@ object AudioSyncOffset {
  * makes video run X early, i.e. audio plays X LATER relative to video
  * (positive = audio later, matching mpv audio-delay). ExoPlayer has no
  * first-class audio-delay knob; this clock shift is the established
- * Media3 pattern. Changes mid-playback re-sync within a frame or two.
+ * Media3 pattern. Changes mid-playback re-sync within a frame or two
+ * (measured on the Chromecast HD 2026-12-20: stepping +1000 to 0 held the
+ * picture back about 58 frames in all, one second at 60 fps).
+ * [perChannel] picks the live player's per-channel value.
  */
 @OptIn(UnstableApi::class)
-private class AudioSyncShiftSink(sink: AudioSink) : ForwardingAudioSink(sink) {
+private class AudioSyncShiftSink(sink: AudioSink, private val perChannel: Boolean) : ForwardingAudioSink(sink) {
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         val p = super.getCurrentPositionUs(sourceEnded)
         if (p == AudioSink.CURRENT_POSITION_NOT_SET) return p
-        return (p + AudioSyncOffset.offsetMs * 1000L).coerceAtLeast(0L)
+        return (p + AudioSyncOffset.offsetFor(perChannel) * 1000L).coerceAtLeast(0L)
     }
 }
 

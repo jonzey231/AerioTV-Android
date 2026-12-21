@@ -230,8 +230,13 @@ class AerioExoPlayerHolder @Inject constructor(
     private var audioSinkFallback = false
 
     /** Most-recent channel id played, so a resuming PlayerScreen knows
-     *  whether to skip the setMediaItem re-init. */
+     *  whether to skip the setMediaItem re-init. Every tune stamps it, so it
+     *  also tells Audio Sync which channel's saved value to use. */
     var currentChannelId: String? = null
+        set(value) {
+            field = value
+            AudioSyncOffset.tuned(value)
+        }
 
     /** The URL the player is currently primed on (last [playUrl]); read by the
      *  LAN/WAN re-tune effect to skip a flip that resolves to the same base. */
@@ -3276,6 +3281,7 @@ class AerioExoPlayerHolder @Inject constructor(
             context,
             audioPassthrough,
             forceVideoCodecReinit = true,
+            audioSyncPerChannel = true,
         )
 
         // LoadControl: live-stream buffer durations. The ExoPlayer defaults
