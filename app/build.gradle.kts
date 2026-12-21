@@ -111,6 +111,13 @@ android {
         }
     }
 
+    testOptions {
+        // android.util.Log / android.os stubs return defaults instead of
+        // throwing, so JVM tests can run code that logs.
+        unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+    }
+
     // Distribution split (in-app updater). The GitHub/sideload channel carries
     // the self-updater + REQUEST_INSTALL_PACKAGES (github manifest overlay);
     // the Play channel must contain NEITHER -- Play policy forbids self-update
@@ -229,6 +236,8 @@ dependencies {
 
     // Pure-JVM unit tests for the cast HLS proxy remuxer (test scope only).
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.ktor.client.core)

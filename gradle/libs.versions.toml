@@ -106,6 +106,8 @@ androidx-window = { group = "androidx.window", name = "window", version.ref = "w
 androidx-mediarouter = { group = "androidx.mediarouter", name = "mediarouter", version.ref = "mediarouter" }
 # Local JVM unit tests only (cast HLS proxy remuxer); never packaged in the app.
 junit = { group = "junit", name = "junit", version = "4.13.2" }
+robolectric = { group = "org.robolectric", name = "robolectric", version = "4.16" }
+androidx-test-core = { group = "androidx.test", name = "core", version = "1.7.0" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

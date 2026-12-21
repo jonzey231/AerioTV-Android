@@ -1,5 +1,6 @@
 package com.aeriotv.android.feature.movies
 
+import com.aeriotv.android.core.data.vod.readAround
 import com.aeriotv.android.ui.scale.subtext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -300,7 +301,11 @@ fun MediaTabContent(
     // 1782-1791). The first population publishes at once.
     LaunchedEffect(builtLibrary, gridState.isScrollInProgress) {
         if (builtLibrary === libraryBuilt) return@LaunchedEffect
-        if (libraryBuilt.items.isEmpty() || !gridState.isScrollInProgress) libraryBuilt = builtLibrary
+        if (libraryBuilt.items.isEmpty() || !gridState.isScrollInProgress) {
+            // The rows the grid is about to ask for, read before it can: a miss reads on main.
+            builtLibrary.items.readAround(gridState.firstVisibleItemIndex)
+            libraryBuilt = builtLibrary
+        }
     }
     val library: List<MediaItem> = libraryBuilt.items
     // Search hits (iOS searchHits / filteredMovies): the server results plus

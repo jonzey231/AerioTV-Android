@@ -518,17 +518,19 @@ class RedirectAuthStandInTest {
                 proc.inputStream.readBytes()
                 if (!proc.waitFor(60, TimeUnit.SECONDS) || proc.exitValue() != 0) return@runCatching null
                 val keys = KeyStore.getInstance("PKCS12").apply { store.inputStream().use { load(it, pass.toCharArray()) } }
-                val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+                val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm(), "SunJSSE")
                     .apply { init(keys, pass.toCharArray()) }
                 val trusted = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
                     load(null, null)
                     setCertificateEntry("standin", keys.getCertificate("standin"))
                 }
-                val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+                val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm(), "SunJSSE")
                     .apply { init(trusted) }.trustManagers.filterIsInstance<X509TrustManager>().first()
+                // The JDK's own TLS, by name: Robolectric tests in the same JVM install Conscrypt as the
+                // first security provider, and its engine cannot serve the JDK's HTTPS stand-in.
                 Tls(
-                    server = SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) },
-                    client = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) },
+                    server = SSLContext.getInstance("TLS", "SunJSSE").apply { init(kmf.keyManagers, null, null) },
+                    client = SSLContext.getInstance("TLS", "SunJSSE").apply { init(null, arrayOf(trust), null) },
                     trust = trust,
                 )
             }.getOrNull()

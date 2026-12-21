@@ -1,5 +1,6 @@
 package com.aeriotv.android.feature.movies.tv
 
+import com.aeriotv.android.core.data.vod.readAround
 import com.aeriotv.android.ui.theme.forText
 import com.aeriotv.android.ui.scale.subtext
 import com.aeriotv.android.ui.theme.textAccent
@@ -1600,6 +1601,7 @@ fun <T> TvMediaPage(
                 onLetter = { letter ->
                     val idx = railIndexOf(letter)
                     if (idx >= 0) scope.launch {
+                        gridItems.readAround(idx)
                         // The move goes through the owner (seat the row at the
                         // top minus 24 dp, 250 ms EaseInOut); focus follows it.
                         sendAnchor(TvPageAnchor.GridRow(idx / columns, seatAtTop = true), "rail-letter")
