@@ -26,12 +26,17 @@ import androidx.room.PrimaryKey
  *
  * The id is AUTOINCREMENT so a deleted row's id is never reused: the grid's
  * window cache is keyed by it.
+ *
+ * The sortKey index carries every column the grid list filters, sorts or reads
+ * (VodCatalogStore.buildLibrary), and the title for the search. Without them
+ * each title costs a read of its full row, payload included. A new filter or
+ * sort needs its column here too.
  */
 @Entity(
     tableName = "vod_title",
     indices = [
         Index(value = ["playlistKey", "kind", "itemKey"], unique = true),
-        Index(value = ["playlistKey", "kind", "sortKey"]),
+        Index(value = ["playlistKey", "kind", "sortKey", "title", "bucket", "category", "year", "ratingValue"]),
         Index(value = ["playlistKey", "kind", "generation"]),
         Index(value = ["playlistKey", "kind", "tmdbId"]),
         Index(value = ["playlistKey", "kind", "normTitle"]),
