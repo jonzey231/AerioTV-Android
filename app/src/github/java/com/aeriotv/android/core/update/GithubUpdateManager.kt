@@ -27,8 +27,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.utils.io.readAvailable
 import java.io.File
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 /**
@@ -154,6 +157,7 @@ class GithubUpdateManager @Inject constructor(
                 _state.value = UpdateState.Verifying(info)
                 val verified = verifyStagedApk(target, info.apkSizeBytes)
                     ?: return@launch // verifyStagedApk set the Error state
+                downloadProfile(profileFor(target), info.profileUrl)
                 appPreferences.setUpdatePendingJson(
                     json.encodeToString(PendingUpdate.serializer(), verified),
                 )
@@ -203,7 +207,13 @@ class GithubUpdateManager @Inject constructor(
             }
             try {
                 _state.value = UpdateState.Installing(info)
-                commitSession(staged)
+                try {
+                    commitSession(staged)
+                } catch (t: Throwable) {
+                    if (!dropProfile()) throw t
+                    Log.w(TAG, "install with a profile failed, trying without", t)
+                    commitSession(staged)
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "install commit failed", t)
                 _state.value = UpdateState.Error(
@@ -285,9 +295,16 @@ class GithubUpdateManager @Inject constructor(
                 // User dismissed the system dialog: back to the offer.
                 info?.let { _state.value = UpdateState.ReadyToInstall(it) }
             }
-            else -> _state.value = UpdateState.Error(
-                message ?: "Install failed (status $status)", info,
-            )
+            else -> if (info != null && dropProfile()) {
+                // The profile only makes the app faster; never let it block an update.
+                Log.w(TAG, "install with a profile refused (status $status, $message), trying without")
+                _state.value = UpdateState.ReadyToInstall(info)
+                install()
+            } else {
+                _state.value = UpdateState.Error(
+                    message ?: "Install failed (status $status)", info,
+                )
+            }
         }
     }
 
@@ -337,6 +354,50 @@ class GithubUpdateManager @Inject constructor(
                 out.fd.sync()
             }
         }
+    }
+
+    private fun profileFor(apk: File) = File(apk.path.removeSuffix(".apk") + ".dm")
+
+    /** Delete any staged install profile; true when there was one. */
+    private fun dropProfile(): Boolean =
+        File(context.filesDir, UPDATES_DIR).listFiles { f -> f.name.endsWith(".dm") }
+            .orEmpty().count { it.delete() } > 0
+
+    /**
+     * Fetch the release's install profile. Installed beside the APK it has
+     * Android compile the app during the install; without it the app runs
+     * uncompiled until the TV's idle-time job, which frequent updates keep
+     * resetting. Best effort: a failure only loses that.
+     */
+    private suspend fun downloadProfile(target: File, url: String) {
+        // The published profile is in the format Android 12 introduced.
+        if (url.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val ok = withTimeoutOrNull(PROFILE_TIMEOUT_MS) {
+            try {
+                downloadClient.prepareGet(url).execute { response ->
+                    if (response.status != HttpStatusCode.OK) return@execute false
+                    val channel = response.bodyAsChannel()
+                    val buffer = ByteArray(16 * 1024)
+                    var written = 0L
+                    target.outputStream().use { out ->
+                        while (true) {
+                            val n = channel.readAvailable(buffer, 0, buffer.size)
+                            if (n == -1) break
+                            written += n
+                            if (written > UpdateChecker.MAX_PROFILE_BYTES) return@execute false
+                            out.write(buffer, 0, n)
+                        }
+                    }
+                    ZipFile(target).use { it.getEntry("primary.prof") != null }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "profile download failed", t)
+                false
+            }
+        }
+        if (ok != true) target.delete()
     }
 
     /**
@@ -404,10 +465,11 @@ class GithubUpdateManager @Inject constructor(
 
     private fun commitSession(staged: File) {
         val installer = context.packageManager.packageInstaller
+        val profile = profileFor(staged).takeIf { it.isFile }
         val params = PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL,
         ).apply {
-            setSize(staged.length())
+            setSize(staged.length() + (profile?.length() ?: 0L))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 // Attended install (Phase A): the system confirm dialog shows.
                 setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
@@ -417,6 +479,11 @@ class GithubUpdateManager @Inject constructor(
         installer.openSession(sessionId).use { session ->
             session.openWrite("base.apk", 0, staged.length()).use { out ->
                 staged.inputStream().use { it.copyTo(out, 64 * 1024) }
+                session.fsync(out)
+            }
+            // Android matches a profile to its APK by name.
+            if (profile != null) session.openWrite("base.dm", 0, profile.length()).use { out ->
+                profile.inputStream().use { it.copyTo(out) }
                 session.fsync(out)
             }
             val callback = Intent(context, InstallStatusReceiver::class.java)
@@ -496,6 +563,7 @@ class GithubUpdateManager @Inject constructor(
         private const val TAG = "GithubUpdateManager"
         private const val UPDATES_DIR = "updates"
         private const val AUTO_CHECK_INTERVAL_MS = 12L * 60 * 60 * 1000
+        const val PROFILE_TIMEOUT_MS = 20_000L
         private const val FREE_SPACE_HEADROOM_BYTES = 50L * 1024 * 1024
 
         /** SHA-256 of the release/upload signing certificate (the cert on
