@@ -35,6 +35,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun BoxScope.TvMiniPlayerOverlay(
     state: MiniPlayerSession.State,
+    /** The tabs are the top screen. On a page above them Back has to close that page: this handler
+     *  is newer than the NavHost's own, so it would win and open the channel over the page. */
+    onTabs: Boolean,
     onResume: () -> Unit,
     onJumpToTop: () -> Unit,
 ) {
@@ -51,7 +54,7 @@ fun BoxScope.TvMiniPlayerOverlay(
     val scope = rememberCoroutineScope()
     var pressCount by remember { mutableIntStateOf(0) }
     var debounce by remember { mutableStateOf<Job?>(null) }
-    BackHandler {
+    BackHandler(enabled = onTabs) {
         pressCount++
         debounce?.cancel()
         debounce = scope.launch {

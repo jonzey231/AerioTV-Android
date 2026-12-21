@@ -2771,6 +2771,7 @@ fun AerioTVNavHost(
         // is drawn by the activity-lifetime PersistentExoWindow at root.
         TvMiniPlayerOverlay(
             state = miniState,
+            onTabs = mainIsTopNow,
             onResume = {
                 val resumed = miniPlayerVm.resumeChannel()
                 if (resumed != null) {
