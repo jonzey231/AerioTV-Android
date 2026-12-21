@@ -20,8 +20,10 @@ import com.aeriotv.android.feature.playlist.SortMode
  *   group (GH #45).
  * - A specific group matches ignoring case. In "All", hidden groups are
  *   excluded UNLESS searching, where hidden channels stay findable.
- * - With a non-default group order active, "All" clusters by the ordered
- *   group list (rank primary), then the chosen sort applies within.
+ * - "All" follows the chosen sort only. The group order (Default, A-Z or
+ *   Manual) arranges the group pills and drawer, never the channels in
+ *   "All": clustering by group pushed whole groups (channel 103 among
+ *   them) far from their numbers, so they read as missing (2026-12-21).
  * - Sort keys are precomputed per channel (E-1 stage 1): the comparators
  *   read cached fields only.
  */
@@ -160,14 +162,6 @@ private fun computeDisplayChannelsUncached(
     val collectionSelected =
         selectedGroup.startsWith(ChannelCollection.TOKEN_PREFIX) &&
             allGroupNames.none { it == selectedGroup }
-    val clusterByGroup = query.isEmpty() &&
-        selectedGroup == PlaylistViewModel.ALL_GROUPS &&
-        groupSortMode != GroupSortMode.Default
-    val groupRankIndex = if (clusterByGroup) {
-        allGroupNames.withIndex().associate { (i, g) -> g to i }
-    } else {
-        emptyMap()
-    }
     return split(channels.asSequence()
         .filter { ch ->
             when {
@@ -183,7 +177,6 @@ private fun computeDisplayChannelsUncached(
         .map { ch ->
             DisplaySortKey(
                 channel = ch,
-                rank = if (clusterByGroup) groupRankIndex[ch.groupTitle] ?: Int.MAX_VALUE else 0,
                 nameLower = ch.name.lowercase(),
                 number = ch.channelNumber?.toDoubleOrNull() ?: Double.MAX_VALUE,
                 favorite = ch.id in favoriteIds,
@@ -191,14 +184,13 @@ private fun computeDisplayChannelsUncached(
         }
         .sortedWith(
             when (sortMode) {
-                SortMode.ByName -> compareBy({ it.rank }, { it.nameLower })
+                SortMode.ByName -> compareBy { it.nameLower }
                 SortMode.FavoritesFirst -> compareBy(
-                    { it.rank },
                     { !it.favorite }, // favorited sorts first
                     { it.number },
                     { it.nameLower },
                 )
-                SortMode.ByNumber -> compareBy({ it.rank }, { it.number }, { it.nameLower })
+                SortMode.ByNumber -> compareBy({ it.number }, { it.nameLower })
             },
         )
         .map { it.channel }
@@ -208,7 +200,6 @@ private fun computeDisplayChannelsUncached(
 /** Per-channel cached sort keys (E-1 stage 1). */
 private class DisplaySortKey(
     val channel: M3UChannel,
-    val rank: Int,
     val nameLower: String,
     val number: Double,
     val favorite: Boolean,
