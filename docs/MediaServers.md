@@ -148,8 +148,9 @@ and sign-in for another server are added (do not add new ones):
   `PlexWatchlist`, `MediaServerShare`, `PlexAccountSync` and `MediaServerViewModel`.
 - The Plex settings screen and the library browser use the Plex session (`sessionForTag` with
   `ServerRef.PLEX_TAG`).
-- The request server signs in with Plex when Plex is set up, else with Emby (top of this file);
-  `SeerrFinder.candidates` only knows Plex addresses (and reads `plex.direct` names).
+- The request server signs in with Plex when Plex is set up, else with Emby (top of this file), in
+  Settings and in the first-run step alike. `SeerrFinder.candidates` tries each server's machine
+  (and reads `plex.direct` names).
 - Settings used for every server are stored under Plex names: `plex_playlist_watch`,
   `plex_per_profile`, `plex_pending_reports`. Keep the names; they are stored keys.
 - Places that still read `store.plex` directly (share, Drive, settings, setup step, Plex

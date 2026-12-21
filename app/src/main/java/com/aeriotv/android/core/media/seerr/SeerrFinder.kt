@@ -7,7 +7,7 @@ import java.net.URI
 /**
  * Looks for a request server on the home network during setup, so nobody has to type its address
  * (on a TV that means the on-screen keyboard). Its usual port is tried on the machines AerioTV
- * already knows: the Plex server and the Dispatcharr server. Only home network addresses are
+ * already knows: the media servers and the Dispatcharr server. Only home network addresses are
  * tried, over plain http, as [SeerrAddress] allows; an address on the internet is left to the user.
  */
 class SeerrFinder(private val reachable: suspend (baseUrl: String) -> Boolean) {
@@ -22,11 +22,11 @@ class SeerrFinder(private val reachable: suspend (baseUrl: String) -> Boolean) {
         const val PORT = 5055
 
         /**
-         * Addresses to try, without repeats: each Plex connection's machine first (its home ones
+         * Addresses to try, without repeats: each media server's machine first (its home ones
          * before the rest), then [others] (the Dispatcharr server's address).
          */
-        fun candidates(plexUris: List<String>, others: List<String>): List<String> =
-            (plexUris.mapNotNull(::hostOf) + others.mapNotNull(::hostOf))
+        fun candidates(serverUris: List<String>, others: List<String>): List<String> =
+            (serverUris.mapNotNull(::hostOf) + others.mapNotNull(::hostOf))
                 .distinct()
                 .map { "http://$it:$PORT" }
                 .filter { SeerrAddress.parse(it) is SeerrAddress.Ok }

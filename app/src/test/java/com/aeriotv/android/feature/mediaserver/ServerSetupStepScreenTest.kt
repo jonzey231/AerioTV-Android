@@ -41,10 +41,12 @@ class ServerSetupStepScreenTest {
     private val find = MutableStateFlow<RequestFind>(RequestFind.Idle)
     private val error = MutableStateFlow<String?>(null)
     private val perProfile = MutableStateFlow(false)
+    private val requestsKind = MutableStateFlow("Plex")
     private val stepVm = mockk<ServerSetupViewModel>(relaxed = true) {
         every { this@mockk.opening } returns this@ServerSetupStepScreenTest.opening
         every { this@mockk.find } returns this@ServerSetupStepScreenTest.find
         every { this@mockk.error } returns this@ServerSetupStepScreenTest.error
+        every { this@mockk.requestsKind } returns this@ServerSetupStepScreenTest.requestsKind
         every { this@mockk.perProfile } returns this@ServerSetupStepScreenTest.perProfile
     }
     private var done = 0
@@ -142,9 +144,9 @@ class ServerSetupStepScreenTest {
         compose.waitForIdle()
         text(ServerSetupCopy.found("http://10.0.0.2:5055")).assertExists()
         text(ServerSetupCopy.USE_IT).performClick()
-        verify { stepVm.connect("http://10.0.0.2:5055") }
+        verify { stepVm.connect("http://10.0.0.2:5055", "") }
 
-        text(ServerSetupCopy.ACCOUNTS_QUESTION).assertExists()
+        text(ServerSetupCopy.accountsQuestion(others = false)).assertExists()
         text(ServerSetupCopy.EACH_OWN).performClick()
         verify { stepVm.setPerProfile(true) }
         text(ServerSetupCopy.SAME).performClick()
@@ -153,7 +155,7 @@ class ServerSetupStepScreenTest {
         find.value = RequestFind.Connected
         error.value = "The server did not accept this Plex account."
         compose.waitForIdle()
-        text(ServerSetupCopy.CONNECTED).assertExists()
+        text(ServerSetupCopy.connected("Plex")).assertExists()
         text("The server did not accept this Plex account.").assertExists()
         text(ServerSetupCopy.DONE).performClick()
         assertEquals(1, done)
@@ -167,10 +169,10 @@ class ServerSetupStepScreenTest {
         show()
         text(ServerSetupCopy.NOT_FOUND_PHONE).assertExists()
         text(ServerSetupCopy.CONNECT).performClick()
-        verify(exactly = 0) { stepVm.connect(any()) }
+        verify(exactly = 0) { stepVm.connect(any(), any()) }
         compose.onNode(hasSetTextAction()).performTextInput("seerr.home")
         text(ServerSetupCopy.CONNECT).performClick()
-        verify { stepVm.connect("seerr.home") }
+        verify { stepVm.connect("seerr.home", "") }
     }
 
     @Test
@@ -201,5 +203,44 @@ class ServerSetupStepScreenTest {
         text(ServerSetupCopy.DONE_TITLE).assertExists()
         text("Emby: Home Emby").assertExists()
         verify { stepVm.findRequests("p") }
+    }
+
+    private val homeEmby = com.aeriotv.android.core.media.emby.EmbySetup(
+        com.aeriotv.android.core.media.emby.EmbyServer("e", "Home Emby", "http://h:8096"), "u", "alex", "t", null,
+    )
+
+    @Test
+    fun `with Emby alone the request server asks for the Emby password, and the question names no server`() {
+        opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, true)
+        embySetup.value = homeEmby
+        requestsKind.value = "Emby"
+        find.value = RequestFind.Found("http://10.0.0.2:5055")
+        show()
+        text(ServerSetupCopy.accountsQuestion(others = true)).assertExists()
+        text(ServerSetupCopy.password("Emby")).assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("pw")
+        text(ServerSetupCopy.USE_IT).performClick()
+        verify { stepVm.connect("http://10.0.0.2:5055", "pw") }
+        find.value = RequestFind.Connected
+        compose.waitForIdle()
+        text(ServerSetupCopy.connected("Emby")).assertExists()
+    }
+
+    @Test
+    fun `leaving the step cancels an unfinished Emby sign-in, but moving to its last page does not`() {
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, false)
+        embyUi.value = EmbyViewModel.Ui(step = EmbyViewModel.Step.Code("48213"))
+        compose.setContent {
+            if (shown.value) ServerSetupStepScreen(playlistId = "p", childOnly = false, onDone = {}, plexVm = plexVm, vm = stepVm, embyVm = embyVm)
+        }
+        compose.waitForIdle()
+        embyUi.value = EmbyViewModel.Ui()
+        embySetup.value = homeEmby
+        compose.waitForIdle()
+        verify(exactly = 0) { embyVm.cancel() }
+        shown.value = false
+        compose.waitForIdle()
+        verify(exactly = 1) { embyVm.cancel() }
     }
 }

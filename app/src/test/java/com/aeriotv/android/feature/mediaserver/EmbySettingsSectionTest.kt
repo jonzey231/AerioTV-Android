@@ -1,6 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
 import android.app.Application
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -114,5 +115,40 @@ class EmbySettingsSectionTest {
         verify { vm.toggleLibrary("lib-movies") }
         text("Sign Out").performClick()
         verify { vm.signOut() }
+    }
+
+    @Test fun `scrolling the section off the screen keeps a sign-in going`() {
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        ui.value = EmbyViewModel.Ui(step = Step.Code("48213"))
+        compose.setContent { if (shown.value) EmbySettingsSection(vm) }
+        shown.value = false
+        compose.waitForIdle()
+        verify(exactly = 0) { vm.cancel() }
+    }
+
+    private val focused = androidx.compose.ui.test.isFocused()
+
+    @Test
+    @Config(qualifiers = "+television")
+    fun `on a TV, a stored sign-in read after the page shows leaves the remote where it was`() {
+        show()
+        compose.waitForIdle()
+        setup.value = EmbySetup(server, "user-1", "alex", "t", null)
+        compose.waitForIdle()
+        text("Sign Out").assertExists()
+        compose.onAllNodes(focused).assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = "+television")
+    fun `on a TV, signing in moves the remote to the new first row`() {
+        show()
+        ui.value = EmbyViewModel.Ui(step = Step.Choosing(listOf(server), searching = false))
+        compose.waitForIdle()
+        compose.onNode(focused and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Home Emby")), useUnmergedTree = true).assertExists()
+        ui.value = EmbyViewModel.Ui()
+        setup.value = EmbySetup(server, "user-1", "alex", "t", null)
+        compose.waitForIdle()
+        compose.onNode(focused and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Sign Out")), useUnmergedTree = true).assertExists()
     }
 }

@@ -15,11 +15,11 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -38,28 +38,36 @@ import com.aeriotv.android.ui.settings.SettingsTextField
 import com.aeriotv.android.ui.settings.SettingsToggleRow
 import com.aeriotv.android.ui.settings.rememberIsTvDevice
 
+private const val SIGNED_IN = "in"
+private const val SIGNED_OUT = "out"
+
 /**
  * The Emby part of Settings > Media Server Integration, below Plex's and laid out like it: sign in,
  * then the server and its libraries. Signing in goes through a server found on the home network, a
- * typed address, or an Emby Connect code.
+ * typed address, or an Emby Connect code. The page holding it cancels a sign-in left unfinished: this
+ * section also goes when it is scrolled off the screen.
  */
 @Composable
 fun EmbySettingsSection(viewModel: EmbyViewModel) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val setup by viewModel.setup.collectAsStateWithLifecycle()
-    // Leaving the page stops waiting for a code.
-    DisposableEffect(Unit) { onDispose { viewModel.cancel() } }
     val step = ui.step
     // TV: each step puts the remote on its first row, so a step change never leaves focus behind.
     val isTv = rememberIsTvDevice()
     val first = remember { FocusRequester() }
-    // Opening the page leaves focus where it was; every later change (a step, signing in or out)
-    // moves it to the new first row, as the old one has gone.
-    var opened by remember { mutableStateOf(false) }
+    // Opening the page leaves focus where it was, also when the stored sign-in is read only after the
+    // page shows. A step, or signing in or out here, moves it to the new first row, as the old one has
+    // gone. Both are saved, so scrolling back to this section does not count as a change.
+    var acted by rememberSaveable { mutableStateOf(false) }
+    var last by rememberSaveable { mutableStateOf("") }
     val signedInNow = setup != null
     LaunchedEffect(step::class, signedInNow) {
-        if (!opened) { opened = true; if (step is EmbyViewModel.Step.Idle) return@LaunchedEffect }
-        if (!isTv) return@LaunchedEffect
+        val idle = step is EmbyViewModel.Step.Idle
+        val now = if (!idle) step::class.java.name else if (signedInNow) SIGNED_IN else SIGNED_OUT
+        if (!idle || (last == SIGNED_IN && !signedInNow)) acted = true
+        val changed = now != last
+        last = now
+        if (!isTv || !acted || !changed) return@LaunchedEffect
         withFrameNanos {}
         runCatching { first.requestFocus() }
     }

@@ -205,4 +205,25 @@ class EmbyViewModelTest {
         coVerify(exactly = 1) { seerr.disconnect() }
         coVerify(exactly = 1) { share.seerrRemoved() }
     }
+
+    @Test fun `leaving the page does not cut off sharing a finished sign-in`() = runTest(main.dispatcher) {
+        coEvery { access.signIn(server, "kid", "") } returns true
+        coEvery { share.embyChanged() } coAnswers { kotlinx.coroutines.delay(1_000) }
+        val vm = vm()
+        vm.pick(server, kid)
+        advanceTimeBy(10)
+        vm.cancel()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { share.applyWaiting(com.aeriotv.android.core.media.server.ServerKind.EMBY) }
+    }
+
+    @Test fun `leaving the page does not stop a sign-out half way`() = runTest(main.dispatcher) {
+        coEvery { share.embyRemoved() } coAnswers { kotlinx.coroutines.delay(1_000) }
+        val vm = vm()
+        vm.signOut()
+        advanceTimeBy(10)
+        vm.cancel()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { access.signOut() }
+    }
 }

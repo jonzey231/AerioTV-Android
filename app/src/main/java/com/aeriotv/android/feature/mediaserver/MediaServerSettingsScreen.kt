@@ -87,8 +87,13 @@ fun MediaServerSettingsScreen(
         runCatching { target.requestFocus() }
         if (target == reconnectRow && !ui.busy) following = false
     }
-    // Leaving the page stops waiting for the code.
-    DisposableEffect(Unit) { onDispose { viewModel.cancelSignIn() } }
+    // Leaving the page stops waiting for a code.
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.cancelSignIn()
+            emby.cancel()
+        }
+    }
 
     SettingsSubPageHost {
         Column(modifier = Modifier.fillMaxSize()) {

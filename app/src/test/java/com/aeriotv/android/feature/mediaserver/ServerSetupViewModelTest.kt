@@ -5,6 +5,8 @@ import com.aeriotv.android.core.data.repository.PlaylistRepository
 import com.aeriotv.android.core.media.MediaServerRepository
 import com.aeriotv.android.core.media.MediaServerStore
 import com.aeriotv.android.core.media.PlexSetup
+import com.aeriotv.android.core.media.emby.EmbyServer
+import com.aeriotv.android.core.media.emby.EmbySetup
 import com.aeriotv.android.core.media.plex.PlexConnection
 import com.aeriotv.android.core.media.plex.PlexServer
 import com.aeriotv.android.core.media.seerr.SeerrConnect
@@ -40,9 +42,11 @@ class ServerSetupViewModelTest {
     @get:Rule val main = MainDispatcherRule()
 
     private val plexSetup = MutableStateFlow<PlexSetup?>(null)
+    private val embySetup = MutableStateFlow<EmbySetup?>(null)
     private val seerrSetup = MutableStateFlow<SeerrSetup?>(null)
     private val plexStore = mockk<MediaServerStore>(relaxed = true) {
         every { plex } returns plexSetup
+        every { emby } returns embySetup
         every { perProfile } returns flowOf(true)
     }
     private val plex = mockk<MediaServerRepository> { every { store } returns plexStore }
@@ -189,14 +193,14 @@ class ServerSetupViewModelTest {
         val found = vm.find.value
 
         coEvery { seerr.connect("http://192.168.1.5:5055") } returns SeerrConnect.Failed("The server did not accept this Plex account.")
-        vm.connect("http://192.168.1.5:5055")
+        vm.connect("http://192.168.1.5:5055", "")
         advanceUntilIdle()
         assertEquals(found, vm.find.value)
         assertEquals("The server did not accept this Plex account.", vm.error.value)
         coVerify(exactly = 0) { share.seerrChanged() }
 
         coEvery { seerr.connect(any()) } returns SeerrConnect.Ok
-        vm.connect("seerr.home")
+        vm.connect("seerr.home", "")
         advanceUntilIdle()
         assertEquals(RequestFind.Connected, vm.find.value)
         assertNull(vm.error.value)
@@ -212,5 +216,35 @@ class ServerSetupViewModelTest {
         coVerify { plexStore.setPerProfile(true) }
         coVerify { share.perProfileChanged(true) }
         assertTrue(vm.perProfile.value)
+    }
+
+    @Test
+    fun `with Emby alone the request server is looked for on its machine and signed in to with Emby`() = runTest(main.dispatcher) {
+        embySetup.value = EmbySetup(EmbyServer("e", "Home Emby", "http://192.168.1.20:8096"), "u", "alex", "t", null)
+        answering += "http://192.168.1.20:5055"
+        coEvery { seerr.connectWithEmby(any(), any(), any()) } returns SeerrConnect.Ok
+        val vm = viewModel()
+        vm.findRequests("p")
+        advanceUntilIdle()
+        assertEquals(RequestFind.Found("http://192.168.1.20:5055"), vm.find.value)
+        assertEquals("Emby", vm.requestsKind.value)
+        vm.connect("http://192.168.1.20:5055", "pw")
+        advanceUntilIdle()
+        assertEquals(RequestFind.Connected, vm.find.value)
+        coVerify(exactly = 1) { seerr.connectWithEmby("http://192.168.1.20:5055", "", "pw") }
+        coVerify(exactly = 0) { seerr.connect(any(), any()) }
+        coVerify(exactly = 1) { share.seerrChanged() }
+    }
+
+    @Test
+    fun `with Plex and Emby the request server is signed in to with Plex`() = runTest(main.dispatcher) {
+        plexSetup.value = PlexSetup("acct", "Nick", false, server, null)
+        embySetup.value = EmbySetup(EmbyServer("e", "Home Emby", "http://192.168.1.20:8096"), "u", "alex", "t", null)
+        coEvery { seerr.connect(any()) } returns SeerrConnect.Ok
+        val vm = viewModel()
+        vm.connect("seerr.home", "")
+        advanceUntilIdle()
+        assertEquals("Plex", vm.requestsKind.value)
+        coVerify(exactly = 0) { seerr.connectWithEmby(any(), any(), any()) }
     }
 }

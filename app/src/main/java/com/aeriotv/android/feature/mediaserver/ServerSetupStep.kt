@@ -54,13 +54,17 @@ object ServerSetupCopy {
     const val LOOKING = "Looking for a request server on your network..."
     fun found(url: String) = "Found a request server at $url."
     const val USE_IT = "Use It"
-    const val CONNECTED = "Requests are on. Signed in with your Plex account."
+    fun connected(kind: String) = "Requests are on. Signed in with your $kind account."
+    fun password(kind: String) = "$kind Password"
+    fun passwordNote(kind: String) = "Signs in with your $kind account. The password is sent once and never kept."
     const val NOT_FOUND_PHONE = "No request server answered on your network. Enter its address to turn on requests, or skip."
     const val NOT_FOUND_TV = "No request server answered on your network. You can add it later in Settings, or from your phone."
     const val ADDRESS = "Request server address"
     const val CONNECT = "Connect"
 
-    const val ACCOUNTS_QUESTION = "Does everyone use the same Plex account?"
+    /** The answer covers every media server, so with one other than Plex it does not name Plex alone. */
+    fun accountsQuestion(others: Boolean) =
+        if (others) "Does everyone use the same media server account?" else "Does everyone use the same Plex account?"
     const val SAME = "Same Account"
     const val EACH_OWN = "Each Their Own"
 }

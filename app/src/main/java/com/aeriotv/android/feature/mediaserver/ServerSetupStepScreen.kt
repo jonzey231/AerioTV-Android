@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aeriotv.android.ui.scale.subtext
+import com.aeriotv.android.core.media.server.ServerKind
+import com.aeriotv.android.ui.settings.SettingsTextField
 import com.aeriotv.android.ui.settings.dpadFocusRing
 import com.aeriotv.android.ui.settings.rememberIsTvDevice
 
@@ -71,6 +73,7 @@ fun ServerSetupStepScreen(
     val find by vm.find.collectAsStateWithLifecycle()
     val findError by vm.error.collectAsStateWithLifecycle()
     val perProfile by vm.perProfile.collectAsStateWithLifecycle()
+    val requestsKind by vm.requestsKind.collectAsStateWithLifecycle()
     val isTv = rememberIsTvDevice()
     var finished by remember { mutableStateOf(false) }
     val done = { if (!finished) { finished = true; plexVm.cancelSignIn(); onDone() } }
@@ -78,7 +81,12 @@ fun ServerSetupStepScreen(
     LaunchedEffect(playlistId) { vm.open(playlistId, childOnly) }
     val open = opening
     LaunchedEffect(open?.kind) { if (open?.kind == ServerStepKind.Hidden) done() }
-    DisposableEffect(Unit) { onDispose { plexVm.cancelSignIn() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            plexVm.cancelSignIn()
+            embyVm.cancel()
+        }
+    }
 
     val server = setup?.server
     LaunchedEffect(server?.id, embySetup?.server?.id) { if (server != null || embySetup != null) vm.findRequests(playlistId) }
@@ -168,10 +176,10 @@ fun ServerSetupStepScreen(
                     ui.error?.let { Body(it, error = true) }
                     Spacer(Modifier.height(4.dp))
                     Text(ServerSetupCopy.REQUESTS, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    RequestsPart(find, findError, isTv, primary, onConnect = vm::connect)
+                    RequestsPart(find, findError, isTv, requestsKind, primary, onConnect = vm::connect)
                     if (open.asksAboutAccounts) {
                         Spacer(Modifier.height(4.dp))
-                        Text(ServerSetupCopy.ACCOUNTS_QUESTION, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(ServerSetupCopy.accountsQuestion(others = embySetup != null), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             ChoiceButton(ServerSetupCopy.SAME, selected = !perProfile) { vm.setPerProfile(false) }
                             ChoiceButton(ServerSetupCopy.EACH_OWN, selected = perProfile) { vm.setPerProfile(true) }
@@ -194,9 +202,29 @@ private fun RequestsPart(
     find: RequestFind,
     error: String?,
     isTv: Boolean,
+    /** The server whose account signs in. Only Plex's needs no password. */
+    kind: String,
     primary: FocusRequester,
-    onConnect: (String) -> Unit,
+    onConnect: (address: String, password: String) -> Unit,
 ) {
+    // Held only while on screen; never saved or logged.
+    var password by remember(kind) { mutableStateOf("") }
+    val passwordField: @Composable () -> Unit = {
+        if (kind != ServerKind.PLEX.label) {
+            Body(ServerSetupCopy.passwordNote(kind))
+            SettingsTextField(
+                label = ServerSetupCopy.password(kind),
+                value = password,
+                onValueChange = { password = it },
+                secure = true,
+                secureLabel = "password",
+            )
+        }
+    }
+    val connect = { address: String ->
+        onConnect(address, password)
+        password = ""
+    }
     when (find) {
         RequestFind.Idle, RequestFind.Looking -> {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -206,9 +234,10 @@ private fun RequestsPart(
         }
         is RequestFind.Found -> {
             Body(ServerSetupCopy.found(find.url))
-            PrimaryButton(ServerSetupCopy.USE_IT, primary) { onConnect(find.url) }
+            passwordField()
+            PrimaryButton(ServerSetupCopy.USE_IT, primary) { connect(find.url) }
         }
-        RequestFind.Connected -> Body(ServerSetupCopy.CONNECTED)
+        RequestFind.Connected -> Body(ServerSetupCopy.connected(kind))
         RequestFind.NotFound -> {
             if (isTv) {
                 Body(ServerSetupCopy.NOT_FOUND_TV)
@@ -223,8 +252,9 @@ private fun RequestsPart(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                passwordField()
                 OutlinedButton(
-                    onClick = { if (address.isNotBlank()) onConnect(address) },
+                    onClick = { if (address.isNotBlank()) connect(address) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadFocusRing(RoundedCornerShape(50)),
                 ) { Text(ServerSetupCopy.CONNECT) }
             }

@@ -16,6 +16,7 @@ import com.aeriotv.android.core.media.server.ServerLibrary
 import com.aeriotv.android.core.media.server.ServerRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -142,11 +144,14 @@ class EmbyViewModel @Inject constructor(
     }
 
     private suspend fun finish() {
-        _ui.update { Ui() }
-        // Other devices pick the sign-in up, and what they shared that waited for Emby is taken.
-        share.embyChanged()
-        share.applyWaiting(com.aeriotv.android.core.media.server.ServerKind.EMBY)
-        loadLibraries()
+        // Leaving the page cancels a sign-in under way, but never stops a finished one half way.
+        withContext(NonCancellable) {
+            _ui.update { Ui() }
+            // Other devices pick the sign-in up, and what they shared that waited for Emby is taken.
+            share.embyChanged()
+            share.applyWaiting(com.aeriotv.android.core.media.server.ServerKind.EMBY)
+        }
+        refresh()
     }
 
     fun cancel() {
@@ -156,15 +161,18 @@ class EmbyViewModel @Inject constructor(
     }
 
     fun signOut() = run(busy = true) {
-        // The request server signed in with the Emby account goes too.
-        val viaEmby = seerr.store.setup.first()?.serverKind == com.aeriotv.android.core.media.server.ServerKind.EMBY.label
-        if (viaEmby) {
-            share.seerrRemoved()
-            seerr.disconnect()
+        // Leaving the page must not stop a sign-out half way.
+        withContext(NonCancellable) {
+            // The request server signed in with the Emby account goes too.
+            val viaEmby = seerr.store.setup.first()?.serverKind == com.aeriotv.android.core.media.server.ServerKind.EMBY.label
+            if (viaEmby) {
+                share.seerrRemoved()
+                seerr.disconnect()
+            }
+            share.embyRemoved()
+            access.signOut()
+            _ui.update { Ui() }
         }
-        share.embyRemoved()
-        access.signOut()
-        _ui.update { Ui() }
     }
 
     /** Reads the server's libraries for the choice below the sign-in; nothing when signed out. */

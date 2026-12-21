@@ -33,6 +33,15 @@ import javax.inject.Inject
 
 data class SeerrSettingsState(val busy: Boolean = false, val error: String? = null)
 
+/**
+ * Whether the request server signs in with the Emby account: one connected that way, or, before one
+ * is connected, Emby set up without Plex.
+ */
+internal fun requestsViaEmby(servers: com.aeriotv.android.core.media.MediaServerStore, repository: SeerrRepository) =
+    combine(servers.plex, servers.emby, repository.store.setup) { p, e, s ->
+        if (s?.serverKind != null) s.serverKind == "Emby" else p == null && e != null
+    }
+
 @HiltViewModel
 class SeerrSettingsViewModel @Inject constructor(
     private val repository: SeerrRepository,
@@ -41,13 +50,7 @@ class SeerrSettingsViewModel @Inject constructor(
     private val share: MediaServerShare,
     servers: com.aeriotv.android.core.media.MediaServerStore,
 ) : ViewModel() {
-    /**
-     * The request server signs in with the Emby account: one connected that way, or, before one is
-     * connected, Emby set up without Plex.
-     */
-    val viaEmby = kotlinx.coroutines.flow.combine(servers.plex, servers.emby, repository.store.setup) { p, e, s ->
-        if (s?.serverKind != null) s.serverKind == "Emby" else p == null && e != null
-    }
+    val viaEmby = requestsViaEmby(servers, repository)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val notify = store.notify.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
