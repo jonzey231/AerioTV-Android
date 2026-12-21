@@ -168,8 +168,9 @@ private fun computeDisplayChannelsUncached(
     } else {
         emptyMap()
     }
-    return split(channels.asSequence()
-        .filter { ch ->
+    val keys = ChannelSortKeys.of(channels)
+    return split(channels.asSequence().withIndex()
+        .filter { (_, ch) ->
             when {
                 collectionSelected -> collectionMembers?.contains(ch.id) ?: true
                 selectedGroup == PlaylistViewModel.FAVORITES_GROUP -> ch.id in favoriteIds
@@ -179,13 +180,13 @@ private fun computeDisplayChannelsUncached(
                 else -> ch.groupTitle !in hiddenGroups
             }
         }
-        .filter { keep(it) }
-        .map { ch ->
+        .filter { (_, ch) -> keep(ch) }
+        .map { (i, ch) ->
             DisplaySortKey(
                 channel = ch,
                 rank = if (clusterByGroup) groupRankIndex[ch.groupTitle] ?: Int.MAX_VALUE else 0,
-                nameLower = ch.name.lowercase(),
-                number = ch.channelNumber?.toDoubleOrNull() ?: Double.MAX_VALUE,
+                nameLower = keys.names[i],
+                number = keys.numbers[i],
                 favorite = ch.id in favoriteIds,
             )
         }

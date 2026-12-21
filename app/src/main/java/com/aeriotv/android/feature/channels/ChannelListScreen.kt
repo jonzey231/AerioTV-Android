@@ -359,23 +359,17 @@ fun ChannelListScreen(
     // Program search (Logan 2026-11-01): phones and tablets also match
     // program titles from the loaded guide map; TV keeps its Search tab.
     val searchEpg = if (isTv) null else state.epgByChannel
-    val liveSearch by androidx.compose.runtime.produceState(
-        initialValue = com.aeriotv.android.feature.livetv.computeLiveSearch(
-            state.channels, state.selectedGroup, state.searchQuery, state.sortMode,
-            allGroupsRaw, groupSortMode, effectiveHidden, favoriteIds, collections, recentChannelIds,
-        ),
+    val liveSearch by com.aeriotv.android.feature.livetv.produceOffMain(
         state.channels, state.selectedGroup, state.searchQuery, state.sortMode,
         allGroupsRaw, groupSortMode, effectiveHidden, favoriteIds, collections, recentChannelIds,
-    ) {
         // Per-keystroke search with a short debounce: a newer keystroke
-        // restarts this producer and cancels the pending pass.
-        if (state.searchQuery.isNotBlank()) kotlinx.coroutines.delay(com.aeriotv.android.feature.livetv.LIVE_SEARCH_DEBOUNCE_MS)
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            com.aeriotv.android.feature.livetv.computeLiveSearch(
-                state.channels, state.selectedGroup, state.searchQuery, state.sortMode,
-                allGroupsRaw, groupSortMode, effectiveHidden, favoriteIds, collections, recentChannelIds,
-            )
-        }
+        // restarts the producer and cancels the pending pass.
+        debounceMs = if (state.searchQuery.isNotBlank()) com.aeriotv.android.feature.livetv.LIVE_SEARCH_DEBOUNCE_MS else 0L,
+    ) {
+        com.aeriotv.android.feature.livetv.computeLiveSearch(
+            state.channels, state.selectedGroup, state.searchQuery, state.sortMode,
+            allGroupsRaw, groupSortMode, effectiveHidden, favoriteIds, collections, recentChannelIds,
+        )
     }
     val filtered = liveSearch.channels
     // The half-folded player's Guide panel follows this order (active group

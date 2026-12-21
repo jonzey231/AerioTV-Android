@@ -108,6 +108,7 @@ androidx-mediarouter = { group = "androidx.mediarouter", name = "mediarouter", v
 junit = { group = "junit", name = "junit", version = "4.13.2" }
 robolectric = { group = "org.robolectric", name = "robolectric", version = "4.16" }
 androidx-test-core = { group = "androidx.test", name = "core", version = "1.7.0" }
+androidx-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

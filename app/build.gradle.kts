@@ -238,6 +238,9 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    // Compose screens driven under Robolectric (versions from the Compose BOM).
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.ktor.client.core)
