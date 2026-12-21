@@ -475,6 +475,14 @@ class OnDemandViewModel @Inject constructor(
                 com.aeriotv.android.core.app.LaunchWorkHold.awaitPinPad(if (isMovie) "movies library build" else "series library build")
                 val pending = if (isMovie) _moviesLibraryPending else _seriesLibraryPending
                 pending.value = true
+                // The first list of a catalog: its last order now, then the current one.
+                val last = if (isMovie) lastMoviesSpec else lastSeriesSpec
+                if (spec.catalogKey != null && spec.catalogKey != last?.catalogKey) {
+                    runCatching { savedLibrary(isMovie, spec) }.getOrNull()?.let { saved ->
+                        Log.i(TAG, "[VOD-TAB] saved library shown kind=${if (isMovie) "movies" else "series"} n=${saved.items.size}")
+                        (if (isMovie) _moviesLibrary else _seriesLibrary).value = saved
+                    }
+                }
                 val built = runCatching { buildLibrary(isMovie, spec) }
                     .onFailure { warnUnlessCancelled("VOD library query failed", it) }
                     .getOrNull()
@@ -491,13 +499,20 @@ class OnDemandViewModel @Inject constructor(
     /** Runs the catalog query on the IO pool; nothing here touches main. */
     private suspend fun buildLibrary(isMovie: Boolean, spec: LibrarySpec): MediaLibrary {
         val key = spec.catalogKey ?: return MediaLibrary()
-        val list = catalogStore.buildLibrary(
-            VodCatalogStore.LibraryQuery(
-                playlistKey = key, kind = kindOf(isMovie), hiddenGroups = spec.hidden,
-                hiddenTitleKeys = spec.hiddenTitles, genre = spec.genre, onlyHiddenToken = HIDDEN_CATEGORY,
-                sort = spec.sort,
-            ),
-        )
+        return catalogStore.buildLibrary(libraryQuery(isMovie, key, spec)).asLibrary()
+    }
+
+    private suspend fun savedLibrary(isMovie: Boolean, spec: LibrarySpec): MediaLibrary? =
+        spec.catalogKey?.let { catalogStore.savedLibrary(libraryQuery(isMovie, it, spec)) }?.asLibrary()
+
+    private fun libraryQuery(isMovie: Boolean, key: String, spec: LibrarySpec) = VodCatalogStore.LibraryQuery(
+        playlistKey = key, kind = kindOf(isMovie), hiddenGroups = spec.hidden,
+        hiddenTitleKeys = spec.hiddenTitles, genre = spec.genre, onlyHiddenToken = HIDDEN_CATEGORY,
+        sort = spec.sort,
+    )
+
+    private suspend fun com.aeriotv.android.core.data.vod.VodWindowList.asLibrary(): MediaLibrary {
+        val list = this
         val letters = withContext(Dispatchers.Default) { list.letters }
         return MediaLibrary(list, letters, list::indexOfLetter, list::indexOfKey)
     }
@@ -548,7 +563,6 @@ class OnDemandViewModel @Inject constructor(
                 runCatching {
                     catalogStore.migrateIdentitiesToV2()
                     snapshotStore.migrateFrom(identity, snapshotStore.legacyIdentity(playlist))
-                    catalogStore.logProfileCountsOnce(playlist.id)
                 }.onFailure { warnUnlessCancelled("VOD identity migration failed", it) }
             }
             com.aeriotv.android.core.app.LaunchWorkHold.awaitPinPad("VOD restore")
@@ -581,14 +595,19 @@ class OnDemandViewModel @Inject constructor(
                 refreshSeries()
                 return@launch
             }
-            // Only at launch and on a playlist switch: a profile switch keeps
-            // the same playlists, so the prune would find nothing new.
-            if (!profileSwitch) {
-                runCatching { catalogStore.pruneIdentities(playlistRepository.allOnce().mapTo(HashSet()) { it.id }, identity) }
-                    .onFailure { warnUnlessCancelled("VOD catalog prune failed", it) }
-            }
             val movieCount = catalogStore.count(identity, VodCatalogStore.KIND_MOVIE)
             val seriesCount = catalogStore.count(identity, VodCatalogStore.KIND_SERIES)
+            // Housekeeping, so beside the restore and not ahead of it: over a slow disk these two
+            // held the library back 10 to 20 s.
+            viewModelScope.launch {
+                // Only at launch and on a playlist switch: a profile switch keeps
+                // the same playlists, so the prune would find nothing new.
+                if (!profileSwitch) {
+                    runCatching { catalogStore.pruneIdentities(playlistRepository.allOnce().mapTo(HashSet()) { it.id }, identity) }
+                        .onFailure { warnUnlessCancelled("VOD catalog prune failed", it) }
+                }
+                runCatching { catalogStore.logProfileCountsOnce(playlist.id) }
+            }
             if (movieCount == 0 && seriesCount == 0) {
                 // Nothing stored: there is nothing to show instantly, so this
                 // one sweep stays on the launch path.
