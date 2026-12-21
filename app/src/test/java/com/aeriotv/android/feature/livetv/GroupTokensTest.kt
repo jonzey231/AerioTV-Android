@@ -61,10 +61,40 @@ class GroupTokensTest {
 
     @Test
     fun favoritesSurvivesGroupTokenAssemblyWhenItIsInTheOrderedList() {
-        val ordered = orderGroups(groups, GroupSortMode.Manual, listOf(PlaylistViewModel.FAVORITES_GROUP), hasFavorites = true)
+        val ordered = orderGroups(
+            groups, GroupSortMode.Manual,
+            listOf(PlaylistViewModel.FAVORITES_GROUP, PlaylistViewModel.ALL_GROUPS), hasFavorites = true,
+        )
         assertEquals(PlaylistViewModel.FAVORITES_GROUP, ordered.first())
         val tokens = groupTokens(ordered, emptySet())
         assertEquals(PlaylistViewModel.FAVORITES_GROUP, tokens.first())
+    }
+
+    @Test
+    fun manualOrderMissingAllChannelsPutsItAtTheTopNotTheBottom() {
+        // An order saved by the old TV picker after switching to Manual held
+        // only the provider groups; All Channels then landed at the bottom.
+        val ordered = orderGroups(groups, GroupSortMode.Manual, listOf("Sports", "News", "Movies"), hasFavorites = true, hasRecent = true)
+        assertEquals(
+            listOf(
+                PlaylistViewModel.FAVORITES_GROUP, PlaylistViewModel.RECENT_GROUP, PlaylistViewModel.ALL_GROUPS,
+                "Sports", "News", "Movies",
+            ),
+            ordered,
+        )
+    }
+
+    @Test
+    fun manualOrderKeepsAPinnedTokenTheUserMovedAndNewGroupsGoLast() {
+        val ordered = orderGroups(
+            groups + "Kids", GroupSortMode.Manual,
+            listOf("Sports", PlaylistViewModel.ALL_GROUPS, "News", "Movies"),
+            hasFavorites = true,
+        )
+        assertEquals(
+            listOf(PlaylistViewModel.FAVORITES_GROUP, "Sports", PlaylistViewModel.ALL_GROUPS, "News", "Movies", "Kids"),
+            ordered,
+        )
     }
 
     // ---- GH #81: display names -------------------------------------------

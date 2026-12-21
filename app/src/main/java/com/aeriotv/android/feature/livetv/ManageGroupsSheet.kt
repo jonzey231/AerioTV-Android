@@ -125,9 +125,61 @@ fun orderGroups(
             val live = groups.toSet() + pinned
             val ordered = savedOrder.filter { it in live }.distinct()
             val orderedSet = ordered.toSet()
-            val rest = (pinned + groups).filterNot { it in orderedSet }
-            ordered + rest
+            // A pinned token missing from the saved order (an order saved
+            // before Favorites existed, or by the old TV picker that saved its
+            // Default-mode list) goes to the TOP, Apple parity; new provider
+            // groups still go to the bottom. One the user moved stays put.
+            pinned.filterNot { it in orderedSet } + ordered + groups.filterNot { it in orderedSet }
         }
+    }
+}
+
+/** The keys the TV group picker's Manual mode reacts to. */
+internal enum class PickerKey { Center, Up, Down, Back, Other }
+
+/** What one key event does to a row in the TV group picker's Manual mode. */
+internal enum class PickerKeyAction { Pass, Consume, StartMove, EndMove, MoveUp, MoveDown, Toggle }
+
+/**
+ * Decide what a key event does in the TV group picker's Manual mode.
+ *
+ * A remote's OK press is a KeyDown, then (when held) repeated KeyDowns, then
+ * a KeyUp. A press that picks a group up or puts it down must swallow the
+ * rest of that press: [swallowUp] is true while such a press is still held.
+ * Without it, the release of the put-down press toggled the group Off (it
+ * then vanished from the guide), and each key repeat of a held pick-up
+ * flipped move mode on and off.
+ */
+internal fun pickerKeyAction(
+    isMoving: Boolean,
+    isKeyDown: Boolean,
+    key: PickerKey,
+    repeatCount: Int,
+    isLongPress: Boolean,
+    swallowUp: Boolean,
+): PickerKeyAction {
+    if (key == PickerKey.Other) return PickerKeyAction.Pass
+    if (!isKeyDown) {
+        return when {
+            key == PickerKey.Center && !isMoving && !swallowUp -> PickerKeyAction.Toggle
+            key == PickerKey.Center || (key == PickerKey.Back && (isMoving || swallowUp)) -> PickerKeyAction.Consume
+            else -> PickerKeyAction.Pass
+        }
+    }
+    if (isMoving) {
+        return when (key) {
+            PickerKey.Up -> PickerKeyAction.MoveUp
+            PickerKey.Down -> PickerKeyAction.MoveDown
+            // Still holding the press that picked the group up.
+            PickerKey.Center -> if (repeatCount > 0 || swallowUp) PickerKeyAction.Consume else PickerKeyAction.EndMove
+            PickerKey.Back -> PickerKeyAction.EndMove
+            PickerKey.Other -> PickerKeyAction.Pass
+        }
+    }
+    return when {
+        key == PickerKey.Center && swallowUp -> PickerKeyAction.Consume
+        key == PickerKey.Center && (repeatCount >= 1 || isLongPress) -> PickerKeyAction.StartMove
+        else -> PickerKeyAction.Pass
     }
 }
 
@@ -620,13 +672,42 @@ fun TvGroupPicker(
                 val firstFocus = remember { FocusRequester() }
                 val moveFocus = remember { FocusRequester() }
                 var movingGroup by remember { mutableStateOf<String?>(null) }
-                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
-                // Keep the D-pad cursor pinned on the moving row as it changes
-                // position (Multiview re-pins dpadIndex the same way).
-                LaunchedEffect(movingGroup, workingOrder) {
-                    if (movingGroup != null) runCatching { moveFocus.requestFocus() }
+                // True while the OK (or Back) press that picked a group up or
+                // put it down is still held; see pickerKeyAction.
+                var swallowUp by remember { mutableStateOf(false) }
+                val listState = rememberLazyListState()
+                // Switching to Manual inside the picker changes the list (All
+                // Channels and Favorites join it, and the saved order applies
+                // once the new sort mode comes back). Follow it until the
+                // first move; after that the working order is the user's and
+                // a late emission must not clobber it.
+                LaunchedEffect(manualReorder, listGroups) {
+                    if (!orderDirty && movingGroup == null) workingOrder = listGroups
                 }
                 val displayGroups = if (manualReorder) workingOrder else listGroups
+                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+                // Keep the D-pad cursor pinned on the moving row as it changes
+                // position (Multiview re-pins dpadIndex the same way), and
+                // scroll so it stays on screen: a focused row is kept alive
+                // off screen, but nothing scrolled the list to follow it, so a
+                // row moved past the bottom edge vanished from view.
+                LaunchedEffect(movingGroup, workingOrder) {
+                    val moving = movingGroup ?: return@LaunchedEffect
+                    runCatching { moveFocus.requestFocus() }
+                    val idx = displayGroups.indexOf(moving)
+                    if (idx < 0) return@LaunchedEffect
+                    val info = listState.layoutInfo
+                    val visible = info.visibleItemsInfo
+                    if (visible.isEmpty()) return@LaunchedEffect
+                    val firstFull = visible.firstOrNull { it.offset >= info.viewportStartOffset }?.index ?: visible.first().index
+                    val lastFull = visible.lastOrNull { it.offset + it.size <= info.viewportEndOffset }?.index ?: visible.last().index
+                    when {
+                        idx < firstFull -> listState.animateScrollToItem(idx)
+                        idx > lastFull -> listState.animateScrollToItem(
+                            (idx - (lastFull - firstFull)).coerceAtLeast(0),
+                        )
+                    }
+                }
                 // GH #80: pinned All Channels toggle (TV picker); in Manual order
                 // it lives in the list instead so it can be moved.
                 if (!manualReorder) run {
@@ -675,6 +756,7 @@ fun TvGroupPicker(
                     )
                 }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -716,38 +798,44 @@ fun TvGroupPicker(
                                         Modifier
                                             .focusable()
                                             .onKeyEvent { ev ->
-                                                if (isMoving) {
-                                                    if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
-                                                    when (ev.key) {
-                                                        Key.DirectionUp -> {
-                                                            workingOrder = moveInList(workingOrder, group, -1); true
-                                                        }
-                                                        Key.DirectionDown -> {
-                                                            workingOrder = moveInList(workingOrder, group, +1); true
-                                                        }
-                                                        Key.DirectionCenter, Key.Enter, Key.Back -> {
-                                                            movingGroup = null; orderDirty = true; true
-                                                        }
-                                                        else -> false
+                                                val isDown = ev.type == KeyEventType.KeyDown
+                                                if (!isDown && ev.type != KeyEventType.KeyUp) return@onKeyEvent false
+                                                val key = when (ev.key) {
+                                                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> PickerKey.Center
+                                                    Key.DirectionUp -> PickerKey.Up
+                                                    Key.DirectionDown -> PickerKey.Down
+                                                    Key.Back -> PickerKey.Back
+                                                    else -> PickerKey.Other
+                                                }
+                                                val action = pickerKeyAction(
+                                                    isMoving = isMoving, isKeyDown = isDown, key = key,
+                                                    repeatCount = ev.nativeKeyEvent.repeatCount,
+                                                    isLongPress = ev.nativeKeyEvent.isLongPress,
+                                                    swallowUp = swallowUp,
+                                                )
+                                                // A release ends the press being swallowed.
+                                                if (!isDown && (key == PickerKey.Center || key == PickerKey.Back)) swallowUp = false
+                                                when (action) {
+                                                    PickerKeyAction.Pass -> false
+                                                    PickerKeyAction.Consume -> true
+                                                    PickerKeyAction.StartMove -> {
+                                                        movingGroup = group; swallowUp = true; true
                                                     }
-                                                } else when {
-                                                    // Long-press OK (auto-repeat / long-press flag)
-                                                    // picks the group up into move mode.
-                                                    ev.type == KeyEventType.KeyDown &&
-                                                        (ev.key == Key.DirectionCenter || ev.key == Key.Enter) &&
-                                                        (ev.nativeKeyEvent.repeatCount >= 1 ||
-                                                            ev.nativeKeyEvent.isLongPress) -> {
-                                                        movingGroup = group; true
+                                                    PickerKeyAction.EndMove -> {
+                                                        movingGroup = null; orderDirty = true; swallowUp = true; true
                                                     }
-                                                    // Short press toggles visibility on release.
-                                                    ev.type == KeyEventType.KeyUp &&
-                                                        (ev.key == Key.DirectionCenter || ev.key == Key.Enter) -> {
+                                                    PickerKeyAction.MoveUp -> {
+                                                        workingOrder = moveInList(workingOrder, group, -1); true
+                                                    }
+                                                    PickerKeyAction.MoveDown -> {
+                                                        workingOrder = moveInList(workingOrder, group, +1); true
+                                                    }
+                                                    PickerKeyAction.Toggle -> {
                                                         workingHidden =
                                                             if (visible) workingHidden + group
                                                             else workingHidden - group
                                                         true
                                                     }
-                                                    else -> false
                                                 }
                                             }
                                     } else {
