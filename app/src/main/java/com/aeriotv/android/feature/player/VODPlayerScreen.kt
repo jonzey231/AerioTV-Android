@@ -1191,9 +1191,12 @@ fun VODPlayerScreen(
                 // buffer at 15 s, so start, resume and seek fetch only what is
                 // about to play from a playlist the server is still writing.
                 val inProgressDvr = dvrActive && !dvrMigrated
+                // Movies and episodes: recover from a silent connection before
+                // the buffer runs out (VodStallGuard). Null for the rest.
+                val stallGuard = com.aeriotv.android.core.playback.VodStallGuard.forTitle(isDvr, isCatchup)
                 val loadControl = DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs */ 15_000,
+                        /* minBufferMs */ if (stallGuard == null) 15_000 else com.aeriotv.android.core.playback.VodStallGuard.MIN_BUFFER_MS,
                         /* maxBufferMs */ if (inProgressDvr) 15_000 else 50_000,
                         /* bufferForPlaybackMs */ 2_000,
                         /* bufferForPlaybackAfterRebufferMs */ 5_000,
@@ -1211,6 +1214,7 @@ fun VODPlayerScreen(
                     httpHeaders,
                     "AerioTV/${com.aeriotv.android.BuildConfig.VERSION_NAME} (Android; ${android.os.Build.MODEL})",
                     eventListenerFactory = httpTrace.eventListenerFactory,
+                    stallGuard = stallGuard,
                 )
 
                 val renderersFactory =
@@ -1256,7 +1260,7 @@ fun VODPlayerScreen(
                     .setDataSourceFactory(tracedFactory)
                     // A rate-limited or stream-limited open is never re-GET by
                     // Media3 itself (StreamGate, VodStreamRefusal).
-                    .setLoadErrorHandlingPolicy(com.aeriotv.android.core.playback.StreamGate.LoadErrorPolicy())
+                    .setLoadErrorHandlingPolicy(com.aeriotv.android.core.playback.StreamGate.loadErrorPolicy(stallGuard))
 
                 // Phone mini expand (PhoneVodMini.kt): adopt the instance that
                 // kept playing in the floating mini instead of building one.

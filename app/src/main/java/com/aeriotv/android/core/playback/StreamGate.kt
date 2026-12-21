@@ -335,6 +335,10 @@ object StreamGate {
         }
     }
 
+    /** [LoadErrorPolicy] over the movie player's own retry rules, when it has any. */
+    fun loadErrorPolicy(stallGuard: VodStallGuard?): LoadErrorPolicy =
+        if (stallGuard == null) LoadErrorPolicy() else LoadErrorPolicy(stallGuard.loadErrorPolicy)
+
     const val TAG = "AerioStreamGate"
 
     /** Log sink (tests replace it; android.util.Log is not available on the JVM). */

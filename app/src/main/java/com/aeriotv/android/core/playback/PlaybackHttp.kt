@@ -75,15 +75,20 @@ object PlaybackHttp {
         // cannot alter a request. Same pool, dispatcher, interceptors, and
         // timeouts as the shared client.
         eventListenerFactory: okhttp3.EventListener.Factory? = null,
+        // Movies and episodes: shorter waits on a silent connection.
+        stallGuard: VodStallGuard? = null,
     ): DataSource.Factory {
         val headerUa = headers.entries
             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
             ?.value
         val shared = client(connectTimeoutMs, readTimeoutMs)
-        val httpClient = if (eventListenerFactory == null) {
+        val httpClient = if (eventListenerFactory == null && stallGuard == null) {
             shared
         } else {
-            shared.newBuilder().eventListenerFactory(eventListenerFactory).build()
+            shared.newBuilder().apply {
+                eventListenerFactory?.let { eventListenerFactory(it) }
+                stallGuard?.let { addInterceptor(it.interceptor) }
+            }.build()
         }
         val factory = OkHttpDataSource.Factory(httpClient)
             .setUserAgent(safeUserAgent(headerUa ?: fallbackUserAgent, fallbackUserAgent))
