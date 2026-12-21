@@ -151,6 +151,7 @@ class AerioTVApplication : Application(), Configuration.Provider, SingletonImage
     }
 
     override fun onCreate() {
+        val onCreateStartedAt = android.os.SystemClock.elapsedRealtime()
         val launchedAt = System.currentTimeMillis()
         // Launch order: the Drive credentials pull before the first Dispatcharr request.
         com.aeriotv.android.core.network.DispatcharrLaunchGate.arm()
@@ -367,6 +368,8 @@ class AerioTVApplication : Application(), Configuration.Provider, SingletonImage
                 }
             }
         }
+        // Main-thread time this method took (the first frame waits on it), for the launch logs.
+        android.util.Log.i("AerioTrace", "[STARTUP] application onCreate ${android.os.SystemClock.elapsedRealtime() - onCreateStartedAt}ms on main")
     }
 
     /**

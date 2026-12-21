@@ -135,7 +135,7 @@ class GuideCatalog private constructor(
             previous: GuideCatalog? = null,
         ): GuideCatalog {
             if (channels.isEmpty()) return EMPTY
-            val maps = GuideMatchMaps.build(channels)
+            val maps = GuideMatchMaps.cached(channels)
             // Rows are already stored under canonical ids once written by the
             // new pipeline; legacy rows (raw feed keys) still resolve through
             // the maps. Attach is idempotent for canonical keys because a

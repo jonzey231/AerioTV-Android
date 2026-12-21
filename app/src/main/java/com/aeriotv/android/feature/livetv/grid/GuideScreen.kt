@@ -1632,6 +1632,7 @@ fun GuideScreen(
             // empty-group notice for a frame (Streamer 2026-09-03).
         } else if (rows.isEmpty && com.aeriotv.android.feature.playlist.HeldListCopy.showsLaunchError(state.launchError, state.channels.isNotEmpty())) {
             // A held key with nothing loaded: the error state, not "No Channels in This Group".
+            com.aeriotv.android.core.app.ReleaseSplash("guide launch error")
             com.aeriotv.android.feature.livetv.LaunchErrorNotice(
                 message = state.launchError.orEmpty(),
                 onTryAgain = { viewModel.refreshPlaylist() },
@@ -1650,12 +1651,15 @@ fun GuideScreen(
             // Say it is loading, not "No Channels in This Group".
             com.aeriotv.android.feature.livetv.GuideLoadingNotice(Modifier.fillMaxSize())
         } else if (rows.isEmpty) {
+            com.aeriotv.android.core.app.ReleaseSplash("guide empty group")
             EmptyGroupNotice(
                 isSearching = state.searchQuery.isNotBlank(),
                 onShowAllChannels = { viewModel.onGroupSelected(fallbackGroup) },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
+            // The first rows are on screen: the splash can go.
+            com.aeriotv.android.core.app.ReleaseSplash("guide rows")
             val gridContent: @Composable () -> Unit = {
             androidx.compose.runtime.CompositionLocalProvider(
                 com.aeriotv.android.core.category.LocalCategoryPalette provides categoryPalette,

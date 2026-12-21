@@ -93,7 +93,7 @@ fun bridgeChannelIds(
     // as the Apple guide does), and never through channel numbers or integer
     // ids. Unmatched programmes are dropped; they can never render anyway.
     if (programmes.isEmpty() || channels.isEmpty()) return programmes
-    val maps = com.aeriotv.android.core.guide.GuideMatchMaps.build(channels)
+    val maps = com.aeriotv.android.core.guide.GuideMatchMaps.cached(channels)
     if (maps.isEmpty) return emptyList()
     val result = com.aeriotv.android.core.guide.GuideIngest.attach(programmes, maps, source)
     if (result.unresolvedCount > 0) {

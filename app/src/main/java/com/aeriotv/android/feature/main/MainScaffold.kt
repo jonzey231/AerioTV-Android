@@ -776,6 +776,8 @@ fun MainScaffold(
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.LiveTV) }
     androidx.compose.runtime.LaunchedEffect(selectedTab) {
         com.aeriotv.android.core.app.LiveTabVisibility.set(selectedTab == AppTab.LiveTV)
+        // Another tab opened first (a default tab, a link): nothing waits on the guide.
+        if (selectedTab != AppTab.LiveTV) com.aeriotv.android.core.app.SplashRelease.release("tab ${selectedTab.name}")
     }
     var initialTabApplied by rememberSaveable { mutableStateOf(false) }
     // Which tabs are already composed and alive (see MainTabContent). Hoisted

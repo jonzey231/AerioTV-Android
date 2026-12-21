@@ -782,6 +782,10 @@ fun ChannelListScreen(
                     },
                 )
             }
+        // The first rows (or the launch error) are on screen: the splash can go.
+        if (filtered.isNotEmpty() || state.launchError != null) {
+            com.aeriotv.android.core.app.ReleaseSplash("channel list rows")
+        }
         val channelList: @Composable () -> Unit = {
             LazyColumn(
                 state = listState,

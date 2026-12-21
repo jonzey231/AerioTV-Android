@@ -107,6 +107,19 @@ class GuideMatchMaps private constructor(
     companion object {
         fun normalize(raw: String): String = raw.trim().lowercase()
 
+        /**
+         * [build] for the last channel list asked about, by identity. The launch guide attaches
+         * each batch and each chunk of programmes to the same channel list; building the maps
+         * for every one of them repeated the whole pass over 7,916 channels some twenty times.
+         * For lists nobody changes after passing them (the view model's channel lists).
+         */
+        fun cached(channels: List<M3UChannel>): GuideMatchMaps {
+            last?.let { (source, maps) -> if (source.get() === channels) return maps }
+            return build(channels).also { last = java.lang.ref.WeakReference(channels) to it }
+        }
+
+        @Volatile private var last: Pair<java.lang.ref.WeakReference<List<M3UChannel>>, GuideMatchMaps>? = null
+
         fun build(channels: List<M3UChannel>): GuideMatchMaps {
             val byTvg = HashMap<String, MutableSet<GuideChannelId>>(channels.size * 2)
             val byUuid = HashMap<String, GuideChannelId>()

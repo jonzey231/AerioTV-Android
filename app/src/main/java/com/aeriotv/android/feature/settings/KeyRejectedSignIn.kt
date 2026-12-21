@@ -311,6 +311,8 @@ fun HeldProfileSignInHost(manager: ProfileManager) {
     val gate by manager.launchGate.collectAsStateWithLifecycle()
     if (!LaunchPromptGate.heldFormShows(requested = request != null, gateUp = gate != null)) return
     val r = request ?: return
+    // The person has to act here: never hide it behind the splash.
+    com.aeriotv.android.core.app.ReleaseSplash("held profile sign-in")
     val vm: KeyRejectedSignInViewModel = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(key = "held-profile-sign-in")
     KeyRejectedSignInDialog(
         playlistId = r.playlistId,

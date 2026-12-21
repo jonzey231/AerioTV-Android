@@ -221,6 +221,18 @@ fun AerioTVNavHost(
     onDeepLinkConsumed: () -> Unit = {},
 ) {
     val navController = rememberNavController()
+    // Any first screen other than the launch route and the guide (welcome,
+    // player, a title page from a link) ends the splash: it has nothing to wait for.
+    androidx.compose.runtime.DisposableEffect(navController) {
+        val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, destination, _ ->
+            val route = destination.route
+            if (route != null && route != Routes.BOOTSTRAP && route != Routes.MAIN) {
+                com.aeriotv.android.core.app.SplashRelease.release("route $route")
+            }
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
 
     // GH #33 companion VOD/DVR: while this phone is connected to an AerioTV TV,
     // the VOD/recording PLAY actions below send the item to the TV instead of

@@ -271,6 +271,8 @@ fun AskAtLaunchRow(playlistId: String) {
 fun TvLaunchProfilePicker(manager: ProfileManager) {
     val picker by manager.launchPicker.collectAsStateWithLifecycle()
     val pk = picker ?: return
+    // The person has to act here: never hide it behind the splash.
+    com.aeriotv.android.core.app.ReleaseSplash("launch profile picker")
     val profiles by manager.profiles(pk.playlistId).collectAsStateWithLifecycle(initialValue = emptyList())
     var pinFor by remember { mutableStateOf<DispatcharrProfile?>(null) }
     var error by remember { mutableStateOf<String?>(null) }

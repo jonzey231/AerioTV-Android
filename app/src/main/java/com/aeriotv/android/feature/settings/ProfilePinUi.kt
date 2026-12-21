@@ -684,6 +684,8 @@ fun ChannelProfilesDialog(
 fun ProfileLaunchGate(manager: ProfileManager) {
     val gate by manager.launchGate.collectAsStateWithLifecycle()
     val p = gate ?: return
+    // The person has to act here: never hide it behind the splash.
+    com.aeriotv.android.core.app.ReleaseSplash("launch PIN pad")
     PinEntryDialog(
         title = "Enter PIN for ${p.displayName}",
         type = manager.pinType(p.id) ?: PinType.Numbers,

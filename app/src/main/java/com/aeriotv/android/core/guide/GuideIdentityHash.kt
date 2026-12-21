@@ -19,9 +19,7 @@ object GuideIdentityHash {
             .map { it.guideChannelId().value + "|" + GuideMatchMaps.normalize(it.tvgID) }
             .sorted()
             .forEach { md.update(it.toByteArray(Charsets.UTF_8)); md.update(0) }
-        val sb = StringBuilder(40)
-        for (b in md.digest()) sb.append(String.format("%02x", b))
-        return sb.toString()
+        return hex(md.digest(), 20)
     }
 
     // ---- Server-scoped identity stamp (2026-10-27) -------------------------
@@ -61,11 +59,42 @@ object GuideIdentityHash {
         return out
     }
 
-    private fun short(v: String): String {
-        val d = MessageDigest.getInstance("SHA-1").digest(v.toByteArray(Charsets.UTF_8))
-        val sb = StringBuilder(12)
-        for (i in 0 until 6) sb.append(String.format("%02x", d[i]))
-        return sb.toString()
+    /**
+     * [entries] of [channels] with exact-duplicate streams (same url) dropped, as the guide's
+     * launch paint and its cache judgement both take them. Kept for the last list asked about,
+     * by identity, so the two calls one launch makes on the same channel list hash it once
+     * (each pass took 2.8 to 5.3 s for 7,916 channels on a Chromecast HD, 2026-12-21).
+     */
+    fun entriesOfDistinct(channels: List<M3UChannel>): Set<String> {
+        lastEntries?.let { (source, set) -> if (source.get() === channels) return set }
+        val set = entries(channels.distinctBy { it.url })
+        lastEntries = java.lang.ref.WeakReference(channels) to set
+        return set
+    }
+
+    @Volatile private var lastEntries: Pair<java.lang.ref.WeakReference<List<M3UChannel>>, Set<String>>? = null
+
+    /**
+     * First six bytes of the SHA-1, as lower-case hex. This used to make a new `MessageDigest` and
+     * call `String.format("%02x")` per byte, twice per channel, on every launch: most of the 2.8 to
+     * 5.3 s the identity check took on a Chromecast HD. Same output, by lookup
+     * (`GuideIdentityHashEquivalenceTest` checks it against the old code).
+     */
+    private fun short(v: String): String = hex(SHA1.get()!!.digest(v.toByteArray(Charsets.UTF_8)), 6)
+
+    /** `digest` resets the digest, so one per thread can be reused. */
+    private val SHA1: ThreadLocal<MessageDigest> = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-1") }
+
+    private val HEX_DIGITS = "0123456789abcdef".toCharArray()
+
+    private fun hex(d: ByteArray, bytes: Int): String {
+        val out = CharArray(bytes * 2)
+        for (i in 0 until bytes) {
+            val v = d[i].toInt() and 0xFF
+            out[i * 2] = HEX_DIGITS[v ushr 4]
+            out[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
+        }
+        return String(out)
     }
 
     data class Stamp(val server: String, val entries: Set<String>)

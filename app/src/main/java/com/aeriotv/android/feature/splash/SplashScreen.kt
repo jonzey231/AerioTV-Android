@@ -36,13 +36,16 @@ import com.aeriotv.android.R
 import com.aeriotv.android.feature.settings.SettingsViewModel
 import com.aeriotv.android.ui.settings.rememberIsTvDevice
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /**
  * Cold-launch splash. Mirrors the CURRENT iOS/tvOS SplashView
  * (Aerio/App/SplashView.swift), which is a STATIC layout, not the legacy
  * AerioSplash.mp4 clip: black background, the rounded-square AerioLogo,
  * bold "AerioTV", and the cyan "Live TV · Movies · Series" subtitle.
- * Fades in 0.4s, holds to 2.3s, fades out 0.4s, dismisses at 2.8s.
+ * Fades in 0.4s, holds to 2.3s, fades out 0.4s, dismisses at 2.8s at the
+ * latest; it leaves sooner, with a short fade, once the guide's first rows
+ * (or another first screen) are drawn underneath (SplashRelease).
  *
  * The Android port used to crop-fill the legacy portrait mp4, which on a
  * 16:9 TV scaled the 720px-wide clip across the whole panel and kept only
@@ -62,28 +65,44 @@ fun SplashGate(
     val settingsVm: SettingsViewModel = hiltViewModel()
     val skipLoading by settingsVm.skipLoadingScreen.collectAsStateWithLifecycle(initialValue = false)
 
-    var finished by remember { mutableStateOf(false) }
+    // Already released in this process (the guide is built): no splash at all.
+    var finished by remember { mutableStateOf(com.aeriotv.android.core.app.SplashRelease.released.value) }
+    var leaving by remember { mutableStateOf(false) }
 
     LaunchedEffect(skipLoading) {
         if (skipLoading) {
             finished = true
             return@LaunchedEffect
         }
-        // iOS SplashView timing: dismiss at 2.8s (0.4 in + hold + 0.4 out).
-        delay(2_800L)
+        // Up as long as there is nothing to see: until the guide's first rows
+        // (or another first screen) release it, and never past iOS
+        // SplashView's 2.8 s, which ends with its own fade-out.
+        val released = kotlinx.coroutines.withTimeoutOrNull(SPLASH_MAX_MS) {
+            com.aeriotv.android.core.app.SplashRelease.released.first { it }
+        }
+        if (released != null) {
+            leaving = true
+            delay(SPLASH_LEAVE_MS.toLong())
+        }
         finished = true
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         content()
         if (!finished && !skipLoading) {
-            SplashContent()
+            SplashContent(leaving = leaving)
         }
     }
 }
 
+/** iOS SplashView timing: dismiss at 2.8 s (0.4 in + hold + 0.4 out). */
+private const val SPLASH_MAX_MS = 2_800L
+
+/** Fade-out when the guide is ready before the timer. */
+private const val SPLASH_LEAVE_MS = 250
+
 @Composable
-private fun SplashContent(modifier: Modifier = Modifier) {
+private fun SplashContent(leaving: Boolean, modifier: Modifier = Modifier) {
     // iOS SplashView per-platform metrics: logo / title / subtitle.
     // tvOS 160/72/28; iPhone (compact) 100/50/18; iPad (regular) 130/64/24.
     val isTv = rememberIsTvDevice()
@@ -104,8 +123,8 @@ private fun SplashContent(modifier: Modifier = Modifier) {
     // iOS fade envelope: easeIn 0.4s -> hold -> easeOut 0.4s starting at 2.3s.
     var visible by remember { mutableStateOf(false) }
     val alpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 400),
+        targetValue = if (visible && !leaving) 1f else 0f,
+        animationSpec = tween(durationMillis = if (leaving) SPLASH_LEAVE_MS else 400),
         label = "splashAlpha",
     )
     LaunchedEffect(Unit) {
