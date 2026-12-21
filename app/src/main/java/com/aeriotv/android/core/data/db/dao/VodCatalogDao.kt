@@ -19,6 +19,23 @@ interface VodCatalogDao {
 
     // ---- Titles
 
+    /** Confirm a row a previous generation wrote when nothing in it changed: only the generation is
+     *  written, so the indexes on the title, sort and match columns stay untouched. 0 when the row
+     *  is new, differs, or is already this generation's; then [refreshOlder] or [insertIgnore] applies. */
+    @Query(
+        "UPDATE vod_title SET generation = :generation " +
+            "WHERE playlistKey = :playlistKey AND kind = :kind AND itemKey = :itemKey AND generation <> :generation " +
+            "AND title IS :title AND sortKey IS :sortKey AND bucket IS :bucket AND year IS :year AND rating IS :rating " +
+            "AND ratingValue IS :ratingValue AND posterUrl IS :posterUrl AND category IS :category AND tmdbId IS :tmdbId " +
+            "AND normTitle IS :normTitle AND cleanTitle IS :cleanTitle AND artKey IS :artKey AND payload IS :payload"
+    )
+    suspend fun confirmUnchanged(
+        playlistKey: String, kind: String, itemKey: String,
+        title: String, sortKey: String, bucket: String, year: Int?, rating: String?, ratingValue: Double?,
+        posterUrl: String?, category: String?, tmdbId: String?, normTitle: String, cleanTitle: String,
+        artKey: String, payload: String, generation: Long,
+    ): Int
+
     /** Refresh a row a previous generation wrote. A row this generation
      *  already wrote is left alone: the first category to deliver a title
      *  keeps its group stamp, as the in-memory `seen` set used to decide. */

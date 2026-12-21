@@ -83,6 +83,13 @@ class VodCatalogStore @Inject constructor(
                 db.withTransaction {
                     var touched = 0
                     for (r in rows) {
+                        // Most of a refresh finds the title as it was: then only its generation moves.
+                        val confirmed = dao.confirmUnchanged(
+                            playlistKey, kind, r.itemKey, r.title, r.sortKey, r.bucket, r.year, r.rating,
+                            r.ratingValue, r.posterUrl, r.category, r.tmdbId, r.normTitle, r.cleanTitle,
+                            r.artKey, r.payload, generation,
+                        )
+                        if (confirmed > 0) { touched++; continue }
                         val refreshed = dao.refreshOlder(
                             playlistKey, kind, r.itemKey, r.title, r.sortKey, r.bucket, r.year, r.rating,
                             r.ratingValue, r.posterUrl, r.category, r.tmdbId, r.normTitle, r.cleanTitle,
@@ -501,7 +508,10 @@ class VodCatalogStore @Inject constructor(
             if (hiddenItemKeys.isEmpty()) return@withContext VodWindowList.empty(this@VodCatalogStore)
             if (bindHidden) { where.append(" AND itemKey IN (").append(placeholders(hiddenItemKeys.size)).append(")"); args.addAll(hiddenItemKeys) }
         } else if (hiddenItemKeys.isNotEmpty() && bindHidden) {
-            where.append(" AND itemKey NOT IN (").append(placeholders(hiddenItemKeys.size)).append(")"); args.addAll(hiddenItemKeys)
+            // By id: itemKey is not in the list index, so filtering on it would read every full row.
+            where.append(" AND id NOT IN (SELECT id FROM vod_title WHERE playlistKey = ? AND kind = ? AND itemKey IN (")
+                .append(placeholders(hiddenItemKeys.size)).append("))")
+            args += q.playlistKey; args += q.kind; args.addAll(hiddenItemKeys)
         }
         if (q.hiddenGroups.isNotEmpty()) {
             val groups = q.hiddenGroups.take(MAX_BIND)
