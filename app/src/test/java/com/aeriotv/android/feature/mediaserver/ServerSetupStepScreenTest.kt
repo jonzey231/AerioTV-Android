@@ -48,10 +48,16 @@ class ServerSetupStepScreenTest {
         every { this@mockk.perProfile } returns this@ServerSetupStepScreenTest.perProfile
     }
     private var done = 0
+    private val embyUi = MutableStateFlow(EmbyViewModel.Ui())
+    private val embySetup = MutableStateFlow<com.aeriotv.android.core.media.emby.EmbySetup?>(null)
+    private val embyVm = mockk<EmbyViewModel>(relaxed = true) {
+        every { this@mockk.ui } returns embyUi
+        every { this@mockk.setup } returns embySetup
+    }
 
     private fun show(childOnly: Boolean = false) {
         compose.setContent {
-            ServerSetupStepScreen(playlistId = "p", childOnly = childOnly, onDone = { done++ }, plexVm = plexVm, vm = stepVm)
+            ServerSetupStepScreen(playlistId = "p", childOnly = childOnly, onDone = { done++ }, plexVm = plexVm, vm = stepVm, embyVm = embyVm)
         }
     }
 
@@ -175,5 +181,25 @@ class ServerSetupStepScreenTest {
         find.value = RequestFind.NotFound
         show()
         text(ServerSetupCopy.NOT_FOUND_TV).assertExists()
+    }
+
+    @Test
+    fun `the offer also signs in to Emby, shows its steps, and names it once signed in`() {
+        opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, false)
+        show()
+        text(ServerSetupCopy.SIGN_IN_EMBY).performClick()
+        verify { embyVm.start() }
+        embyUi.value = EmbyViewModel.Ui(step = EmbyViewModel.Step.Code("48213"))
+        compose.waitForIdle()
+        text("48213").assertExists()
+        text(ServerSetupCopy.SKIP).assertExists()
+        embyUi.value = EmbyViewModel.Ui()
+        embySetup.value = com.aeriotv.android.core.media.emby.EmbySetup(
+            com.aeriotv.android.core.media.emby.EmbyServer("e", "Home Emby", "http://h:8096"), "u", "alex", "t", null,
+        )
+        compose.waitForIdle()
+        text(ServerSetupCopy.DONE_TITLE).assertExists()
+        text("Emby: Home Emby").assertExists()
+        verify { stepVm.findRequests("p") }
     }
 }

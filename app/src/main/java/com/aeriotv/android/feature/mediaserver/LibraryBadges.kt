@@ -17,7 +17,7 @@ import javax.inject.Inject
 object LibraryBadges {
     /** [serverOnly] is a card for the media server's own title; [linked] a playlist one it also has. */
     fun badge(serverOnly: Boolean, linked: Boolean): String =
-        SourceBadge.of(onPlex = serverOnly || linked, inPlaylist = !serverOnly)!!
+        SourceBadge.of(onServer = serverOnly || linked, inPlaylist = !serverOnly)!!
 }
 
 @HiltViewModel

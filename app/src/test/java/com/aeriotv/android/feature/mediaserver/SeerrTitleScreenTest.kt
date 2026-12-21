@@ -92,14 +92,14 @@ class SeerrTitleScreenTest {
         show()
         text("Play from Plex").performClick()
         text(PlayLabels.PLAYLIST_EPISODES).performClick()
-        text(PlayLabels.SERVER_EPISODES).performClick()
+        text(PlayLabels.serverEpisodes()).performClick()
         assertEquals(listOf("media/plex/item/5?play=true", "series_detail/77", "media/plex/item/5"), opened)
         text("Request Missing Seasons").performClick()
         verify { viewModel.request(null) }
         text("Request sent.").assertExists()
         compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Season 3"))
         text("Season 1").assertExists()
-        text(SourceBadge.PLEX).assertExists()
+        text(SourceBadge.SERVER).assertExists()
         text("Requested").assertExists()
         text("Request").performClick()
         verify { viewModel.request(listOf(3)) }

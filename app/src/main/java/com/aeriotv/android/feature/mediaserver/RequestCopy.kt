@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
+import com.aeriotv.android.core.media.state.ServerNaming
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -35,13 +37,13 @@ class RequestCopyViewModel @Inject constructor(
         val detail = repository.detail(id, kind == "m") ?: return null
         val action = TitleActions.of(false, detail.title.status, detail.title.download)
         val label = when (action) {
-            TitleAction.Request -> "Request for Plex"
-            TitleAction.Requested -> "Requested for Plex"
+            TitleAction.Request -> "Request for ${ServerNaming.requests}"
+            TitleAction.Requested -> "Requested for ${ServerNaming.requests}"
             is TitleAction.Downloading -> DownloadEta.label(action.percent, action.finishesAtMs, System.currentTimeMillis())
-                .replaceFirst("Downloading", "Downloading to Plex")
+                .replaceFirst("Downloading", "Downloading to ${ServerNaming.requests}")
             is TitleAction.Play, TitleAction.NotInLibraryYet, TitleAction.Unavailable -> return null
         }
-        // Only "Request for Plex" is something to press; the rest says where it stands.
+        // Only "Request for ${ServerNaming.requests}" is something to press; the rest says where it stands.
         return Offer(label, id, isStatus = !label.startsWith("Request for"), action = action)
     }
 

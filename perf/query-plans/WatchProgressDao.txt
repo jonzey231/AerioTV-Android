@@ -1,0 +1,25 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## WatchProgressDao.getOnceIn
+  SEARCH watch_progress USING INDEX sqlite_autoindex_watch_progress_1 (videoId=? AND profileScope=?)
+
+## WatchProgressDao.observeIn
+  SEARCH watch_progress USING INDEX sqlite_autoindex_watch_progress_1 (videoId=? AND profileScope=?)
+
+## WatchProgressDao.observeEpisodesForSeriesIn
+  SCAN watch_progress
+  USE TEMP B-TREE FOR ORDER BY
+
+## WatchProgressDao.observeRecentIn
+  SCAN watch_progress
+  USE TEMP B-TREE FOR ORDER BY
+
+## WatchProgressDao.deleteIn
+  SEARCH watch_progress USING INDEX sqlite_autoindex_watch_progress_1 (videoId=? AND profileScope=?)
+
+## WatchProgressDao.allOnceIn
+  SCAN watch_progress
+  USE TEMP B-TREE FOR ORDER BY
+
+## WatchProgressDao.deleteScope
+  SCAN watch_progress

@@ -1,0 +1,81 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## VodCatalogDao.refreshOlder
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_itemKey (playlistKey=? AND kind=? AND itemKey=?)
+
+## VodCatalogDao.count
+  SEARCH vod_title USING COVERING INDEX index_vod_title_playlistKey_kind_generation (playlistKey=? AND kind=?)
+
+## VodCatalogDao.countGeneration
+  SEARCH vod_title USING COVERING INDEX index_vod_title_playlistKey_kind_generation (playlistKey=? AND kind=? AND generation=?)
+
+## VodCatalogDao.byItemKey
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_itemKey (playlistKey=? AND kind=? AND itemKey=?)
+
+## VodCatalogDao.itemHeads
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_cleanTitle (playlistKey=? AND kind=?)
+
+## VodCatalogDao.byTmdbIds
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_tmdbId (playlistKey=? AND kind=? AND tmdbId=?)
+
+## VodCatalogDao.byNormTitlesWithoutTmdb
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_normTitle (playlistKey=? AND kind=? AND normTitle=?)
+
+## VodCatalogDao.byCleanTitles
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_cleanTitle (playlistKey=? AND kind=? AND cleanTitle=?)
+
+## VodCatalogDao.searchTitle
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_sortKey (playlistKey=? AND kind=?)
+
+## VodCatalogDao.distinctCategories
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_cleanTitle (playlistKey=? AND kind=?)
+  USE TEMP B-TREE FOR DISTINCT
+
+## VodCatalogDao.artPage
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_cleanTitle (playlistKey=? AND kind=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+## VodCatalogDao.deleteOlderGenerations
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_generation (playlistKey=? AND kind=? AND generation<?)
+
+## VodCatalogDao.deleteKind
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_cleanTitle (playlistKey=? AND kind=?)
+
+## VodCatalogDao.knownPlaylistKeys
+  SCAN vod_sweep_state USING COVERING INDEX sqlite_autoindex_vod_sweep_state_1
+
+## VodCatalogDao.titlePlaylistKeys
+  SCAN vod_title USING COVERING INDEX index_vod_title_playlistKey_kind_cleanTitle
+
+## VodCatalogDao.deleteTitlesFor
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_cleanTitle (playlistKey=?)
+
+## VodCatalogDao.deleteStateFor
+  SEARCH vod_sweep_state USING INDEX sqlite_autoindex_vod_sweep_state_1 (playlistKey=?)
+
+## VodCatalogDao.deleteLanesFor
+  SEARCH vod_sweep_lane USING INDEX sqlite_autoindex_vod_sweep_lane_1 (playlistKey=?)
+
+## VodCatalogDao.rekeyTitles
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_cleanTitle (playlistKey=?)
+
+## VodCatalogDao.rekeyStates
+  SEARCH vod_sweep_state USING INDEX sqlite_autoindex_vod_sweep_state_1 (playlistKey=?)
+
+## VodCatalogDao.rekeyLanes
+  SEARCH vod_sweep_lane USING INDEX sqlite_autoindex_vod_sweep_lane_1 (playlistKey=?)
+
+## VodCatalogDao.newestCompletion
+  SEARCH vod_sweep_state USING INDEX sqlite_autoindex_vod_sweep_state_1 (playlistKey=?)
+
+## VodCatalogDao.state
+  SEARCH vod_sweep_state USING INDEX sqlite_autoindex_vod_sweep_state_1 (playlistKey=? AND kind=?)
+
+## VodCatalogDao.lanes
+  SEARCH vod_sweep_lane USING INDEX sqlite_autoindex_vod_sweep_lane_1 (playlistKey=? AND kind=?)
+
+## VodCatalogDao.deleteLanes
+  SEARCH vod_sweep_lane USING INDEX sqlite_autoindex_vod_sweep_lane_1 (playlistKey=? AND kind=?)
+
+## VodCatalogDao.deleteLane
+  SEARCH vod_sweep_lane USING INDEX sqlite_autoindex_vod_sweep_lane_1 (playlistKey=? AND kind=? AND lane=?)

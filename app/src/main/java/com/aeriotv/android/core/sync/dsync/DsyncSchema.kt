@@ -51,6 +51,13 @@ enum class DsyncKey(
     RecProgress("recProgress", SyncCategory.WatchProgress),
     /** Plex and Seerr setup, plus each profile's own Plex sign-in: see [com.aeriotv.android.core.media.share.SharedSetup]. */
     MediaServers("mediaServers", null),
+    /**
+     * Sign-ins to media servers other than Plex (today Emby's), one part each: see
+     * [com.aeriotv.android.core.media.share.EmbyAccountPart]. A category of its own, so an app that
+     * predates it never applies it or copies it into its shared setup or Drive. Such an app may still
+     * keep it unsealed in its raw copy of the whole bucket. Sealed at rest here like [MediaServers].
+     */
+    MediaServerAccounts("mediaServerAccounts", null),
     ;
 
     val wire: String get() = PREFIX + suffix
@@ -881,7 +888,7 @@ object DsyncGate {
     /** Keys merged row by row with the server copy when this device has an unsent change. */
     val ROW_MERGE_KEYS = setOf(
         DsyncKey.Favorites, DsyncKey.Recents, DsyncKey.Progress, DsyncKey.Collections, DsyncKey.Reminders, DsyncKey.RecProgress,
-        DsyncKey.MediaServers,
+        DsyncKey.MediaServers, DsyncKey.MediaServerAccounts,
     )
 
     /** Reminders union by identity (channelId, start); local row first. */
@@ -1125,7 +1132,7 @@ object DsyncCoexistence {
      * (DriveFileMappingTest), never falls through to a default.
      */
     fun driveFileFor(key: DsyncKey): SyncCategory? = when (key) {
-        DsyncKey.Profiles, DsyncKey.TmdbKey, DsyncKey.MediaServers -> null
+        DsyncKey.Profiles, DsyncKey.TmdbKey, DsyncKey.MediaServers, DsyncKey.MediaServerAccounts -> null
         DsyncKey.RemoteMap, DsyncKey.RadioDefault -> SyncCategory.Preferences
         // Recording rows already ride the Drive Watch Progress file.
         DsyncKey.RecProgress -> SyncCategory.WatchProgress

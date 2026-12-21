@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
+import com.aeriotv.android.core.media.state.ServerNaming
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,7 +102,7 @@ fun SeerrTitleScreen(onOpen: (String) -> Unit, viewModel: SeerrTitleViewModel = 
                 DetailAction(PlayLabels.PLAYLIST_EPISODES, DetailIcon.EPISODES, tvRow = true) { onOpen(route) }
             },
             state.serverRoute?.takeIf { !title.isMovie }?.let { route ->
-                DetailAction(PlayLabels.SERVER_EPISODES, DetailIcon.EPISODES, tvRow = true) { onOpen(route) }
+                DetailAction(PlayLabels.serverEpisodes(), DetailIcon.EPISODES, tvRow = true) { onOpen(route) }
             },
             if (arrived) DetailAction("Remove from Ready to Watch", DetailIcon.REMOVE) { viewModel.dismissArrival() } else null,
             if (clearable) DetailAction("Remove from My Requests", DetailIcon.REMOVE) { viewModel.dismissArrival() } else null,
@@ -157,8 +159,8 @@ private fun statusLabel(action: TitleAction): String? = when (action) {
     TitleAction.Request -> "Nothing Left to Request"
     TitleAction.Requested -> "Requested"
     is TitleAction.Downloading -> DownloadEta.label(action.percent, action.finishesAtMs, System.currentTimeMillis())
-    TitleAction.NotInLibraryYet -> "Not in Plex Yet"
+    TitleAction.NotInLibraryYet -> "Not in ${ServerNaming.requests} Yet"
     TitleAction.Unavailable -> "Not Available"
 }
 
-private fun seasonLabel(season: SeerrSeason): String = if (season.available) SourceBadge.PLEX else "Requested"
+private fun seasonLabel(season: SeerrSeason): String = if (season.available) SourceBadge.SERVER else "Requested"

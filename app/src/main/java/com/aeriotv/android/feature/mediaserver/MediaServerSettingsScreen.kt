@@ -59,6 +59,8 @@ fun MediaServerSettingsScreen(
     val perProfile by viewModel.perProfile.collectAsStateWithLifecycle()
     val hasOtherProfiles by viewModel.hasOtherProfiles.collectAsStateWithLifecycle()
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val emby: EmbyViewModel = hiltViewModel()
+    val embySetup by emby.setup.collectAsStateWithLifecycle()
     val openLibrary = LocalOpenServerLibrary.current
     val server = setup?.server
 
@@ -203,7 +205,9 @@ fun MediaServerSettingsScreen(
                         }
                     }
 
-                    if (server != null) {
+                    item("emby") { EmbySettingsSection(emby) }
+
+                    if (server != null || embySetup != null) {
                         item("seerr") { SeerrSettingsSection() }
                     }
 
@@ -211,14 +215,10 @@ fun MediaServerSettingsScreen(
                         item("profiles") {
                             SettingsSection(
                                 header = "Profiles",
-                                footer = if (perProfile) {
-                                    "Each profile signs in to Plex on its own, with its own watch history."
-                                } else {
-                                    "All profiles use the same Plex sign-in."
-                                },
+                                footer = ProfileAccountsText.note(perProfile, emby = embySetup != null),
                             ) {
                                 SettingsToggleRow(
-                                    title = "Separate Plex account for each profile",
+                                    title = ProfileAccountsText.title(emby = embySetup != null),
                                     checked = perProfile,
                                     onCheckedChange = viewModel::setPerProfile,
                                 )

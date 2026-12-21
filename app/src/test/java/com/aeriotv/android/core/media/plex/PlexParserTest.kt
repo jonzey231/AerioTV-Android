@@ -41,7 +41,7 @@ class PlexParserTest {
             {"key":"1","type":"movie","title":"Films"},
             {"key":"2","type":"artist","title":"Music"},
             {"key":"3","type":"show","title":"Series"}]}}"""
-        assertEquals(listOf("1", "3"), PlexParser.libraries(body).map { it.key })
+        assertEquals(listOf("1", "3"), PlexParser.libraries(body)!!.map { it.key })
     }
 
     @Test

@@ -1,6 +1,9 @@
 package com.aeriotv.android.core.sync.dsync
 
+import com.aeriotv.android.core.media.share.EmbyAccountPart
 import com.aeriotv.android.core.media.share.PlexAccountPart
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -18,40 +21,76 @@ import kotlinx.serialization.json.JsonPrimitive
  * empty key to the server. Pure, so the unit test pins it.
  */
 object DsyncAtRest {
-    /** The categories that carry a secret: the tmdbKey's key and a profile's Plex token. */
-    val SECRET = setOf(DsyncKey.TmdbKey, DsyncKey.MediaServers)
+    /** The categories that carry a secret: the tmdbKey's key and a profile's Plex and Emby sign-ins. */
+    val SECRET = setOf(DsyncKey.TmdbKey, DsyncKey.MediaServers, DsyncKey.MediaServerAccounts)
 
     private const val API_KEY = "apiKey"
     private const val DATA = "data"
 
     /** The tmdbKey data with its key sealed; null when it cannot be. No key or "" is nothing secret. */
     fun sealData(data: JsonObject, seal: (String) -> String?, key: DsyncKey = DsyncKey.TmdbKey): JsonObject? =
-        mapSecret(data, seal, key)
+        mapSecret(data, seal, key, opening = false)
 
     /** The tmdbKey data with its key opened; null when it cannot be. A plain value (an older build's) reads as is. */
     fun openData(data: JsonObject, open: (String) -> String?, key: DsyncKey = DsyncKey.TmdbKey): JsonObject? =
-        mapSecret(data, open, key)
+        mapSecret(data, open, key, opening = true)
 
     /** A tmdbKey category sub-object ({updatedAt, deviceId, data}) with its key sealed, or null. */
     fun sealCategory(sub: JsonObject, seal: (String) -> String?, key: DsyncKey = DsyncKey.TmdbKey): JsonObject? =
-        mapData(sub, seal, key)
+        mapData(sub, seal, key, opening = false)
 
     /** A tmdbKey category sub-object with its key opened, or null. */
     fun openCategory(sub: JsonObject, open: (String) -> String?, key: DsyncKey = DsyncKey.TmdbKey): JsonObject? =
-        mapData(sub, open, key)
+        mapData(sub, open, key, opening = true)
 
     /** A whole saved bucket with the tmdbKey category's key sealed; the category is left out when it cannot be. */
-    fun sealBucket(raw: JsonObject, seal: (String) -> String?): JsonObject = mapBucket(raw, seal)
+    fun sealBucket(raw: JsonObject, seal: (String) -> String?): JsonObject = mapBucket(raw, seal, opening = false)
 
     /** A whole saved bucket with the tmdbKey category's key opened; the category is left out when it cannot be. */
-    fun openBucket(raw: JsonObject, open: (String) -> String?): JsonObject = mapBucket(raw, open)
+    fun openBucket(raw: JsonObject, open: (String) -> String?): JsonObject = mapBucket(raw, open, opening = true)
 
-    private fun mapSecret(data: JsonObject, f: (String) -> String?, key: DsyncKey): JsonObject? {
-        if (key != DsyncKey.MediaServers) return mapField(data, API_KEY, f)
-        val part = data[PlexAccountPart.PART] as? JsonObject ?: return data
-        val mapped = mapField(part, PlexAccountPart.TOKEN, f) ?: return null
-        return JsonObject(LinkedHashMap(data).apply { put(PlexAccountPart.PART, mapped) })
+    private fun mapSecret(data: JsonObject, f: (String) -> String?, key: DsyncKey, opening: Boolean): JsonObject? {
+        if (key != DsyncKey.MediaServers && key != DsyncKey.MediaServerAccounts) return mapField(data, API_KEY, f)
+        if (key == DsyncKey.MediaServerAccounts) return mapAccounts(data, f, opening)
+        var out = data
+        for ((partName, fields) in MEDIA_SECRETS) {
+            var part = out[partName] as? JsonObject ?: continue
+            for (field in fields) part = mapField(part, field, f) ?: return null
+            out = JsonObject(LinkedHashMap(out).apply { put(partName, part) })
+        }
+        return out
     }
+
+    /**
+     * Every part of this category is a sign-in, so one from a server this version does not know is
+     * sealed whole: which of its fields are secret cannot be told. Opening opens every field of every
+     * part, so a copy sealed whole still reads once an update knows the part.
+     */
+    private fun mapAccounts(data: JsonObject, f: (String) -> String?, opening: Boolean): JsonObject? {
+        val known = MEDIA_SECRETS.toMap()
+        return JsonObject(
+            data.mapValues { (name, part) ->
+                val fields = known[name]
+                if (opening || fields == null || part !is JsonObject) {
+                    mapStrings(part, f) ?: return null
+                } else {
+                    fields.fold(part) { p, field -> mapField(p, field, f) ?: return null }
+                }
+            },
+        )
+    }
+
+    private fun mapStrings(e: JsonElement, f: (String) -> String?): JsonElement? = when (e) {
+        is JsonObject -> JsonObject(e.mapValues { mapStrings(it.value, f) ?: return null })
+        is JsonArray -> JsonArray(e.map { mapStrings(it, f) ?: return null })
+        is JsonPrimitive -> if (e.isString && e.content.isNotEmpty()) f(e.content)?.let(::JsonPrimitive) else e
+    }
+
+    /** Each media server sign-in part and its fields that are secret. The Emby address is too. */
+    private val MEDIA_SECRETS = listOf(
+        PlexAccountPart.PART to listOf(PlexAccountPart.TOKEN),
+        EmbyAccountPart.PART to listOf(EmbyAccountPart.TOKEN, "address", EmbyAccountPart.SEERR_SESSION),
+    )
 
     private fun mapField(data: JsonObject, name: String, f: (String) -> String?): JsonObject? {
         val v = (data[name] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return data
@@ -60,18 +99,18 @@ object DsyncAtRest {
         return JsonObject(LinkedHashMap(data).apply { put(name, JsonPrimitive(out)) })
     }
 
-    private fun mapData(sub: JsonObject, f: (String) -> String?, key: DsyncKey): JsonObject? {
+    private fun mapData(sub: JsonObject, f: (String) -> String?, key: DsyncKey, opening: Boolean): JsonObject? {
         val data = sub[DATA] as? JsonObject ?: return sub
-        val mapped = mapSecret(data, f, key) ?: return null
+        val mapped = mapSecret(data, f, key, opening) ?: return null
         return JsonObject(LinkedHashMap(sub).apply { put(DATA, mapped) })
     }
 
-    private fun mapBucket(raw: JsonObject, f: (String) -> String?): JsonObject {
+    private fun mapBucket(raw: JsonObject, f: (String) -> String?, opening: Boolean): JsonObject {
         val cats = raw[DsyncV2.CATEGORIES] as? JsonObject ?: return raw
         val newCats = LinkedHashMap(cats)
         for (key in SECRET) {
             val sub = cats[key.suffix] as? JsonObject ?: continue
-            val mapped = mapData(sub, f, key)
+            val mapped = mapData(sub, f, key, opening)
             if (mapped == null) newCats.remove(key.suffix) else newCats[key.suffix] = mapped
         }
         return JsonObject(LinkedHashMap(raw).apply { put(DsyncV2.CATEGORIES, JsonObject(newCats)) })

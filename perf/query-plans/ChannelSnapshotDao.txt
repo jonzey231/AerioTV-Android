@@ -1,0 +1,31 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## ChannelSnapshotDao.forPlaylistKey
+  SEARCH channel_snapshot USING INDEX index_channel_snapshot_playlistId (playlistId=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+## ChannelSnapshotDao.newestFetchedAtKey
+  SEARCH channel_snapshot USING INDEX index_channel_snapshot_playlistId (playlistId=?)
+
+## ChannelSnapshotDao.maxCatchupDaysKey
+  SEARCH channel_snapshot USING INDEX index_channel_snapshot_playlistId (playlistId=?)
+
+## ChannelSnapshotDao.distinctGroupTitlesKey
+  SEARCH channel_snapshot USING INDEX index_channel_snapshot_playlistId (playlistId=?)
+  USE TEMP B-TREE FOR DISTINCT
+  USE TEMP B-TREE FOR ORDER BY
+
+## ChannelSnapshotDao.setRadioKey
+  SEARCH channel_snapshot USING INDEX index_channel_snapshot_playlistId (playlistId=?)
+
+## ChannelSnapshotDao.deleteForPlaylistKey
+  SEARCH channel_snapshot USING INDEX index_channel_snapshot_playlistId (playlistId=?)
+
+## ChannelSnapshotDao.maxCatchupDaysAllProfiles
+  SEARCH channel_snapshot
+
+## ChannelSnapshotDao.forPlaylistAllProfiles
+  SCAN channel_snapshot
+
+## ChannelSnapshotDao.deleteAllProfilesForPlaylist
+  SCAN channel_snapshot

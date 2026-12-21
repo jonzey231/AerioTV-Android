@@ -33,7 +33,7 @@ sealed interface RequestFind {
 /** The step's words, shared by phone and TV. */
 object ServerSetupCopy {
     const val TITLE = "Movies and TV from your own servers"
-    const val BODY = "Sign in to Plex to watch your own libraries next to your playlist, and to request " +
+    const val BODY = "Sign in to Plex or Emby to watch your own libraries next to your playlist, and to request " +
         "movies and shows. You can do this later in Settings."
     const val FINISH_TITLE = "Sign in to finish"
     fun finishBody(serverName: String?): String =
@@ -41,6 +41,7 @@ object ServerSetupCopy {
         else "Your home uses Plex on $serverName. Sign in to finish setting up this device."
 
     const val SIGN_IN = "Sign In to Plex"
+    const val SIGN_IN_EMBY = "Sign In to Emby"
     const val SKIP = "Skip for Now"
     const val CANCEL = "Cancel"
     const val CODE_HINT = "On any device, go to plex.tv/link and enter this code."

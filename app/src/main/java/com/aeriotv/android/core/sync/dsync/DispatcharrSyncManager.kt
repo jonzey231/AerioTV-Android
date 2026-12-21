@@ -1020,7 +1020,7 @@ class DispatcharrSyncManager @Inject constructor(
         // Per-item choices (Sync Categories): data keys follow their item's
         // on/off; `settings` is gated per name by scope (lanes), so it is
         // always considered and an all-Off device simply writes nothing.
-        if (key == DsyncKey.Settings || key == DsyncKey.MediaServers) return true
+        if (key == DsyncKey.Settings || key == DsyncKey.MediaServers || key == DsyncKey.MediaServerAccounts) return true
         val item = com.aeriotv.android.core.sync.SyncItemCatalog.itemForDsync(key.suffix)
         val on = item == null || prefs.syncScopesOnce()[item.id] != com.aeriotv.android.core.sync.SyncScope.Off
         if (!on) return false
@@ -2106,6 +2106,7 @@ class DispatcharrSyncManager @Inject constructor(
         DsyncKey.Profiles -> combine(profileStore.profiles, pinStore.changes) { p, v -> p.map { listOf(it.username, it.displayName) } to v }
         DsyncKey.TmdbKey -> tmdbEdits()
         DsyncKey.MediaServers -> mediaShare.get().syncSource
+        DsyncKey.MediaServerAccounts -> mediaShare.get().accountsSource
         DsyncKey.RecProgress -> watchProgressDao.observeRecent(1000).map { rows ->
             rows.filter { it.vodType == "recording" }.map { listOf(it.videoId, it.positionMs, it.updatedAt, it.isFinished) }
         }
@@ -2404,6 +2405,7 @@ class DispatcharrSyncManager @Inject constructor(
         // Each profile's own Plex sign-in; the default profile's also carries the shared setup.
         // With nothing set up and nothing on the server, nothing is written.
         DsyncKey.MediaServers -> mediaShare.get().outgoing(base, isBase(s))
+        DsyncKey.MediaServerAccounts -> mediaShare.get().accountsOutgoing(base, isBase(s))
         DsyncKey.TmdbKey -> {
             // A device with no key never starts the category: a fresh "" would
             // read as a clear newer than every other device's key.
@@ -2885,6 +2887,8 @@ class DispatcharrSyncManager @Inject constructor(
     private suspend fun mergedEnvelope(s: Session, key: DsyncKey, env: DsyncEnvelope): DsyncEnvelope? = when (key) {
         DsyncKey.MediaServers ->
             env.copy(data = mediaShare.get().outgoing(env.data, isBase(s)) ?: env.data)
+        DsyncKey.MediaServerAccounts ->
+            env.copy(data = mediaShare.get().accountsOutgoing(env.data, isBase(s)) ?: env.data)
         DsyncKey.Favorites -> {
             val m = channelMap(s)
             if (m.toInt.isEmpty()) null else {
@@ -3036,9 +3040,19 @@ class DispatcharrSyncManager @Inject constructor(
                 prefs.setRadioModeByDefaultIn(on, s.token)
             }
             DsyncKey.MediaServers -> {
-                // Applying is not a change made here. A newer change held here is sent back.
+                // Applying is not a change made here. A newer change held here is sent back. Taking a
+                // sign-in can move the other media server category too, which is not a change either.
                 s.suppressUntil[key] = System.currentTimeMillis() + SUPPRESS_MS
+                s.suppressUntil[DsyncKey.MediaServerAccounts] = System.currentTimeMillis() + SUPPRESS_MS
                 if (mediaShare.get().receiveSync(d, isBase(s))) {
+                    setDirty(s, key, true)
+                    schedule(s, key, 0L)
+                }
+            }
+            DsyncKey.MediaServerAccounts -> {
+                s.suppressUntil[key] = System.currentTimeMillis() + SUPPRESS_MS
+                s.suppressUntil[DsyncKey.MediaServers] = System.currentTimeMillis() + SUPPRESS_MS
+                if (mediaShare.get().receiveAccounts(d, isBase(s))) {
                     setDirty(s, key, true)
                     schedule(s, key, 0L)
                 }

@@ -46,7 +46,7 @@ class SeerrTitleViewModelTest {
     private val all = MutableStateFlow<List<OpenRequest>>(emptyList())
     private val repository = mockk<SeerrRepository>(relaxed = true)
     private val library = mockk<MediaServerLibrary>(relaxed = true) {
-        coEvery { copiesOf(any(), any(), any(), any()) } returns MediaServerLibrary.Copies(null, null)
+        coEvery { copiesOf(any(), any(), any(), any()) } returns MediaServerLibrary.Copies(null, emptyList())
     }
     private val requests = mockk<RequestRepository> {
         every { board } returns this@SeerrTitleViewModelTest.board
@@ -82,7 +82,7 @@ class SeerrTitleViewModelTest {
     @Test
     fun `a movie only the playlist has can still be requested and links to the playlist page`() = runTest(main.dispatcher) {
         coEvery { repository.detail(42, true) } returns movie
-        coEvery { library.copiesOf("m", 42, "Heat", 2020) } returns MediaServerLibrary.Copies("uuid-1", null)
+        coEvery { library.copiesOf("m", 42, "Heat", 2020) } returns MediaServerLibrary.Copies("uuid-1", emptyList())
         val vm = viewModel(movie = true)
         advanceUntilIdle()
         val s = vm.state.value
@@ -95,7 +95,7 @@ class SeerrTitleViewModelTest {
     @Test
     fun `the server's own copy turns the page into Play with its route`() = runTest(main.dispatcher) {
         coEvery { repository.detail(42, false) } returns show
-        coEvery { library.copiesOf("s", 42, "Lost", 2020) } returns MediaServerLibrary.Copies("77", "srv/9")
+        coEvery { library.copiesOf("s", 42, "Lost", 2020) } returns MediaServerLibrary.Copies("77", listOf("srv/9"))
         val vm = viewModel(movie = false)
         advanceUntilIdle()
         val s = vm.state.value

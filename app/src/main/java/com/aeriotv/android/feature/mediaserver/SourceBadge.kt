@@ -1,16 +1,21 @@
 package com.aeriotv.android.feature.mediaserver
 
-/** The badge for where a title can be played from, the same wording on every screen. */
+import com.aeriotv.android.core.media.state.ServerNaming
+
+/**
+ * The badge for where a title can be played from, the same wording on every screen. It names the
+ * media server ("On Plex", "On Emby"), or "On Media Server" when several are set up.
+ */
 object SourceBadge {
-    const val PLEX = "On Plex"
-    const val PART_PLEX = "Partly on Plex"
+    val SERVER: String get() = "On ${ServerNaming.name}"
+    val PART_SERVER: String get() = "Partly on ${ServerNaming.name}"
     const val PLAYLIST = "In Playlist"
-    const val BOTH = "Plex + Playlist"
+    val BOTH: String get() = "${ServerNaming.name} + Playlist"
 
     /** Null when it can be played from neither. */
-    fun of(onPlex: Boolean, inPlaylist: Boolean): String? = when {
-        onPlex && inPlaylist -> BOTH
-        onPlex -> PLEX
+    fun of(onServer: Boolean, inPlaylist: Boolean): String? = when {
+        onServer && inPlaylist -> BOTH
+        onServer -> SERVER
         inPlaylist -> PLAYLIST
         else -> null
     }

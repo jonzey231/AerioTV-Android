@@ -20,6 +20,7 @@ AREAS = {
          "com/aeriotv/android/core/media/requests", "com/aeriotv/android/core/media/server"],
         95.0,
     ),
+    "Emby client, parser, rules": (["com/aeriotv/android/core/media/emby"], 95.0),
     "Sync and sharing": (["com/aeriotv/android/core/media/share"], 95.0),
     "Media server core": (["com/aeriotv/android/core/media"], 90.0),
     "Media server screens' logic": (["com/aeriotv/android/feature/mediaserver"], 85.0),

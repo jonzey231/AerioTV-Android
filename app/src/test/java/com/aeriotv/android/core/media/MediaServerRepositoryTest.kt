@@ -47,9 +47,9 @@ class MediaServerRepositoryTest {
     }
 
     @Test fun noSessionWhenSignedOutOrNoServerPicked() = runBlocking {
-        assertNull(repo.session())
+        assertNull(repo.sessionForTag("plex"))
         store.signIn("acct", "n", false)
-        assertNull(repo.session())
+        assertNull(repo.sessionForTag("plex"))
         assertTrue("nothing is asked of the network", transport.calls.isEmpty())
     }
 
@@ -58,7 +58,7 @@ class MediaServerRepositoryTest {
         store.setServer(MediaTesting.server(uris = listOf(oldUri)))
         store.setLibraries(setOf("1"))
         answering(oldUri)
-        val session = repo.session()!!
+        val session = repo.sessionForTag("plex")!!
         assertEquals("srv1", session.serverId)
         assertEquals(setOf("1"), session.libraryKeys)
         assertTrue(session.serverHasPass)
@@ -69,10 +69,10 @@ class MediaServerRepositoryTest {
         store.signIn("acct", "n", false)
         store.setServer(MediaTesting.server(uris = listOf(oldUri)))
         answering(oldUri)
-        assertNotNull(repo.session())
-        assertNotNull(repo.session())
+        assertNotNull(repo.sessionForTag("plex"))
+        assertNotNull(repo.sessionForTag("plex"))
         assertEquals(1, probes(oldUri))
-        assertNotNull(repo.session(reconnect = true))
+        assertNotNull(repo.sessionForTag("plex", reconnect = true))
         assertEquals(2, probes(oldUri))
     }
 
@@ -80,9 +80,9 @@ class MediaServerRepositoryTest {
         store.signIn("acct", "n", false)
         store.setServer(MediaTesting.server(uris = listOf(oldUri)))
         answering(oldUri, newUri)
-        repo.session()
+        repo.sessionForTag("plex")
         store.setServer(MediaTesting.server(id = "srv2", uris = listOf(newUri)))
-        assertEquals("srv2", repo.session()!!.serverId)
+        assertEquals("srv2", repo.sessionForTag("plex")!!.serverId)
         assertEquals(1, probes(newUri))
     }
 
@@ -91,7 +91,7 @@ class MediaServerRepositoryTest {
         store.setServer(MediaTesting.server(uris = listOf(oldUri)))
         val moved = MediaTesting.server(uris = listOf(newUri))
         answering(newUri, resources = MediaTesting.resourcesBody(moved, MediaTesting.server(id = "other")))
-        val session = repo.session()!!
+        val session = repo.sessionForTag("plex")!!
         assertEquals("srv1", session.serverId)
         assertEquals(moved, store.plex.first()!!.server)
         assertEquals(1, resourceCalls())
@@ -103,7 +103,7 @@ class MediaServerRepositoryTest {
         val server = MediaTesting.server(uris = listOf(oldUri))
         store.setServer(server)
         answering(resources = MediaTesting.resourcesBody(MediaTesting.server(id = "other", uris = listOf(newUri))))
-        assertNull(repo.session())
+        assertNull(repo.sessionForTag("plex"))
         assertEquals("the picked server stays as it was", server, store.plex.first()!!.server)
     }
 
@@ -111,7 +111,7 @@ class MediaServerRepositoryTest {
         store.signIn("acct", "n", false)
         store.setServer(MediaTesting.server(uris = listOf(oldUri)))
         answering()
-        assertNull(repo.session())
+        assertNull(repo.sessionForTag("plex"))
         assertEquals(1, resourceCalls())
     }
 
@@ -120,7 +120,7 @@ class MediaServerRepositoryTest {
         val server = MediaTesting.server(uris = listOf(oldUri))
         store.setServer(server)
         answering(resources = MediaTesting.resourcesBody(server))
-        assertNull(repo.session())
+        assertNull(repo.sessionForTag("plex"))
         assertEquals(1, probes(oldUri))
     }
 
@@ -129,7 +129,7 @@ class MediaServerRepositoryTest {
         val server = MediaTesting.server(uris = listOf(oldUri))
         store.setServer(server)
         answering(resources = MediaTesting.resourcesBody(MediaTesting.server(uris = listOf(newUri))))
-        assertNull(repo.session())
+        assertNull(repo.sessionForTag("plex"))
         assertEquals(server, store.plex.first()!!.server)
     }
 
@@ -137,12 +137,12 @@ class MediaServerRepositoryTest {
         store.signIn("acct", "n", false)
         store.setServer(MediaTesting.server(uris = listOf(oldUri)))
         answering(oldUri)
-        repo.session()
+        repo.sessionForTag("plex")
         repo.signOut()
         assertNull(store.plex.first())
         store.signIn("acct", "n", false)
         store.setServer(MediaTesting.server(uris = listOf(oldUri)))
-        repo.session()
+        repo.sessionForTag("plex")
         assertEquals("a new sign-in connects again", 2, probes(oldUri))
     }
 
@@ -150,7 +150,7 @@ class MediaServerRepositoryTest {
         store.signIn("acct", "n", false)
         store.setServer(MediaTesting.server(uris = listOf(oldUri)))
         answering(oldUri)
-        val sessions = (1..8).map { async(kotlinx.coroutines.Dispatchers.IO) { repo.session() } }.awaitAll()
+        val sessions = (1..8).map { async(kotlinx.coroutines.Dispatchers.IO) { repo.sessionForTag("plex") } }.awaitAll()
         assertTrue(sessions.all { it?.serverId == "srv1" })
         assertEquals(1, probes(oldUri))
     }

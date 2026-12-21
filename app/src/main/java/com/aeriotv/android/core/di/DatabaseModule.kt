@@ -570,6 +570,31 @@ object DatabaseModule {
         }
     }
 
+    /**
+     * Lets more than one media server be signed in: each title row says which server it came from
+     * (every existing row is Plex's), a playlist title can link to a copy on each server, and server
+     * shows that are not small Plex numbers get stable series ids. Two indexes stop the lookups by
+     * TMDB id and from a server title to its playlist title scanning whole tables. Pure SQL so a
+     * test can replay it.
+     */
+    internal val MIGRATION_42_43_SQL = listOf(
+        "ALTER TABLE `media_server_item` ADD COLUMN `server` TEXT NOT NULL DEFAULT 'plex'",
+        "CREATE INDEX IF NOT EXISTS `index_media_server_item_kind_tmdbId` ON `media_server_item` (`kind`, `tmdbId`)",
+        "CREATE TABLE IF NOT EXISTS `media_server_link_new` (`playlistKey` TEXT NOT NULL, `kind` TEXT NOT NULL, `itemKey` TEXT NOT NULL, `ratingKey` TEXT NOT NULL, PRIMARY KEY(`playlistKey`, `kind`, `itemKey`, `ratingKey`))",
+        "INSERT OR IGNORE INTO `media_server_link_new` (`playlistKey`, `kind`, `itemKey`, `ratingKey`) SELECT `playlistKey`, `kind`, `itemKey`, `ratingKey` FROM `media_server_link`",
+        "DROP TABLE `media_server_link`",
+        "ALTER TABLE `media_server_link_new` RENAME TO `media_server_link`",
+        "CREATE INDEX IF NOT EXISTS `index_media_server_link_kind_ratingKey` ON `media_server_link` (`kind`, `ratingKey`)",
+        "CREATE TABLE IF NOT EXISTS `media_server_alias` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `ratingKey` TEXT NOT NULL)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS `index_media_server_alias_ratingKey` ON `media_server_alias` (`ratingKey`)",
+    )
+
+    internal val MIGRATION_42_43 = object : Migration(42, 43) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            MIGRATION_42_43_SQL.forEach(db::execSQL)
+        }
+    }
+
     internal val MIGRATION_37_38 = object : Migration(37, 38) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("DROP INDEX IF EXISTS `index_epg_programme_playlistId_endMillis`")
@@ -611,7 +636,7 @@ object DatabaseModule {
             // exists. Destructive fallback is scoped to ONLY pre-v10 dev builds
             // so an unmapped future migration can never silently wipe a real
             // user's saved servers and credentials in the field.
-            .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42)
+            .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43)
             .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5, 6, 7, 8, 9)
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             .build()

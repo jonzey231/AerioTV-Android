@@ -1,0 +1,49 @@
+{
+    "note": "Written by -PbenchRecord. CPU is in units of the calibration workload; alloc is bytes. See docs/Performance.md.",
+    "cases": {
+        "emby.keys.100k": {
+            "cpu": 0.1761,
+            "alloc": 41597632
+        },
+        "emby.parse.20k": {
+            "cpu": 2.6912,
+            "alloc": 163177816
+        },
+        "emby.parse.5k": {
+            "cpu": 0.6346,
+            "alloc": 40953368
+        },
+        "keys.100k": {
+            "cpu": 0.1173,
+            "alloc": 31183952
+        },
+        "match.20k": {
+            "cpu": 0.1819,
+            "alloc": 16231464
+        },
+        "match.5k": {
+            "cpu": 0.0537,
+            "alloc": 4067762
+        },
+        "refresh.20k": {
+            "cpu": 1.9504,
+            "alloc": 129547176
+        },
+        "refresh.5k": {
+            "cpu": 0.6873,
+            "alloc": 29880268
+        },
+        "refresh.emby.20k": {
+            "cpu": 3.0899,
+            "alloc": 141627160
+        },
+        "refresh.emby.5k": {
+            "cpu": 0.7915,
+            "alloc": 33043212
+        },
+        "refresh.two.20k": {
+            "cpu": 4.5982,
+            "alloc": 219857288
+        }
+    }
+}

@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
+import com.aeriotv.android.core.media.state.ServerNaming
+
 import com.aeriotv.android.core.media.requests.OpenRequest
 import com.aeriotv.android.core.media.requests.RequestState
 import com.aeriotv.android.core.media.requests.RequestedTitle
@@ -31,7 +33,7 @@ fun requestNote(request: OpenRequest): String = when (request.state) {
     RequestState.AWAITING_APPROVAL -> "Waiting for approval"
     RequestState.SEARCHING -> "Searching"
     RequestState.DOWNLOADING -> DownloadEta.label(request.percent ?: 0, request.finishesAtMs, System.currentTimeMillis())
-    RequestState.NOT_ON_SERVER_YET -> "Not in Plex yet"
+    RequestState.NOT_ON_SERVER_YET -> "Not in ${ServerNaming.requests} yet"
     RequestState.READY -> "Ready"
     RequestState.DECLINED -> "Declined"
     RequestState.FAILED -> "Failed"

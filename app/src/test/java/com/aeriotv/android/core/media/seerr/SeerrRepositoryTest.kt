@@ -96,7 +96,7 @@ class SeerrRepositoryTest {
         plex.signIn("t", "n", false)
         assertEquals(SeerrConnect.Ok, repo.connect(remote, home))
         assertEquals("$home/api/v1/auth/plex", transport.calls.first().second)
-        assertEquals(SeerrSetup(remote, nextSession, home), store.setup.first())
+        assertEquals(SeerrSetup(remote, nextSession, home, "Plex"), store.setup.first())
     }
 
     @Test fun connectFallsBackToTheRemoteAddressWhenHomeIsSilent() = runBlocking {
@@ -110,10 +110,10 @@ class SeerrRepositoryTest {
     @Test fun connectWithOnlyAHomeAddressUsesItAsTheAddress() = runBlocking {
         plex.signIn("t", "n", false)
         assertEquals(SeerrConnect.Ok, repo.connect("", home))
-        assertEquals(SeerrSetup(home, nextSession, null), store.setup.first())
+        assertEquals(SeerrSetup(home, nextSession, null, "Plex"), store.setup.first())
         // The same address typed twice keeps no second one.
         assertEquals(SeerrConnect.Ok, repo.connect(remote, "$remote/"))
-        assertEquals(SeerrSetup(remote, nextSession, null), store.setup.first())
+        assertEquals(SeerrSetup(remote, nextSession, null, "Plex"), store.setup.first())
     }
 
     @Test fun connectSaysWhyItFailed() = runBlocking {

@@ -304,7 +304,8 @@ class PlexClientCallsTest {
         assertNull(c.checkPin(PlexPin(1, "C")))
         assertNull(c.account("acct"))
         assertEquals(emptyList<PlexServer>(), c.servers("acct"))
-        assertEquals(emptyList<ServerLibrary>(), c.libraries(link, "srv"))
+        // A portal page is no answer, not a server with no libraries (as on every server type).
+        assertNull(c.libraries(link, "srv"))
         assertNull(c.libraryPage(link, "srv", "1", 0, 50))
         assertNull(c.onDeck(link, "srv"))
         assertNull(c.introMarker(link, "srv", "1"))

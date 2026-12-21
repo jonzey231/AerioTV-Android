@@ -55,6 +55,8 @@ class MediaServerMigrationTest {
         db.openHelper.writableDatabase.apply {
             execSQL("DROP TABLE media_server_item")
             execSQL("DROP TABLE media_server_link")
+            // Added later, by 42 to 43.
+            execSQL("DROP TABLE media_server_alias")
             version = 41
         }
         db.close()
@@ -68,17 +70,18 @@ class MediaServerMigrationTest {
     @Test
     fun `upgrading from 41 adds both tables in the shape Room expects and keeps the catalog`() = runTest {
         makeVersion41()
-        val db = build(DatabaseModule.MIGRATION_41_42)
+        // Through 42 to today's version: the steps after 41 run in turn.
+        val db = build(DatabaseModule.MIGRATION_41_42, DatabaseModule.MIGRATION_42_43)
         // Opening runs the migration and Room's own check of the new tables against the entities.
-        assertEquals(42, db.openHelper.readableDatabase.version)
+        assertEquals(43, db.openHelper.readableDatabase.version)
         assertTrue(tables(db).containsAll(setOf("media_server_item", "media_server_link", "vod_title")))
         assertEquals("Heat", db.vodCatalogDao().byItemKey("p1", "m", "uuid-1")?.title)
 
         val dao = db.mediaServerDao()
         dao.insertItems(listOf(MediaServerItemEntity("r1", "m", "Heat", 1995, "949", null, 1, 0, 0, 0)))
         dao.insertLinks(listOf(MediaServerLinkEntity("p1", "m", "uuid-1", "r1")))
-        assertEquals("r1", dao.linkedRatingKey("p1", "m", "uuid-1"))
-        assertEquals("r1", dao.serverRatingKeyByTmdb("m", "949"))
+        assertEquals("r1", dao.linkedRatingKeys("p1", "m", "uuid-1").firstOrNull())
+        assertEquals("r1", dao.serverRatingKeysByTmdb("m", "949").firstOrNull())
         db.close()
     }
 

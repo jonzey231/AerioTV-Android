@@ -35,7 +35,11 @@ class SyncSettingsViewModel @Inject constructor(
     playlistDao: com.aeriotv.android.core.data.db.dao.PlaylistDao,
     private val providersStore: com.aeriotv.android.core.sync.SyncProvidersStore,
     private val setupSource: com.aeriotv.android.core.sync.SetupSourceCoordinator,
+    mediaServers: com.aeriotv.android.core.media.MediaServerRepository,
 ) : ViewModel() {
+
+    /** Emby is signed in on this device: its sign-in syncs too, so the note names both. */
+    val embyConnected = mediaServers.setups.map { all -> all.any { it.kind == com.aeriotv.android.core.media.server.ServerKind.EMBY } }
 
     // ---- Rule 4: choosing a source when both hold data ----
 

@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
+import com.aeriotv.android.core.media.testing.MediaTesting
+
 import com.aeriotv.android.core.media.MediaServerLibrary
 import com.aeriotv.android.core.media.MediaServerRepository
 import com.aeriotv.android.core.media.MediaServerStore
@@ -88,7 +90,7 @@ class MediaServerViewModelTest {
         every { session.route } returns route
         every { session.serverHasPass } returns pass
         coEvery { session.libraries() } returns libs
-        coEvery { repository.session(any()) } returns session
+        MediaTesting.stubSessions(repository) { session }
     }
 
     private fun signedIn(server: PlexServer? = this.server, keys: Set<String>? = null) {
@@ -113,7 +115,7 @@ class MediaServerViewModelTest {
         advanceUntilIdle()
         assertEquals(3, checks)
         coVerify { store.signIn("acct", "Nick", true) }
-        coVerify { share.applyWaiting() }
+        coVerify { share.applyWaiting(com.aeriotv.android.core.media.server.ServerKind.PLEX) }
         coVerify { store.setServer(server) }
         coVerify { share.plexChanged() }
         val ui = vm.ui.value
@@ -133,7 +135,7 @@ class MediaServerViewModelTest {
         coEvery { client.checkPin(any()) } returns "acct"
         coEvery { client.account("acct") } returns PlexAccount("Nick", false)
         // Another device's setup lands with the sign-in.
-        coEvery { share.applyWaiting() } coAnswers { plex.value = plex.value?.copy(server = server) }
+        coEvery { share.applyWaiting(any()) } coAnswers { plex.value = plex.value?.copy(server = server) }
 
         val vm = viewModel()
         vm.signIn()
@@ -258,14 +260,14 @@ class MediaServerViewModelTest {
 
     @Test
     fun `refresh without a reachable server says so and drops the route`() = runTest(main.dispatcher) {
-        coEvery { repository.session(any()) } returns null
+        MediaTesting.stubSessions(repository) { null }
         val vm = viewModel()
         vm.refresh()
         advanceUntilIdle()
         assertEquals("The server cannot be reached right now.", vm.ui.value.error)
         assertNull(vm.ui.value.route)
         assertFalse(vm.ui.value.busy)
-        coVerify { repository.session(reconnect = true) }
+        coVerify { repository.sessionForTag("plex", reconnect = true) }
     }
 
     @Test
@@ -336,6 +338,21 @@ class MediaServerViewModelTest {
         coVerify { repository.signOut() }
         coVerify { library.clear() }
         assertEquals(MediaServerUiState(), vm.ui.value)
+    }
+
+    @Test
+    fun `sign out keeps a request server signed in with Emby`() = runTest(main.dispatcher) {
+        signedIn()
+        seerrSetup.value = SeerrSetup("http://seerr", "s", serverKind = "Emby")
+        val vm = viewModel()
+        backgroundScope.launch { vm.setup.collect {} }
+        runCurrent()
+        vm.signOut()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { share.seerrRemoved() }
+        coVerify(exactly = 0) { seerr.disconnect() }
+        coVerify { share.plexRemoved() }
+        coVerify { repository.signOut() }
     }
 
     @Test

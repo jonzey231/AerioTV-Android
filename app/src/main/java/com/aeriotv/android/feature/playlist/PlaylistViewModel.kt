@@ -825,7 +825,11 @@ class PlaylistViewModel @Inject constructor(
     }
 
     private fun bootstrap() {
-        viewModelScope.launch {
+        // Posted, not immediate: this runs from init, before the properties declared below it
+        // exist. A withContext that finishes before it suspends would otherwise carry on inside
+        // the constructor and reach them null (cold-start NPE in trackPlaylistTask, seen on
+        // API 34 emulators).
+        viewModelScope.launch(Dispatchers.Main) {
             // Reclaim download temps orphaned by a process death mid fetch,
             // before anything else. Cheap (one cacheDir listing) and it is the
             // only thing that recovers space a force-stopped download leaves

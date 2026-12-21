@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The fake servers listen on this device's loopback for the app under test. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries>
+        <package android:name="com.aeriotv.android" />
+    </queries>
+    <application android:usesCleartextTraffic="true" />
+</manifest>

@@ -13,7 +13,7 @@ class PlaylistMarksTest {
 
     @Test fun whatTheLibraryHasOpensItsOwnPageAndOnlyPlaylistCopiesAreMarked() {
         val row = DiscoverRow("Trending", listOf(title(1), title(2), title(3, SeerrStatus.AVAILABLE)), mapOf(1 to "Request", 3 to "On Plex"))
-        val marked = PlaylistMarks.apply(row, mapOf(1 to Copies("11", null), 2 to Copies(null, null), 3 to Copies("33", "k")))
+        val marked = PlaylistMarks.apply(row, mapOf(1 to Copies("11", emptyList()), 2 to Copies(null, emptyList()), 3 to Copies("33", listOf("k"))))
         assertEquals(mapOf(1 to "In Playlist", 3 to "Plex + Playlist"), marked.notes)
         assertEquals("series_detail/11", marked.routes[1])
         assertNull(marked.routes[2])

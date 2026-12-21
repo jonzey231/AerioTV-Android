@@ -25,7 +25,10 @@ import com.aeriotv.android.ui.settings.SettingsTextField
 import com.aeriotv.android.ui.settings.SettingsToggleRow
 import com.aeriotv.android.ui.settings.rememberIsTvDevice
 
-/** The Seerr block on the Media Server Integration page. Shown once Plex is signed in. */
+/**
+ * The Seerr block on the Media Server Integration page. Shown once Plex or Emby is signed in; with
+ * Emby and no Plex it signs in with the Emby account, asking for its password each time.
+ */
 @Composable
 fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
     val setup by viewModel.setup.collectAsStateWithLifecycle()
@@ -33,6 +36,9 @@ fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
     val notify by viewModel.notify.collectAsStateWithLifecycle()
     var address by rememberSaveable { mutableStateOf("") }
     var localAddress by rememberSaveable { mutableStateOf("") }
+    val viaEmby by viewModel.viaEmby.collectAsStateWithLifecycle()
+    // Held only while on screen; never saved or logged.
+    var password by remember { mutableStateOf("") }
     val connected = setup != null
     // TV: connecting or disconnecting replaces the row that had focus; follow to its replacement.
     val isTv = rememberIsTvDevice()
@@ -48,7 +54,11 @@ fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
 
     SettingsSection(
         header = "Seerr",
-        footer = ui.error ?: if (connected) null else "Find and request movies and shows. Signs in with your Plex account. At home, the home network address is tried first.",
+        footer = ui.error ?: when {
+            connected -> null
+            viaEmby -> "Find and request movies and shows. Signs in with your Emby account; asks for its password once and never keeps it. At home, the home network address is tried first."
+            else -> "Find and request movies and shows. Signs in with your Plex account. At home, the home network address is tried first."
+        },
     ) {
         if (connected) {
             SettingsInfoRow(label = "Status", value = if (setup?.session != null) "Connected" else "Sign-in needed")
@@ -58,6 +68,15 @@ fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
                 onCheckedChange = viewModel::setNotify,
                 subtitle = "Says so when something you requested arrives.",
             )
+            if (viaEmby && setup?.session == null) {
+                EmbyPassword(password) { password = it }
+                SettingsActionRow(
+                    label = "Sign In with Emby",
+                    leadingIcon = Icons.AutoMirrored.Filled.Login,
+                    onClick = { viewModel.renewWithEmby(password).also { password = "" } },
+                    running = ui.busy,
+                )
+            }
             SettingsActionRow(
                 label = "Disconnect",
                 leadingIcon = Icons.AutoMirrored.Filled.Logout,
@@ -83,16 +102,34 @@ fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
                 placeholder = "http://192.168.1.10:5055",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            if (viaEmby) EmbyPassword(password) { password = it }
             SettingsActionRow(
-                label = "Connect",
+                label = if (viaEmby) "Sign In with Emby" else "Connect",
                 leadingIcon = Icons.AutoMirrored.Filled.Login,
                 onClick = {
                     following = true
-                    viewModel.connect(address, localAddress)
+                    if (viaEmby) {
+                        viewModel.connectWithEmby(address, localAddress, password)
+                        password = ""
+                    } else {
+                        viewModel.connect(address, localAddress)
+                    }
                 },
                 running = ui.busy,
                 modifier = Modifier.focusRequester(connectRow),
             )
         }
     }
+}
+
+@Composable
+private fun EmbyPassword(value: String, onChange: (String) -> Unit) {
+    SettingsTextField(
+        label = "Emby Password",
+        value = value,
+        onValueChange = onChange,
+        secure = true,
+        secureLabel = "password",
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
 }

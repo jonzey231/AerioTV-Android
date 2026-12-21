@@ -39,10 +39,12 @@ class DsyncSchemaTest {
     @Test fun anUnsentMediaServerChangeIsMergedNeverOverwritten() {
         assertEquals(DsyncGate.DirtyPull.Merge, DsyncGate.onNewerPull(DsyncKey.MediaServers, true, 20, 10))
         assertEquals(DsyncGate.DirtyPull.Merge, DsyncGate.onNewerPull(DsyncKey.MediaServers, true, 10, 20))
+        assertEquals(DsyncGate.DirtyPull.Merge, DsyncGate.onNewerPull(DsyncKey.MediaServerAccounts, true, 10, 20))
+        assertEquals("app.molinete.aerio.mediaServerAccounts", DsyncKey.MediaServerAccounts.wire)
     }
 
     @Test fun keysMatchSchema() {
-        assertEquals(16, DsyncKey.entries.size)
+        assertEquals(17, DsyncKey.entries.size)
         DsyncKey.entries.forEach { assertTrue(it.wire, DsyncKey.isValidKeyName(it.wire)) }
         assertEquals("app.molinete.aerio.hiddenTitles", DsyncKey.HiddenTitles.wire)
         assertEquals(DsyncKey.Favorites, DsyncKey.fromWire("app.molinete.aerio.favorites"))

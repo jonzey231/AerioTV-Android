@@ -1,6 +1,7 @@
 package com.aeriotv.android.core.media.plex
 
 import com.aeriotv.android.core.media.server.MediaServerSession
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.server.ServerRoute
 
 /** [MediaServerSession] for a Plex server. [token] is the one for this server, not the account's. */
@@ -11,6 +12,7 @@ class PlexMediaSession(
     override val serverId: String,
     override val libraryKeys: Set<String>?,
 ) : MediaServerSession {
+    override val kind: ServerKind get() = ServerKind.PLEX
     override val route: ServerRoute get() = PlexAccess.route(link.connection)
     override val serverHasPass: Boolean get() = link.serverHasPass
 

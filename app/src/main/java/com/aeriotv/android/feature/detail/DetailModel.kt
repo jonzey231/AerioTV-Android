@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.detail
 
+import com.aeriotv.android.core.media.state.ServerNaming
+
 import com.aeriotv.android.core.media.state.DownloadEta
 import com.aeriotv.android.core.media.state.TitleAction
 import com.aeriotv.android.feature.mediaserver.SourceBadge
@@ -51,11 +53,11 @@ object DetailLayout {
 
 /** The words on a title page that name the media server or a request. */
 object DetailCopy {
-    /** The media server labels name. Only Plex exists today; with several servers, requests say just "Request". */
-    const val SERVER = "Plex"
+    /** The server requests go to ("Plex", "Emby"); with several servers, requests say just "Request". */
+    val SERVER: String get() = ServerNaming.requests
     const val REQUEST = "Request"
-    const val GET = "Get on $SERVER"
-    const val REQUEST_HINT = "Your $SERVER server will get it. It shows up here, ready to play, when it arrives."
+    val GET: String get() = if (ServerNaming.several && !ServerNaming.requestsNamed) REQUEST else "Get on $SERVER"
+    val REQUEST_HINT: String get() = "Your $SERVER server will get it. It shows up here, ready to play, when it arrives."
 
     /** "42 min left" for a part-watched title; null when the length is not known. */
     fun timeLeft(positionMs: Long, durationMs: Long): String? {
@@ -84,9 +86,9 @@ object DetailCopy {
         else -> null
     }
 
-    /** The source badge, or "Not on Plex yet" when neither has it. */
+    /** The source badge, or "Not on <server> yet" when neither has it. */
     fun sourceBadge(onServer: Boolean, inPlaylist: Boolean, partly: Boolean = false): String = when {
-        partly && !inPlaylist -> SourceBadge.PART_PLEX
-        else -> SourceBadge.of(onServer, inPlaylist) ?: "Not on $SERVER yet"
+        partly && !inPlaylist -> SourceBadge.PART_SERVER
+        else -> SourceBadge.of(onServer, inPlaylist) ?: "Not on ${ServerNaming.name} yet"
     }
 }

@@ -58,8 +58,9 @@ object PlexParser {
     /** Whether the server's owner has a Plex Pass, from the server's root document. */
     fun serverHasPass(body: String): Boolean = container(body)?.flag("myPlexSubscription") == true
 
-    fun libraries(body: String): List<ServerLibrary> =
-        container(body)?.objects("Directory").orEmpty().mapNotNull { d ->
+    /** Null for an answer that is not a library list, so it reads as no answer rather than none. */
+    fun libraries(body: String): List<ServerLibrary>? =
+        container(body)?.objects("Directory")?.mapNotNull { d ->
             val type = when (d.str("type")) {
                 "movie" -> ServerLibraryType.MOVIE
                 "show" -> ServerLibraryType.SHOW

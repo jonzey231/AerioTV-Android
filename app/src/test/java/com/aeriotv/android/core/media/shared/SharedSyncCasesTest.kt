@@ -39,6 +39,28 @@ class SharedSyncCasesTest {
         ) + check(ab, case)
     }
 
+    /** Emby's setup part and the request server's sign-in kind; a case with `a` and `b` is merged first, both ways round. */
+    @Test
+    fun embyCasesReadTheEmbySetup() = runGroup("emby") { case ->
+        val doc = case["doc"] as? JsonObject
+        if (doc != null) return@runGroup checkEmby(doc, case)
+        val a = case["a"] as JsonObject
+        val b = case["b"] as JsonObject
+        val ab = SharedSetup.merge(a, b)
+        listOfNotNull("a+b and b+a differ".takeIf { ab != SharedSetup.merge(b, a) }) + checkEmby(ab, case)
+    }
+
+    private fun checkEmby(doc: JsonObject, case: JsonObject): List<String> {
+        val emby = SharedSetup.embyOf(doc)
+        val actual = mapOf(
+            "embyServerId" to emby?.serverId,
+            "embyServerName" to emby?.serverName,
+            "embyLibraries" to emby?.libraries?.sorted(),
+            "seerrKind" to SharedSetup.seerrKindOf(doc),
+        )
+        return compare(case, actual)
+    }
+
     @Test
     fun timesAreMillisecondsBeyond32Bits() {
         // Guards the file itself: the point of these values is to catch 32-bit readers.
@@ -59,7 +81,6 @@ class SharedSyncCasesTest {
 
     /** Compares only the fields the case names; a JSON null means "not set". */
     private fun check(doc: JsonObject, case: JsonObject): List<String> {
-        val expect = case["expect"] as JsonObject
         val plex = SharedSetup.plexOf(doc)
         val actual = mapOf(
             "plexServerId" to plex?.serverId,
@@ -70,6 +91,11 @@ class SharedSyncCasesTest {
             "playlistWatch" to SharedSetup.flagOf(doc, SharedSetup.PLAYLIST_WATCH),
             "perProfile" to SharedSetup.flagOf(doc, SharedSetup.PER_PROFILE),
         )
+        return compare(case, actual)
+    }
+
+    private fun compare(case: JsonObject, actual: Map<String, Any?>): List<String> {
+        val expect = case["expect"] as JsonObject
         return expect.mapNotNull { (field, value) ->
             require(field in actual) { "unknown expectation $field" }
             val want: Any? = when (value) {

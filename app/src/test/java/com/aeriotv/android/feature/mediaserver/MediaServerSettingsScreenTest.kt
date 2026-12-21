@@ -63,12 +63,13 @@ class MediaServerSettingsScreenTest {
         every { this@mockk.setup } returns seerrSetup
         every { this@mockk.ui } returns seerrUi
         every { notify } returns MutableStateFlow(true)
+        every { viaEmby } returns MutableStateFlow(false)
     }
     private var libraryOpened = 0
     private var back = 0
 
     private fun show() {
-        val owner = TestViewModels(vm(seerrVm))
+        val owner = TestViewModels(vm(seerrVm), vm(ScreenFakes.idleEmby()))
         compose.setContent {
             owner.Provide {
                 CompositionLocalProvider(LocalOpenServerLibrary provides { libraryOpened++ }) {

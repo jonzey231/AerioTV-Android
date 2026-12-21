@@ -61,7 +61,10 @@ fun ServerSetupStepScreen(
     onDone: () -> Unit,
     plexVm: MediaServerViewModel = hiltViewModel(),
     vm: ServerSetupViewModel = hiltViewModel(),
+    embyVm: EmbyViewModel = hiltViewModel(),
 ) {
+    val embyUi by embyVm.ui.collectAsStateWithLifecycle()
+    val embySetup by embyVm.setup.collectAsStateWithLifecycle()
     val opening by vm.opening.collectAsStateWithLifecycle()
     val setup by plexVm.setup.collectAsStateWithLifecycle()
     val ui by plexVm.ui.collectAsStateWithLifecycle()
@@ -78,14 +81,15 @@ fun ServerSetupStepScreen(
     DisposableEffect(Unit) { onDispose { plexVm.cancelSignIn() } }
 
     val server = setup?.server
-    LaunchedEffect(server?.id) { if (server != null) vm.findRequests(playlistId) }
+    LaunchedEffect(server?.id, embySetup?.server?.id) { if (server != null || embySetup != null) vm.findRequests(playlistId) }
 
     val primary = remember { FocusRequester() }
     val stage = when {
         open == null || open.kind == ServerStepKind.Hidden -> null
         ui.code != null -> "code"
         ui.servers.isNotEmpty() -> "servers"
-        server != null -> "done"
+        embyUi.step !is EmbyViewModel.Step.Idle -> "emby"
+        server != null || embySetup != null -> "done"
         else -> "intro"
     }
     LaunchedEffect(stage, find) {
@@ -121,6 +125,12 @@ fun ServerSetupStepScreen(
                     ui.error?.let { Body(it, error = true) }
                     Spacer(Modifier.height(8.dp))
                     PrimaryButton(ServerSetupCopy.SIGN_IN, primary, busy = ui.busy) { if (!ui.busy) plexVm.signIn() }
+                    if (!finish) SecondaryButton(ServerSetupCopy.SIGN_IN_EMBY) { embyVm.start() }
+                    SecondaryButton(ServerSetupCopy.SKIP) { done() }
+                }
+                "emby" -> {
+                    // The same Emby sign-in as Settings: found servers, an address, or an Emby Connect code.
+                    EmbySettingsSection(embyVm)
                     SecondaryButton(ServerSetupCopy.SKIP) { done() }
                 }
                 "code" -> {
@@ -153,7 +163,8 @@ fun ServerSetupStepScreen(
                 }
                 else -> {
                     Title(ServerSetupCopy.DONE_TITLE)
-                    Body("Plex: ${server?.name.orEmpty()}")
+                    server?.let { Body("Plex: ${it.name}") }
+                    embySetup?.let { Body("Emby: ${it.server.name}") }
                     ui.error?.let { Body(it, error = true) }
                     Spacer(Modifier.height(4.dp))
                     Text(ServerSetupCopy.REQUESTS, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 class ServerQualityViewModel @Inject constructor(private val repository: MediaServerRepository) : ViewModel() {
     /** The address that plays [ratingKey] at [quality], or null when the server does not answer. */
     suspend fun address(ratingKey: String, quality: Quality): String? {
-        val session = repository.session() ?: return null
+        val session = repository.sessionFor(ratingKey) ?: return null
         val kbps = quality.maxKbps ?: return session.item(ratingKey)?.partKey?.let(session::playbackUrl)
         return session.transcodeUrl(ratingKey, kbps)
     }

@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
+import com.aeriotv.android.core.media.testing.MediaTesting
+
 import android.app.Application
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -61,7 +63,7 @@ class ServerLibraryViewModelsTest {
         every { playbackUrl(any()) } answers { "http://srv" + firstArg<String>() }
         every { transcodeUrl(any(), any()) } answers { "http://srv/transcode/" + firstArg<String>() + "?kbps=" + secondArg<Int>() }
     }
-    private val repository = mockk<MediaServerRepository> { coEvery { session(any()) } returns session }
+    private val repository = mockk<MediaServerRepository> { MediaTesting.stubSessions(this, null) { session } }
     private val revision = MutableStateFlow(0)
     private val library = mockk<MediaServerLibrary>(relaxed = true) { every { revision } returns this@ServerLibraryViewModelsTest.revision }
     private val watch = mockk<MediaServerWatch>(relaxed = true) {
@@ -136,7 +138,7 @@ class ServerLibraryViewModelsTest {
 
     @Test
     fun `browse errors explain what went wrong`() = runTest(main.dispatcher) {
-        coEvery { repository.session(any()) } returns null
+        MediaTesting.stubSessions(repository) { null }
         var vm = ServerBrowseViewModel(repository)
         advanceUntilIdle()
         assertEquals("Your Plex server cannot be reached right now.", vm.state.value.error)
@@ -144,7 +146,7 @@ class ServerLibraryViewModelsTest {
         assertNull(vm.poster(serverItem("a")))
         vm.loadMore()
 
-        coEvery { repository.session(any()) } returns session
+        MediaTesting.stubSessions(repository) { session }
         coEvery { session.libraries() } returns null
         vm = ServerBrowseViewModel(repository)
         advanceUntilIdle()
@@ -237,7 +239,7 @@ class ServerLibraryViewModelsTest {
         advanceUntilIdle()
         assertEquals(ServerDetailState(loading = false, error = "Your Plex server cannot be reached right now."), vm.state.value)
 
-        coEvery { repository.session(any()) } returns null
+        MediaTesting.stubSessions(repository) { null }
         vm = detail("9")
         advanceUntilIdle()
         assertEquals("Your Plex server cannot be reached right now.", vm.state.value.error)
@@ -316,7 +318,7 @@ class ServerLibraryViewModelsTest {
         advanceUntilIdle()
         assertEquals("Your Plex server cannot be reached right now.", vm.state.value.error)
 
-        coEvery { repository.session(any()) } returns null
+        MediaTesting.stubSessions(repository) { null }
         vm = play("9")
         advanceUntilIdle()
         assertEquals("Your Plex server cannot be reached right now.", vm.state.value.error)

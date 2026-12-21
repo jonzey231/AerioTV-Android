@@ -99,7 +99,7 @@ class ServerScreensTest {
 
     private fun showDetail(autoPlay: Boolean = false): Calls {
         val calls = Calls()
-        val owner = TestViewModels(vm(nextVm))
+        val owner = TestViewModels(vm(nextVm), vm(ScreenFakes.noOtherCopies()))
         compose.setContent {
             owner.Provide {
                 ServerDetailScreen(
@@ -140,7 +140,7 @@ class ServerScreensTest {
         detail.value = ServerDetailState(serverItem("9", title = "Heat"), loading = false)
         val calls = showDetail()
         text("Play from Plex").performClick()
-        text(SourceBadge.PLEX).assertExists()
+        text(SourceBadge.SERVER).assertExists()
         assertEquals(listOf("9"), calls.played)
     }
 

@@ -133,6 +133,10 @@ fun MovieDetailScreen(
     watchlistVm: com.aeriotv.android.feature.movies.WatchlistViewModel = hiltViewModel(),
     plexContinue: com.aeriotv.android.feature.mediaserver.ServerContinueViewModel = hiltViewModel(),
 ) {
+    // From here to the page's first art, for the device benchmarks (PerfMarks).
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.aeriotv.android.core.debug.PerfMarks.untilNextImage(com.aeriotv.android.core.debug.PerfMarks.DETAIL)
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val movie = viewModel.movieByUuid(movieUuid)
     val context = LocalContext.current

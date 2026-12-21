@@ -25,3 +25,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "AerioTV"
 include(":app")
+// Device benchmarks: startup, tabs, scrolling, title pages, Play. See docs/Performance.md.
+include(":benchmark")

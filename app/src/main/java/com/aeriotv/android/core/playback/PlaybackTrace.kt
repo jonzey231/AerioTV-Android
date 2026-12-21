@@ -39,6 +39,18 @@ import android.net.Uri
 @OptIn(UnstableApi::class)
 class PlaybackTracer {
 
+    // Press (or tune start) to first frame in the system trace, for the device benchmarks.
+    // One span per tracer: multiview runs several at once.
+    @Volatile private var playSpanOpen = false
+    private val playCookie = System.identityHashCode(this)
+
+    private fun playSpan(open: Boolean) {
+        if (open && playSpanOpen) com.aeriotv.android.core.debug.PerfMarks.end(com.aeriotv.android.core.debug.PerfMarks.PLAY, playCookie)
+        if (open) com.aeriotv.android.core.debug.PerfMarks.begin(com.aeriotv.android.core.debug.PerfMarks.PLAY, playCookie)
+        else com.aeriotv.android.core.debug.PerfMarks.end(com.aeriotv.android.core.debug.PerfMarks.PLAY, playCookie)
+        playSpanOpen = open
+    }
+
     // ---- current tune timeline (all SystemClock.elapsedRealtime stamps) ----
     @Volatile private var pressAtMs = 0L
     @Volatile private var channelName: String = "?"
@@ -154,6 +166,7 @@ class PlaybackTracer {
         if (pressAtMs != 0L && nm == channelName && n - pressAtMs < PRESS_DEDUPE_MS) return
         pressAtMs = n
         channelName = nm
+        playSpan(open = true)
         Log.i(TAG, "[TUNE] press ch=$channelName")
     }
 
@@ -163,6 +176,7 @@ class PlaybackTracer {
         // A press older than this was not what caused this prime (a watchdog
         // reload, a follow-poller re-prime); start the clock here instead.
         if (pressAtMs == 0L || n - pressAtMs > PRESS_MAX_AGE_MS) pressAtMs = n
+        if (!playSpanOpen) playSpan(open = true)
         name?.takeIf { it.isNotBlank() }?.let { channelName = it }
         tuneKind = kind
         playUrlAtMs = n
@@ -341,6 +355,7 @@ class PlaybackTracer {
     fun onFirstFrame() {
         if (summaryLogged || summaryPending) return
         firstFrameAtMs = now()
+        if (playSpanOpen) playSpan(open = false)
         if (readyAtMs == 0L) {
             summaryPending = true
             val tune = playUrlAtMs

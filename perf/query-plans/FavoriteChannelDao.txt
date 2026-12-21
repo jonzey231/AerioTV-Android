@@ -1,0 +1,29 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## FavoriteChannelDao.deleteIn
+  SEARCH favorite_channel USING INDEX sqlite_autoindex_favorite_channel_1 (channelId=? AND profileScope=?)
+
+## FavoriteChannelDao.observeAllIn
+  SCAN favorite_channel
+  USE TEMP B-TREE FOR ORDER BY
+
+## FavoriteChannelDao.allOnceIn
+  SCAN favorite_channel
+  USE TEMP B-TREE FOR ORDER BY
+
+## FavoriteChannelDao.getOnceIn
+  SEARCH favorite_channel USING INDEX sqlite_autoindex_favorite_channel_1 (channelId=? AND profileScope=?)
+
+## FavoriteChannelDao.observeIsFavoriteIn
+  SCAN CONSTANT ROW
+  SCALAR SUBQUERY 1
+  SEARCH favorite_channel USING COVERING INDEX sqlite_autoindex_favorite_channel_1 (channelId=? AND profileScope=?)
+
+## FavoriteChannelDao.observeCountIn
+  SCAN favorite_channel USING COVERING INDEX sqlite_autoindex_favorite_channel_1
+
+## FavoriteChannelDao.setDisplayOrderIn
+  SEARCH favorite_channel USING INDEX sqlite_autoindex_favorite_channel_1 (channelId=? AND profileScope=?)
+
+## FavoriteChannelDao.deleteScope
+  SCAN favorite_channel

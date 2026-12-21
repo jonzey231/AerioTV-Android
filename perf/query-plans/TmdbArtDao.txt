@@ -1,0 +1,25 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## TmdbArtDao.getAll
+  SCAN tmdb_art
+
+## TmdbArtDao.newest
+  SCAN tmdb_art
+  USE TEMP B-TREE FOR ORDER BY
+
+## TmdbArtDao.count
+  SCAN tmdb_art USING COVERING INDEX sqlite_autoindex_tmdb_art_1
+
+## TmdbArtDao.pruneTo
+  SCAN tmdb_art
+  LIST SUBQUERY 1
+  SCAN tmdb_art
+  USE TEMP B-TREE FOR ORDER BY
+
+## TmdbArtDao.clearOverviews
+  SCAN tmdb_art
+
+## TmdbArtDao.forKeys
+  SEARCH tmdb_art USING INDEX sqlite_autoindex_tmdb_art_1 (key=?)
+
+## TmdbArtDao.deleteAll

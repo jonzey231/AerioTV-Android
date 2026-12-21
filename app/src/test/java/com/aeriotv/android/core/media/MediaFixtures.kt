@@ -14,4 +14,6 @@ object MediaFixtures {
     fun plex(name: String) = read("plex/$name")
 
     fun seerr(name: String) = read("seerr/$name")
+
+    fun emby(name: String) = read("emby/$name")
 }

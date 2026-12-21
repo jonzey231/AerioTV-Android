@@ -20,7 +20,7 @@ enum class BadgeKind {
             note == "Requested" -> REQUESTED
             note == "In Playlist" -> PLAYLIST
             note.startsWith("Downloading") || note.endsWith("%") -> DOWNLOADING
-            note.contains("Plex") || note.endsWith("Available") || note == "Ready" || note.startsWith("New") -> AVAILABLE
+            note.contains("Plex") || note.contains("Emby") || note.contains(ServerNaming.SEVERAL) || note.endsWith("Available") || note == "Ready" || note.startsWith("New") -> AVAILABLE
             else -> OTHER
         }
     }

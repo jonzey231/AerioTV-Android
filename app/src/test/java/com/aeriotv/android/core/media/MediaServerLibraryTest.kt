@@ -46,7 +46,7 @@ class MediaServerLibraryTest {
     private val store = mockk<MediaServerStore> { every { plex } returns setup }
     private val repository = mockk<MediaServerRepository> {
         every { store } returns this@MediaServerLibraryTest.store
-        coEvery { session(any()) } answers { sessionCalls++; session }
+        MediaTesting.stubSessions(this, this@MediaServerLibraryTest.store.plex, onCall = { sessionCalls++ }) { session }
     }
     private val dao = FakeMediaServerDao()
     private val db = mockk<AerioDatabase>()
@@ -124,7 +124,9 @@ class MediaServerLibraryTest {
     }
 
     @Test fun itemsAreClearedThenInsertedInOneGo() = runTest {
-        attached()
+        val lib = attached()
+        session!!.pages["1"] = session!!.pages["1"]!!.drop(1) // one left the server
+        lib.refresh(key)
         val i = dao.log.indexOf("clearItems")
         assertTrue(i >= 0)
         assertTrue(dao.log[i + 1].startsWith("insertItems"))
@@ -157,9 +159,10 @@ class MediaServerLibraryTest {
         val lib = attached()
         session!!.pages["2"] = null
         clock.advance(10 * 60_000)
+        val writes = dao.log.size
         lib.refresh(key)
         assertEquals(4, dao.items.size)
-        assertEquals(1, dao.log.count { it == "clearItems" })
+        assertEquals(writes, dao.log.size)
     }
 
     @Test fun anUnchangedLibraryIsNotMatchedAgain() = runTest {
@@ -170,6 +173,23 @@ class MediaServerLibraryTest {
         assertEquals("only the items were rewritten", listOf("clearItems", "insertItems(4)"), dao.log.drop(writes))
         assertEquals(5_000, dao.items["100"]!!.viewOffsetMs)
         assertEquals(1, lib.revision.value)
+    }
+
+    @Test fun aTitleGoneSinceTheLastLaunchGoesFromTheStoredRowsToo() = runTest {
+        attached()
+        session!!.pages["1"] = session!!.pages["1"]!!.drop(2)
+        val again = library()
+        again.refresh(key)
+        assertEquals(setOf("102", "200"), dao.items.keys)
+        assertTrue(dao.links.none { it.kind == M })
+    }
+
+    @Test fun signingOutAndInAgainStoresTheTitlesAgain() = runTest {
+        val lib = attached()
+        lib.clear()
+        assertTrue(dao.items.isEmpty())
+        lib.refresh(key)
+        assertEquals(4, dao.items.size)
     }
 
     @Test fun aChangedLibraryIsMatchedAgainAndOldRowsGo() = runTest {
@@ -279,8 +299,8 @@ class MediaServerLibraryTest {
         dao.playlistTitle(key, M, "uuid-only", "Only On Plex", 2020)
         lib.rematch(key); settle()
         assertEquals(1, sessionCalls)
-        assertEquals("101", dao.linkedRatingKey(key, M, "uuid-arrival"))
-        assertEquals("102", dao.linkedRatingKey(key, M, "uuid-only"))
+        assertEquals("101", dao.linkedRatingKeys(key, M, "uuid-arrival").firstOrNull())
+        assertEquals("102", dao.linkedRatingKeys(key, M, "uuid-only").firstOrNull())
         assertTrue(dao.serverRows(key, M).isEmpty())
     }
 
@@ -311,7 +331,7 @@ class MediaServerLibraryTest {
         val lib = attached()
         val live = listOf(MatchTitle("uuid-live", null, cleanArtTitle("Only On Plex"), 2020))
         assertTrue(lib.search(M, "only", live).isEmpty())
-        assertEquals("102", dao.linkedRatingKey(key, M, "uuid-live"))
+        assertEquals("102", dao.linkedRatingKeys(key, M, "uuid-live").firstOrNull())
         assertEquals(2, lib.revision.value)
     }
 
@@ -325,7 +345,7 @@ class MediaServerLibraryTest {
 
     @Test fun copiesOfFindsBothSidesByIdThenByName() = runTest {
         val lib = attached()
-        assertEquals(MediaServerLibrary.Copies("uuid-dune", "100"), lib.copiesOf(M, 438631))
+        assertEquals(MediaServerLibrary.Copies("uuid-dune", listOf("100")), lib.copiesOf(M, 438631))
         val byName = lib.copiesOf(M, 1, "Arrival", 2016)
         assertEquals("uuid-arrival", byName.playlistItemKey)
         assertNull(byName.serverRatingKey)
@@ -338,7 +358,7 @@ class MediaServerLibraryTest {
         assertEquals("100", lib.resolveCopy(M, "uuid-dune", null))
         assertNull(lib.resolveCopy(M, "uuid-new", null))
         assertEquals("100", lib.resolveCopy(M, "uuid-new", 438631))
-        assertEquals("100", dao.linkedRatingKey(key, M, "uuid-new"))
+        assertEquals("100", dao.linkedRatingKeys(key, M, "uuid-new").firstOrNull())
         assertNull(lib.resolveCopy(M, "uuid-x", 1))
     }
 
@@ -351,7 +371,7 @@ class MediaServerLibraryTest {
         val lib = attached()
         dao.playlistTitle(key, M, "uuid-only", "Only On Plex", 2020)
         assertEquals("uuid-only", lib.playlistCopyOfServer(M, "102", null, "Only On Plex", 2020))
-        assertEquals("102", dao.linkedRatingKey(key, M, "uuid-only"))
+        assertEquals("102", dao.linkedRatingKeys(key, M, "uuid-only").firstOrNull())
         assertNull(lib.playlistCopyOfServer(M, "999", "1", "Nothing", 1999))
     }
 

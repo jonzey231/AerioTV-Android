@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.aeriotv.android.core.data.db.dao.MediaServerDao
 import com.aeriotv.android.core.data.db.dao.MediaServerDao.Companion.SERVER_GENERATION
+import com.aeriotv.android.core.data.db.dao.ServerRowContent
 import com.aeriotv.android.core.data.db.dao.ServerSearchRow
 import com.aeriotv.android.core.data.db.dao.VodMatchRow
 import com.aeriotv.android.core.data.db.entity.MediaServerItemEntity
@@ -94,15 +95,16 @@ class MediaServerDaoTest {
                 MediaServerLinkEntity("p2", "m", "a", "r9"),
             ),
         )
-        assertEquals("r1", dao.linkedRatingKey("p1", "m", "a"))
-        assertEquals("r9", dao.linkedRatingKey("p2", "m", "a"))
-        assertNull(dao.linkedRatingKey("p1", "s", "a"))
+        assertEquals("r1", dao.linkedRatingKeys("p1", "m", "a").firstOrNull())
+        assertEquals("r9", dao.linkedRatingKeys("p2", "m", "a").firstOrNull())
+        assertNull(dao.linkedRatingKeys("p1", "s", "a").firstOrNull())
         assertEquals(setOf("a", "b"), dao.linkedItemKeys("p1", "m").toSet())
         assertEquals(listOf("r3"), dao.links("p1", "s").map { it.ratingKey })
 
-        // Same primary key (playlist, kind, item): the newer server title wins.
-        dao.insertLinks(listOf(MediaServerLinkEntity("p1", "m", "a", "r5")))
-        assertEquals("r5", dao.linkedRatingKey("p1", "m", "a"))
+        // Another server's copy of the same playlist title is a second link beside the first; the
+        // same copy again replaces itself.
+        dao.insertLinks(listOf(MediaServerLinkEntity("p1", "m", "a", "r5"), MediaServerLinkEntity("p1", "m", "a", "r1")))
+        assertEquals(setOf("r1", "r5"), dao.linkedRatingKeys("p1", "m", "a").toSet())
         assertEquals("a", dao.linkedItemKey("m", "r5"))
         assertNull(dao.linkedItemKey("s", "r5"))
 
@@ -160,6 +162,11 @@ class MediaServerDaoTest {
         assertEquals(1999, updated.year)
         assertEquals(SERVER_GENERATION, updated.generation)
 
+        assertEquals(
+            ServerRowContent("srv:1", "New", "new", "N", 1999, "/n", "42", "new", "new", "art"),
+            dao.serverRowContents("p1", "m").single { it.itemKey == "srv:1" },
+        )
+
         dao.deleteRows("p1", "m", listOf("srv:2"))
         assertEquals(listOf("srv:1"), dao.serverRowKeys("p1", "m"))
 
@@ -199,9 +206,9 @@ class MediaServerDaoTest {
         assertEquals("100", dao.serverTmdbId("1"))
         assertNull(dao.serverTmdbId("4"))
         assertNull(dao.serverTmdbId("missing"))
-        assertTrue(dao.serverRatingKeyByTmdb("m", "100") in setOf("1", "2"))
-        assertNull(dao.serverRatingKeyByTmdb("s", "100"))
-        assertEquals("3", dao.serverRatingKeyByTmdb("s", "300"))
+        assertTrue(dao.serverRatingKeysByTmdb("m", "100").firstOrNull() in setOf("1", "2"))
+        assertNull(dao.serverRatingKeysByTmdb("s", "100").firstOrNull())
+        assertEquals("3", dao.serverRatingKeysByTmdb("s", "300").firstOrNull())
         assertEquals(90L, dao.serverViewedAt("m", "100"))
         assertNull(dao.serverViewedAt("m", "999"))
     }

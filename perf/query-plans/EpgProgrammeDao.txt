@@ -1,0 +1,65 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## EpgProgrammeDao.forPlaylist
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=?)
+
+## EpgProgrammeDao.currentProgramId
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_channelId_startMillis (playlistId=? AND channelId=? AND startMillis>? AND startMillis<?)
+
+## EpgProgrammeDao.remapProgramId
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=?)
+
+## EpgProgrammeDao.forPlaylistInWindow
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=? AND endMillis>?)
+
+## EpgProgrammeDao.paintRowsInWindow
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=? AND endMillis>?)
+
+## EpgProgrammeDao.searchInWindow
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=? AND endMillis>?)
+  USE TEMP B-TREE FOR ORDER BY
+
+## EpgProgrammeDao.newestFetchedAt
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=?)
+
+## EpgProgrammeDao.earliestStart
+  SEARCH epg_programme USING COVERING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=?)
+
+## EpgProgrammeDao.latestEnd
+  SEARCH epg_programme USING COVERING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=?)
+
+## EpgProgrammeDao.deleteForPlaylist
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=?)
+
+## EpgProgrammeDao.deleteForChannels
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_channelId_startMillis (playlistId=? AND channelId=?)
+
+## EpgProgrammeDao.deleteNonCanonical
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_channelId_startMillis (playlistId=?)
+
+## EpgProgrammeDao.deleteEndedBeforeForPlaylist
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=? AND endMillis<?)
+
+## EpgProgrammeDao.deleteEndedBeforeForChannels
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=? AND endMillis<?)
+
+## EpgProgrammeDao.deleteCoveredWindowForChannels
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=? AND endMillis>?)
+
+## EpgProgrammeDao.deleteCoveredSpanForChannels
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_channelId_startMillis (playlistId=? AND channelId=? AND startMillis<?)
+
+## EpgProgrammeDao.keysInSpanBlocking
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=? AND endMillis>?)
+
+## EpgProgrammeDao.rowsInSpanBlocking
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_endMillis_startMillis (playlistId=? AND endMillis>?)
+
+## EpgProgrammeDao.updateCategoryBlocking
+  SEARCH epg_programme USING INDEX index_epg_programme_playlistId_channelId_startMillis (playlistId=? AND channelId=? AND startMillis=?)
+
+## EpgProgrammeDao.deleteByIdsBlocking
+  SEARCH epg_programme USING INTEGER PRIMARY KEY (rowid=?)
+
+## EpgProgrammeDao.updateProgramIdBlocking
+  SEARCH epg_programme USING INTEGER PRIMARY KEY (rowid=?)

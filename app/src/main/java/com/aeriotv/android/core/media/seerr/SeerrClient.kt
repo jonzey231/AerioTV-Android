@@ -42,6 +42,28 @@ class SeerrClient(private val transport: SeerrTransport, private val baseUrl: St
         }
     }
 
+    /**
+     * Signs in with an Emby (or Jellyfin) account on a request server already set up for one.
+     * The password is sent once and never kept.
+     */
+    suspend fun signInEmby(userName: String, password: String): SeerrSignIn {
+        val body = buildJsonObject {
+            put("username", userName)
+            put("password", password)
+        }.toString()
+        val response = send("POST", "/auth/jellyfin", null, body) ?: return SeerrSignIn.Unreachable
+        val session = response.session
+        return when {
+            response.status in 200..299 && session != null -> SeerrSignIn.Ok(session)
+            response.body.trimStart().startsWith("<") || "error code: 1010" in response.body -> SeerrSignIn.Blocked
+            else -> SeerrSignIn.Refused
+        }
+    }
+
+    /** Which media server the request server is set up for; see [SeerrParser.mediaServerType]. */
+    suspend fun mediaServerType(): Int? =
+        send("GET", "/settings/public", null, null)?.takeIf { it.status in 200..299 }?.body?.let(SeerrParser::mediaServerType)
+
     /** Null when the list could not be read; [signedOut] tells the caller to sign in again. */
     suspend fun list(list: SeerrList, session: String, page: Int = 1): SeerrPage? =
         read("/discover/${list.path}?page=$page", session)

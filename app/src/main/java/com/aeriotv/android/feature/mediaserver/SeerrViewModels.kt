@@ -39,7 +39,17 @@ class SeerrSettingsViewModel @Inject constructor(
     store: RequestStore,
     private val watcher: RequestWatcher,
     private val share: MediaServerShare,
+    servers: com.aeriotv.android.core.media.MediaServerStore,
 ) : ViewModel() {
+    /**
+     * The request server signs in with the Emby account: one connected that way, or, before one is
+     * connected, Emby set up without Plex.
+     */
+    val viaEmby = kotlinx.coroutines.flow.combine(servers.plex, servers.emby, repository.store.setup) { p, e, s ->
+        if (s?.serverKind != null) s.serverKind == "Emby" else p == null && e != null
+    }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val notify = store.notify.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     fun setNotify(on: Boolean) {
@@ -60,6 +70,28 @@ class SeerrSettingsViewModel @Inject constructor(
                     share.seerrChanged()
                     SeerrSettingsState()
                 }
+                is SeerrConnect.Failed -> SeerrSettingsState(error = result.message)
+            }
+        }
+    }
+
+    /** Connects signing in with Emby; [password] is sent once and not kept. */
+    fun connectWithEmby(address: String, local: String, password: String) = settle {
+        repository.connectWithEmby(address, local, password).also { if (it == SeerrConnect.Ok) share.seerrChanged() }
+    }
+
+    /** Signs in again with Emby once the request server's sign-in has ended. */
+    fun renewWithEmby(password: String) = settle {
+        // The new session travels with the Emby sign-in, so other devices need no password.
+        repository.renewWithEmby(password).also { if (it == SeerrConnect.Ok) share.seerrChanged() }
+    }
+
+    private fun settle(block: suspend () -> SeerrConnect) {
+        if (_ui.value.busy) return
+        viewModelScope.launch {
+            _ui.value = SeerrSettingsState(busy = true)
+            _ui.value = when (val result = block()) {
+                SeerrConnect.Ok -> SeerrSettingsState()
                 is SeerrConnect.Failed -> SeerrSettingsState(error = result.message)
             }
         }

@@ -1,0 +1,13 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## EpgChunkCoverageDao.forPlaylist
+  SEARCH epg_chunk_coverage USING INDEX sqlite_autoindex_epg_chunk_coverage_1 (playlistId=?)
+
+## EpgChunkCoverageDao.deleteForPlaylist
+  SEARCH epg_chunk_coverage USING INDEX sqlite_autoindex_epg_chunk_coverage_1 (playlistId=?)
+
+## EpgChunkCoverageDao.pruneOutside
+  SEARCH epg_chunk_coverage USING INDEX sqlite_autoindex_epg_chunk_coverage_1 (playlistId=?)
+
+## EpgChunkCoverageDao.pruneOlderThan
+  SEARCH epg_chunk_coverage USING INDEX sqlite_autoindex_epg_chunk_coverage_1 (playlistId=?)

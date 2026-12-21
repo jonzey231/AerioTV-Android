@@ -48,14 +48,17 @@ class MediaServerWatchTest {
     }
     private val repository = mockk<MediaServerRepository> {
         every { store } returns this@MediaServerWatchTest.store
-        coEvery { session(any()) } answers { sessionCalls++; session }
+        MediaTesting.stubSessions(this, this@MediaServerWatchTest.store.plex, onCall = { sessionCalls++ }) { session }
     }
     private var connected = true
     private val links = HashMap<Pair<String, String>, String>()
     private val library = mockk<MediaServerLibrary> {
         every { connected } answers { this@MediaServerWatchTest.connected }
+        every { serverCount } returns 1
         coEvery { ratingKeyFor(any(), any()) } answers { links[firstArg<String>() to secondArg<String>()] }
         coEvery { resolveCopy(any(), any(), any()) } answers { links[firstArg<String>() to secondArg<String>()] }
+        coEvery { ratingKeysFor(any(), any()) } answers { listOfNotNull(links[firstArg<String>() to secondArg<String>()]) }
+        coEvery { resolveCopies(any(), any(), any()) } answers { listOfNotNull(links[firstArg<String>() to secondArg<String>()]) }
     }
     private val rows = HashMap<String, MediaServerItemEntity>()
     private val dao = mockk<MediaServerDao> {
@@ -111,6 +114,43 @@ class MediaServerWatchTest {
         assertEquals(listOf(Timeline("42", "stopped", 60_000, 6_000_000)), session!!.timelines)
         w.stopped(id, 70_000, 6_000_000); advanceUntilIdle()
         assertEquals("a second stop has no title to report", 1, session!!.timelines.size)
+    }
+
+    /** The player saves its position once more as it closes, just before it says it stopped. */
+    @Test fun thePositionSavedOnClosingDoesNotStartItAgain() = runTest {
+        val w = watch()
+        val id = w.opening("42", 0, 6_000_000)
+        w.progress(id, 5_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        clock.advance(30_000)
+        w.progress(id, 60_000, 6_000_000, null, 0, 0)
+        w.stopped(id, 60_000, 6_000_000); advanceUntilIdle()
+        assertEquals(listOf("playing", "stopped"), session!!.timelines.map { it.state })
+        assertEquals("the server ends on the last position", 60_000L, session!!.timelines.last().positionMs)
+
+        w.opening("42", 60_000, 6_000_000)
+        clock.advance(30_000)
+        w.progress(id, 90_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        assertEquals("watching it again reports again", "playing", session!!.timelines.last().state)
+    }
+
+    @Test fun thePositionSavedOnClosingDoesNotStartAPlaylistTitleAgain() = runTest {
+        val w = watch()
+        links["m" to "uuid-1"] = "42"
+        row("42", durationMs = 6_000_000)
+        w.progress("uuid-1", 60_000, 6_000_000, null, 0, 0)
+        w.stopped("uuid-1", 60_000, 6_000_000); advanceUntilIdle()
+        assertTrue("closed before the server's copy was found", session!!.timelines.isEmpty())
+        w.progress("uuid-1", 70_000, 6_000_000, null, 0, 0); advanceUntilIdle()
+        assertEquals(listOf("playing"), session!!.timelines.map { it.state })
+    }
+
+    @Test fun finishingAsThePlayerClosesStillMarksItWatched() = runTest {
+        val w = watch()
+        val id = w.opening("42", 0, 1_000)
+        w.progress(id, 950, 1_000, null, 0, 0)
+        w.stopped(id, 950, 1_000); advanceUntilIdle()
+        assertEquals(listOf("42" to true), session!!.marks)
+        assertTrue(session!!.timelines.isEmpty())
     }
 
     @Test fun stoppingAWatchedTitleSendsNoPosition() = runTest {
@@ -258,10 +298,10 @@ class MediaServerWatchTest {
         w.progress("uuid-x", 60_000, 6_000_000, null, 0, 0); advanceUntilIdle()
         clock.advance(20_000)
         w.progress("uuid-x", 70_000, 6_000_000, null, 0, 0); advanceUntilIdle()
-        coVerify(exactly = 1) { library.ratingKeyFor("m", "uuid-x") }
+        coVerify(exactly = 1) { library.ratingKeysFor("m", "uuid-x") }
         assertNull("opening it again looks again", w.resume("uuid-x", null))
         w.progress("uuid-x", 80_000, 6_000_000, null, 0, 0); advanceUntilIdle()
-        coVerify(exactly = 3) { library.ratingKeyFor("m", "uuid-x") }
+        coVerify(exactly = 3) { library.ratingKeysFor("m", "uuid-x") }
     }
 
     @Test fun playlistReportingOffSendsNothing() = runTest {

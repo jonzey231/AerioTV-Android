@@ -192,7 +192,7 @@ fun MediaTabContent(
                 val fromServer = com.aeriotv.android.core.media.state.ServerContinue.choose(plexStarted, listed).mapNotNull { p ->
                     val m = if (p.onlyOnServer) null else viewModel.movieByUuid(p.movieId)
                     val id = if (p.onlyOnServer || m != null) p.movieId else com.aeriotv.android.core.media.ServerKeys.movieId(p.row.ratingKey)
-                    val poster = p.row.thumb?.let(com.aeriotv.android.core.media.ServerKeys::poster)
+                    val poster = p.row.thumb?.let { com.aeriotv.android.core.media.ServerKeys.poster(com.aeriotv.android.core.media.server.ServerRef.tagOf(p.row.ratingKey), it) }
                     MediaHeroPage(
                         key = "cw:$id", title = m?.let { displayTitle(it.displayName, it.year) } ?: displayTitle(p.row.title, null),
                         artUrl = m?.posterUrl ?: poster, year = m?.year ?: p.row.year, season = null, episode = null,
@@ -224,7 +224,7 @@ fun MediaTabContent(
                     val fromServer = com.aeriotv.android.core.media.state.ServerContinue.chooseEpisodes(plexEpisodes, listed).mapNotNull { e ->
                         val series = e.linkedSeriesKey?.toIntOrNull()?.let { viewModel.seriesById(it) }
                         val sid = e.seriesId.toIntOrNull()
-                        val poster = e.showThumb?.let(com.aeriotv.android.core.media.ServerKeys::poster)
+                        val poster = e.showThumb?.let { com.aeriotv.android.core.media.ServerKeys.poster(com.aeriotv.android.core.media.server.ServerRef.tagOf(e.episodeKey), it) }
                         MediaHeroPage(
                             key = "cw:" + com.aeriotv.android.core.media.ServerKeys.movieId(e.episodeKey),
                             title = series?.let { displayTitle(it.displayName, it.year) } ?: displayTitle(e.showTitle, null),

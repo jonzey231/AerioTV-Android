@@ -63,10 +63,12 @@ class PlexParserRobustnessTest {
 
     @Test
     fun `libraries need the container`() {
-        assertEquals(0, PlexParser.libraries("""{"Directory":[{"key":"1","type":"movie"}]}""").size)
-        assertEquals(0, PlexParser.libraries("""{"MediaContainer":{"Directory":{"key":"1","type":"movie"}}}""").size)
-        assertEquals(0, PlexParser.libraries("""{"MediaContainer":{"Directory":["x",1,null]}}""").size)
-        assertEquals("7", PlexParser.libraries("""{"MediaContainer":{"Directory":[{"key":7,"type":"show","title":"Kids"}]}}""").single().key)
+        // Not a library list at all: no answer, not an empty one.
+        org.junit.Assert.assertNull(PlexParser.libraries("""{"Directory":[{"key":"1","type":"movie"}]}"""))
+        org.junit.Assert.assertNull(PlexParser.libraries("<html>not a server</html>"))
+        assertEquals(0, PlexParser.libraries("""{"MediaContainer":{"Directory":{"key":"1","type":"movie"}}}""")!!.size)
+        assertEquals(0, PlexParser.libraries("""{"MediaContainer":{"Directory":["x",1,null]}}""")!!.size)
+        assertEquals("7", PlexParser.libraries("""{"MediaContainer":{"Directory":[{"key":7,"type":"show","title":"Kids"}]}}""")!!.single().key)
     }
 
     @Test

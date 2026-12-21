@@ -1,0 +1,118 @@
+package com.aeriotv.android.feature.mediaserver
+
+import android.app.Application
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.aeriotv.android.core.media.emby.EmbyConnectServer
+import com.aeriotv.android.core.media.emby.EmbyServer
+import com.aeriotv.android.core.media.emby.EmbySetup
+import com.aeriotv.android.core.media.emby.EmbyUser
+import com.aeriotv.android.core.media.server.ServerLibrary
+import com.aeriotv.android.core.media.server.ServerLibraryType
+import com.aeriotv.android.feature.mediaserver.EmbyViewModel.Step
+import com.aeriotv.android.testing.ComponentActivityRule
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** The Emby part of Settings > Media Server Integration, step by step. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class, qualifiers = "w420dp-h1600dp")
+class EmbySettingsSectionTest {
+    @get:Rule(order = 0) val activity = ComponentActivityRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
+
+    private val server = EmbyServer("8d3c2f6a9b1e4c7d", "Home Emby", "http://192.168.1.20:8096")
+    private val ui = MutableStateFlow(EmbyViewModel.Ui())
+    private val setup = MutableStateFlow<EmbySetup?>(null)
+    private val vm = mockk<EmbyViewModel>(relaxed = true) {
+        every { this@mockk.ui } returns this@EmbySettingsSectionTest.ui
+        every { this@mockk.setup } returns this@EmbySettingsSectionTest.setup
+    }
+
+    private fun show() = compose.setContent { EmbySettingsSection(vm) }
+
+    private fun text(value: String) = compose.onAllNodesWithText(value, useUnmergedTree = true, substring = true).onFirst()
+
+    @Test fun `signed out it offers the sign in`() {
+        show()
+        text("Browse and play your Emby libraries in AerioTV.").assertExists()
+        text("Sign In to Emby").performClick()
+        verify { vm.start() }
+    }
+
+    @Test fun `found servers, Emby Connect and an address are offered`() {
+        ui.value = EmbyViewModel.Ui(step = Step.Choosing(listOf(server), searching = false))
+        show()
+        text("Home Emby").performClick()
+        verify { vm.choose(server) }
+        text("Sign In with Emby Connect").performClick()
+        verify { vm.startConnect() }
+        text("Enter Server Address").performClick()
+        verify { vm.typeAddress() }
+    }
+
+    @Test fun `the address is typed and sent`() {
+        ui.value = EmbyViewModel.Ui(step = Step.Address)
+        show()
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("192.168.1.20")
+        text("Connect").performClick()
+        verify { vm.submitAddress("192.168.1.20") }
+    }
+
+    @Test fun `users are listed, and a password is sent once`() {
+        val alex = EmbyUser("user-1", "alex", true)
+        ui.value = EmbyViewModel.Ui(step = Step.Users(server, listOf(alex)))
+        show()
+        text("Password needed").assertExists()
+        text("alex").performClick()
+        verify { vm.pick(server, alex) }
+
+        ui.value = EmbyViewModel.Ui(step = Step.Password(server, "alex"), error = "Emby did not accept that name and password. Check them and try again.")
+        compose.waitForIdle()
+        text("Emby did not accept").assertExists()
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("pass")
+        text("Sign In").performClick()
+        verify { vm.signIn(server, "alex", "pass") }
+    }
+
+    @Test fun `the Emby Connect code shows where to enter it, then the account's servers`() {
+        ui.value = EmbyViewModel.Ui(step = Step.Code("48213"))
+        show()
+        text("48213").assertExists()
+        text("emby.media/pin").assertExists()
+        text("Cancel").performClick()
+        verify { vm.cancel() }
+
+        val cabin = EmbyConnectServer("aa11", "Cabin", null, "https://cabin", "k")
+        ui.value = EmbyViewModel.Ui(step = Step.ConnectServers(listOf(cabin)))
+        compose.waitForIdle()
+        text("Cabin").performClick()
+        verify { vm.pickConnectServer(cabin) }
+    }
+
+    @Test fun `signed in it shows the server and its libraries`() {
+        setup.value = EmbySetup(server, "user-1", "alex", "t", null)
+        ui.value = EmbyViewModel.Ui(libraries = listOf(ServerLibrary("lib-movies", "Movies", ServerLibraryType.MOVIE)))
+        every { vm.route(any()) } returns com.aeriotv.android.core.media.server.ServerRoute.LOCAL
+        show()
+        text("alex").assertExists()
+        text("Home Emby").assertExists()
+        text("Reconnect").performClick()
+        verify { vm.refresh() }
+        text("Movies").performClick()
+        verify { vm.toggleLibrary("lib-movies") }
+        text("Sign Out").performClick()
+        verify { vm.signOut() }
+    }
+}

@@ -14,6 +14,16 @@ import kotlinx.serialization.json.contentOrNull
 object SeerrParser {
     private const val DECLINED = 3
 
+    /**
+     * The media server a request server is set up for, from `/settings/public`'s `mediaServerType`
+     * (Seerr and Jellyseerr: 1 Plex, 2 Jellyfin, 3 Emby, 4 not set up). Null when the answer has no
+     * such field, as Overseerr's has not.
+     */
+    fun mediaServerType(body: String): Int? {
+        val root = runCatching { Json.parseToJsonElement(body) }.getOrNull() as? JsonObject ?: return null
+        return root.str("mediaServerType")?.toIntOrNull()
+    }
+
     fun page(body: String): SeerrPage? {
         val root = runCatching { Json.parseToJsonElement(body) }.getOrNull() as? JsonObject ?: return null
         val results = root["results"] as? JsonArray ?: return null

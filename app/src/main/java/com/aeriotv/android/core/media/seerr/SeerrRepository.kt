@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.seerr
 
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.MediaServerStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,62 @@ class SeerrRepository internal constructor(
     suspend fun connect(typed: String, localTyped: String = ""): SeerrConnect {
         val token = plex.plex.first()?.accountToken
             ?: return SeerrConnect.Failed("Sign in to Plex first.")
+        return connectWith(typed, localTyped, "Plex") { it.signIn(token) }
+    }
+
+    /**
+     * Connects with the Emby account signed in to, for a home with Emby and no Plex. The request
+     * server must be Seerr or Jellyseerr set up for Emby; [password] is sent once and never kept.
+     */
+    suspend fun connectWithEmby(typed: String, localTyped: String, password: String): SeerrConnect {
+        val userName = plex.emby.first()?.userName?.takeIf { it.isNotBlank() }
+            ?: return SeerrConnect.Failed("Sign in to Emby first.")
+        return connectWith(typed, localTyped, "Emby", ::embyAccepted) { it.signInEmby(userName, password) }
+    }
+
+    /**
+     * Keeps a request server another device signed in to with Emby, with no session yet: the Emby
+     * sign-in may bring one, else settings asks for the Emby password. Makes no request.
+     */
+    suspend fun adoptEmby(url: String) {
+        forget()
+        store.connect(url, "", null, ServerKind.EMBY.label)
+        store.endSession()
+        com.aeriotv.android.core.media.state.ServerNaming.requestsGoTo(ServerKind.EMBY)
+    }
+
+    /** Signs in again with Emby on the request server already connected, when its sign-in has ended. */
+    suspend fun renewWithEmby(password: String): SeerrConnect {
+        val setup = store.setup.first() ?: return SeerrConnect.Failed("Connect a request server first.")
+        val userName = plex.emby.first()?.userName ?: return SeerrConnect.Failed("Sign in to Emby first.")
+        val client = SeerrClient(transport, addressFor(setup))
+        return when (val result = client.signInEmby(userName, password)) {
+            is SeerrSignIn.Ok -> {
+                forget()
+                store.renewSession(result.session)
+                SeerrConnect.Ok
+            }
+            else -> failedSignIn(result, "Emby")
+        }
+    }
+
+    /** Why a request server cannot take an Emby sign-in, or null when it can. */
+    private suspend fun embyAccepted(client: SeerrClient): String? = when (client.mediaServerType()) {
+        EMBY -> null
+        PLEX -> "This request server uses Plex. Sign in to Plex to use it."
+        JELLYFIN -> "This request server uses Jellyfin, not Emby."
+        NOT_SET_UP -> "Finish setting up the request server first."
+        // No answer from an address that does answer, or Overseerr, which has no Emby sign-in.
+        else -> "This request server cannot sign in with Emby. It needs Seerr or Jellyseerr."
+    }
+
+    private suspend fun connectWith(
+        typed: String,
+        localTyped: String,
+        kind: String,
+        accepts: suspend (SeerrClient) -> String? = { null },
+        signIn: suspend (SeerrClient) -> SeerrSignIn,
+    ): SeerrConnect {
         val remote = when (val address = parse(typed)) {
             is Parsed.Url -> address.url
             Parsed.Empty -> null
@@ -58,22 +115,29 @@ class SeerrRepository internal constructor(
         // The home address is tried first; the sign-in works on either, as both reach the same server.
         var failure: SeerrSignIn = SeerrSignIn.Unreachable
         for (url in listOfNotNull(extra, base)) {
-            when (val result = SeerrClient(transport, url).signIn(token)) {
+            val client = SeerrClient(transport, url)
+            val result = signIn(client)
+            if (result is SeerrSignIn.Refused) {
+                // Say why a server of the wrong kind refused, rather than blaming the account.
+                accepts(client)?.let { return SeerrConnect.Failed(it) }
+            }
+            when (result) {
                 is SeerrSignIn.Ok -> {
                     forget()
                     reach.answered()
-                    store.connect(base, result.session, extra)
+                    store.connect(base, result.session, extra, kind)
+                    com.aeriotv.android.core.media.state.ServerNaming.requestsGoTo(ServerKind.ofLabel(kind))
                     return SeerrConnect.Ok
                 }
                 SeerrSignIn.Unreachable -> failure = result
-                else -> return failedSignIn(result)
+                else -> return failedSignIn(result, kind)
             }
         }
-        return failedSignIn(failure)
+        return failedSignIn(failure, kind)
     }
 
-    private fun failedSignIn(result: SeerrSignIn) = when (result) {
-        SeerrSignIn.Refused -> SeerrConnect.Failed("The server did not accept this Plex account.")
+    private fun failedSignIn(result: SeerrSignIn, kind: String = "Plex") = when (result) {
+        SeerrSignIn.Refused -> SeerrConnect.Failed("The server did not accept this $kind account.")
         SeerrSignIn.Blocked -> SeerrConnect.Failed("A protection service in front of the server blocked the sign-in.")
         else -> SeerrConnect.Failed("The server cannot be reached right now.")
     }
@@ -93,6 +157,7 @@ class SeerrRepository internal constructor(
     suspend fun disconnect() {
         forget()
         store.disconnect()
+        com.aeriotv.android.core.media.state.ServerNaming.requestsGoTo(null)
     }
 
     /** The last list read, however old. Never calls the server. */
@@ -148,6 +213,7 @@ class SeerrRepository internal constructor(
      */
     private suspend fun <T> signedIn(call: suspend (SeerrClient, String) -> T?): T? {
         val setup = store.available.first() ?: return null
+        com.aeriotv.android.core.media.state.ServerNaming.requestsGoTo(setup.serverKind?.let(ServerKind::ofLabel))
         val client = SeerrClient(transport, addressFor(setup))
         val session = setup.session
         if (session != null) {
@@ -155,6 +221,9 @@ class SeerrRepository internal constructor(
             if (!client.signedOut(session)) return null
             store.endSession()
         }
+        // Only a request server connected with Plex signs in again on its own; another kind asks for
+        // its own sign-in again, even once Plex is added later. No kind is one from before they were kept.
+        if (setup.serverKind != null && setup.serverKind != ServerKind.PLEX.label) return null
         val token = plex.plex.first()?.accountToken ?: return null
         val fresh = (client.signIn(token) as? SeerrSignIn.Ok)?.session ?: return null
         store.renewSession(fresh)
@@ -176,5 +245,10 @@ class SeerrRepository internal constructor(
 
     private companion object {
         const val STALE_MS = 15 * 60_000L
+        /** Seerr's `MediaServerType` numbers. */
+        const val PLEX = 1
+        const val JELLYFIN = 2
+        const val EMBY = 3
+        const val NOT_SET_UP = 4
     }
 }

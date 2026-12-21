@@ -32,7 +32,7 @@ import kotlinx.coroutines.delay
 class SkipIntroViewModel @Inject constructor(private val repository: MediaServerRepository) : ViewModel() {
     suspend fun intro(videoId: String): Pair<Long, Long>? {
         val ratingKey = ServerKeys.videoRatingKey(videoId) ?: return null
-        val session = repository.session() ?: return null
+        val session = repository.sessionFor(ratingKey) ?: return null
         return session.introMarker(ratingKey)
     }
 }

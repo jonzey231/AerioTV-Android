@@ -10,13 +10,13 @@ class ServerKeysTest {
     @Test fun serverIdsRoundTrip() {
         assertEquals("42", ServerKeys.movieRatingKey(ServerKeys.movieId("42")))
         assertEquals("42", ServerKeys.seriesRatingKey(ServerKeys.seriesId("42")!!))
-        assertEquals("/library/x", ServerKeys.posterThumb(ServerKeys.poster("/library/x")))
+        assertEquals("/library/x", ServerKeys.posterRef(ServerKeys.poster("plex", "/library/x"))?.second)
     }
 
     @Test fun playlistIdsAreNotServerIds() {
         assertNull(ServerKeys.movieRatingKey("2f1c9a3e-uuid"))
         assertNull(ServerKeys.seriesRatingKey(7))
-        assertNull(ServerKeys.posterThumb("https://example.com/p.jpg"))
+        assertNull(ServerKeys.posterRef("https://example.com/p.jpg")?.second)
         assertNull(ServerKeys.seriesId("abc"))
     }
 

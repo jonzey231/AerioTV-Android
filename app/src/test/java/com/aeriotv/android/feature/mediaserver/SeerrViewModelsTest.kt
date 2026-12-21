@@ -57,7 +57,14 @@ class SeerrSettingsViewModelTest {
     private val watcher = mockk<RequestWatcher>(relaxed = true)
     private val share = mockk<MediaServerShare>(relaxed = true)
 
-    private fun viewModel() = SeerrSettingsViewModel(repository, requestStore, watcher, share)
+    private val plexSetup = kotlinx.coroutines.flow.MutableStateFlow<com.aeriotv.android.core.media.PlexSetup?>(null)
+    private val embySetup = kotlinx.coroutines.flow.MutableStateFlow<com.aeriotv.android.core.media.emby.EmbySetup?>(null)
+    private val servers = mockk<com.aeriotv.android.core.media.MediaServerStore> {
+        every { plex } returns plexSetup
+        every { emby } returns embySetup
+    }
+
+    private fun viewModel() = SeerrSettingsViewModel(repository, requestStore, watcher, share, servers)
 
     @Test
     fun `a good connect shares the server and clears the state`() = runTest(main.dispatcher) {
@@ -166,7 +173,7 @@ class DiscoverViewModelTest {
         val rows = vm.rows.value[true]!!
         assertEquals(listOf("Trending Movies", "Popular Movies"), rows.map { it.title })
         assertEquals(listOf(1, 3), rows[0].items.map { it.tmdbId })
-        assertEquals(mapOf(1 to "Request", 3 to SourceBadge.PLEX), rows[0].notes)
+        assertEquals(mapOf(1 to "Request", 3 to SourceBadge.SERVER), rows[0].notes)
         assertEquals(mapOf(4 to "Requested"), rows[1].notes)
         assertNull(vm.rows.value[false])
     }

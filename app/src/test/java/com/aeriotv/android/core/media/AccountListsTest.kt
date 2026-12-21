@@ -1,5 +1,8 @@
 package com.aeriotv.android.core.media
 
+import kotlinx.coroutines.delay
+import com.aeriotv.android.core.media.server.TaggedSession
+import com.aeriotv.android.core.media.server.MediaServerSession
 import com.aeriotv.android.core.data.db.entity.MediaServerLinkEntity
 import com.aeriotv.android.core.media.plex.PlexEndpoints
 import com.aeriotv.android.core.media.plex.PlexResponse
@@ -117,7 +120,7 @@ class AccountListsTest {
     private val clock = MediaTesting.Clock()
     private var session: FakeSession? = FakeSession()
     private var sessionCalls = 0
-    private val mockRepo = mockk<MediaServerRepository> { coEvery { session(any()) } answers { sessionCalls++; session } }
+    private val mockRepo = mockk<MediaServerRepository> { MediaTesting.stubSessions(this, null, onCall = { sessionCalls++ }) { session } }
     private val dao = FakeMediaServerDao()
 
     @Test fun onDeckBecomesTheStartedEpisodesWithTheirPlaylistShow() = runTest {
@@ -135,6 +138,20 @@ class AccountListsTest {
         assertEquals("Show", ep.showTitle)
         assertEquals("77", ep.linkedSeriesKey)
         assertEquals(1_000, ep.viewOffsetMs)
+    }
+
+    /** Two servers answering in 100 and 300 ms take 300 together, not 400. */
+    @Test fun startedShowsAskEveryServerAtOnce() = runTest {
+        fun slow(id: String, ms: Long) = TaggedSession(mockk<MediaServerSession>(relaxed = true) {
+            every { serverId } returns id
+            coEvery { onDeck() } coAnswers { delay(ms); listOf(FakeSession.episode("501", "500", 1, 2)) }
+        })
+        val repository = mockk<MediaServerRepository> { coEvery { sessions(any()) } returns listOf(slow("emby-a", 100), slow("emby-b", 300)) }
+        val shows = ServerStartedShows(repository, dao, foreground(), clock)
+        val from = testScheduler.currentTime
+        shows.refreshIfStale(); advanceUntilIdle()
+        assertEquals(2, shows.episodes.value.size)
+        assertEquals(300, testScheduler.currentTime - from)
     }
 
     @Test fun startedShowsAreAskedForAtMostOnceAMinute() = runTest {

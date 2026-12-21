@@ -24,6 +24,8 @@ data class SeerrSetup(
     val session: String?,
     /** An optional second address for the same server on the home network, tried first. */
     val localUrl: String? = null,
+    /** The media server it adds to ("Plex", "Emby"), as it said when connected; null when not known. */
+    val serverKind: String? = null,
 )
 
 /** The request server on this device. Address and sign-in are encrypted at rest. */
@@ -41,6 +43,7 @@ class SeerrStore internal constructor(
             url,
             cipher.decrypt(prefs[MediaScope.stringKey("seerr_session", s)]),
             cipher.decrypt(prefs[MediaScope.stringKey("seerr_local_url", s)]),
+            prefs[MediaScope.stringKey("seerr_server_kind", s)],
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
@@ -53,14 +56,16 @@ class SeerrStore internal constructor(
             SeerrAccess.visible(s, role)
         }.distinctUntilChanged()
 
-    suspend fun connect(baseUrl: String, session: String, localUrl: String? = null) {
+    suspend fun connect(baseUrl: String, session: String, localUrl: String? = null, serverKind: String? = null) {
         val url = MediaScope.stringKey("seerr_url")
         val sessionKey = MediaScope.stringKey("seerr_session")
         val local = MediaScope.stringKey("seerr_local_url")
+        val kind = MediaScope.stringKey("seerr_server_kind")
         dataStore.edit {
             it[url] = cipher.encrypt(baseUrl).orEmpty()
             it[sessionKey] = cipher.encrypt(session).orEmpty()
             if (localUrl != null) it[local] = cipher.encrypt(localUrl).orEmpty() else it.remove(local)
+            if (serverKind != null) it[kind] = serverKind else it.remove(kind)
         }
     }
 
@@ -76,7 +81,7 @@ class SeerrStore internal constructor(
     }
 
     suspend fun disconnect() {
-        val keys = listOf("seerr_url", "seerr_session", "seerr_local_url").map { MediaScope.stringKey(it) }
+        val keys = listOf("seerr_url", "seerr_session", "seerr_local_url", "seerr_server_kind").map { MediaScope.stringKey(it) }
         dataStore.edit { prefs -> keys.forEach { prefs.remove(it) } }
     }
 }

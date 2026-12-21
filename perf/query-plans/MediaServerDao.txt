@@ -1,0 +1,81 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## MediaServerDao.items
+  SEARCH media_server_item USING INDEX index_media_server_item_kind_tmdbId (kind=?)
+
+## MediaServerDao.item
+  SEARCH media_server_item USING INDEX sqlite_autoindex_media_server_item_1 (ratingKey=?)
+
+## MediaServerDao.clearItems#1
+
+## MediaServerDao.clearItems#2
+  SCAN media_server_item
+
+## MediaServerDao.clearItemsExcept
+  SCAN media_server_item
+
+## MediaServerDao.linkedRatingKeys
+  SEARCH media_server_link USING COVERING INDEX sqlite_autoindex_media_server_link_1 (playlistKey=? AND kind=? AND itemKey=?)
+
+## MediaServerDao.linkedItemKeys
+  SEARCH media_server_link USING COVERING INDEX sqlite_autoindex_media_server_link_1 (playlistKey=? AND kind=?)
+
+## MediaServerDao.links
+  SEARCH media_server_link USING COVERING INDEX sqlite_autoindex_media_server_link_1 (playlistKey=? AND kind=?)
+
+## MediaServerDao.deleteLinks
+  SEARCH media_server_link USING INDEX sqlite_autoindex_media_server_link_1 (playlistKey=? AND kind=?)
+
+## MediaServerDao.clearLinks
+
+## MediaServerDao.playlistByTmdb
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_tmdbId (playlistKey=? AND kind=? AND tmdbId=?)
+
+## MediaServerDao.playlistByTitle
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_cleanTitle (playlistKey=? AND kind=? AND cleanTitle=?)
+
+## MediaServerDao.serverRowKeys
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_generation (playlistKey=? AND kind=? AND generation=?)
+
+## MediaServerDao.serverRowContents
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_generation (playlistKey=? AND kind=? AND generation=?)
+
+## MediaServerDao.updateServerRow
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_itemKey (playlistKey=? AND kind=? AND itemKey=?)
+
+## MediaServerDao.deleteRows
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_itemKey (playlistKey=? AND kind=? AND itemKey=?)
+
+## MediaServerDao.clearServerRows
+  SCAN vod_title
+
+## MediaServerDao.searchServerRows
+  SEARCH vod_title USING INDEX index_vod_title_playlistKey_kind_sortKey (playlistKey=? AND kind=?)
+
+## MediaServerDao.serverTmdbId
+  SEARCH media_server_item USING INDEX sqlite_autoindex_media_server_item_1 (ratingKey=?)
+
+## MediaServerDao.serverRatingKeysByTmdb
+  SEARCH media_server_item USING INDEX index_media_server_item_kind_tmdbId (kind=? AND tmdbId=?)
+
+## MediaServerDao.aliases
+  SEARCH media_server_alias USING COVERING INDEX index_media_server_alias_ratingKey (ratingKey=?)
+
+## MediaServerDao.allAliases
+  SCAN media_server_alias
+
+## MediaServerDao.observeStarted
+  SEARCH i USING INDEX index_media_server_item_kind_tmdbId (kind=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH l USING INDEX index_media_server_link_kind_ratingKey (kind=? AND ratingKey=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+## MediaServerDao.serverViewedAt
+  SEARCH media_server_item USING INDEX index_media_server_item_kind_tmdbId (kind=? AND tmdbId=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+## MediaServerDao.observeItemCount
+  SEARCH media_server_item USING COVERING INDEX index_media_server_item_kind_tmdbId (kind=?)
+
+## MediaServerDao.linkedItemKey
+  SEARCH media_server_link USING INDEX index_media_server_link_kind_ratingKey (kind=? AND ratingKey=?)

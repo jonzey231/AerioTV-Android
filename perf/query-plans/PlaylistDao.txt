@@ -1,0 +1,54 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## PlaylistDao.observeActive
+  SCAN playlists
+  USE TEMP B-TREE FOR ORDER BY
+
+## PlaylistDao.firstActive
+  SCAN playlists
+  USE TEMP B-TREE FOR ORDER BY
+
+## PlaylistDao.byId
+  SEARCH playlists USING INDEX sqlite_autoindex_playlists_1 (id=?)
+
+## PlaylistDao.allOnce
+  SCAN playlists
+  USE TEMP B-TREE FOR ORDER BY
+
+## PlaylistDao.observeAll
+  SCAN playlists
+  USE TEMP B-TREE FOR ORDER BY
+
+## PlaylistDao.setDisplayOrder
+  SEARCH playlists USING INDEX sqlite_autoindex_playlists_1 (id=?)
+
+## PlaylistDao.setAllInactive
+  SCAN playlists
+
+## PlaylistDao.setActiveById
+  SEARCH playlists USING INDEX sqlite_autoindex_playlists_1 (id=?)
+
+## PlaylistDao.deleteById
+  SEARCH playlists USING INDEX sqlite_autoindex_playlists_1 (id=?)
+  SEARCH local_recording USING COVERING INDEX index_local_recording_playlistId (playlistId=?)
+  SEARCH watch_progress USING COVERING INDEX index_watch_progress_playlistId (playlistId=?)
+
+## PlaylistDao.updateCredentials
+  SEARCH playlists USING INDEX sqlite_autoindex_playlists_1 (id=?)
+
+## PlaylistDao.updateChannelCount
+  SEARCH playlists USING INDEX sqlite_autoindex_playlists_1 (id=?)
+
+## PlaylistDao.updateLastEpgRefreshedAt
+  SEARCH playlists USING INDEX sqlite_autoindex_playlists_1 (id=?)
+
+## PlaylistDao.updateEpgSourceFingerprint
+  SEARCH playlists USING INDEX sqlite_autoindex_playlists_1 (id=?)
+
+## PlaylistDao.updateCastAacProfileId
+  SEARCH playlists USING INDEX sqlite_autoindex_playlists_1 (id=?)
+
+## PlaylistDao.clear
+  SCAN playlists
+  SEARCH local_recording USING COVERING INDEX index_local_recording_playlistId (playlistId=?)
+  SEARCH watch_progress USING COVERING INDEX index_watch_progress_playlistId (playlistId=?)

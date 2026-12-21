@@ -1,0 +1,32 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## LocalRecordingDao.observeAllIn
+  SCAN local_recording
+  USE TEMP B-TREE FOR ORDER BY
+
+## LocalRecordingDao.delete
+  SEARCH local_recording USING INTEGER PRIMARY KEY (rowid=?)
+
+## LocalRecordingDao.byId
+  SEARCH local_recording USING INTEGER PRIMARY KEY (rowid=?)
+
+## LocalRecordingDao.allFilePaths
+  SCAN local_recording
+
+## LocalRecordingDao.recordingRows
+  SCAN local_recording
+
+## LocalRecordingDao.allOnceIn
+  SCAN local_recording
+
+## LocalRecordingDao.deleteScope
+  SCAN local_recording
+
+## LocalRecordingDao.allForPlaylist
+  SEARCH local_recording USING INDEX index_local_recording_playlistId (playlistId=?)
+
+## LocalRecordingDao.detachPlaylist
+  SEARCH local_recording USING COVERING INDEX index_local_recording_playlistId (playlistId=?)
+
+## LocalRecordingDao.deleteForPlaylist
+  SEARCH local_recording USING COVERING INDEX index_local_recording_playlistId (playlistId=?)

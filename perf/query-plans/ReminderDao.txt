@@ -1,0 +1,56 @@
+# EXPLAIN QUERY PLAN for each query, written by QueryPlanTest (-PbenchRecord). Do not edit by hand.
+
+## ReminderDao.deleteIn
+  SEARCH reminder USING INDEX sqlite_autoindex_reminder_1 (reminderKey=? AND profileScope=?)
+
+## ReminderDao.getOnceIn
+  SEARCH reminder USING INDEX sqlite_autoindex_reminder_1 (reminderKey=? AND profileScope=?)
+
+## ReminderDao.observeAllIn
+  MULTI-INDEX OR
+  INDEX 1
+  SEARCH reminder USING INDEX index_reminder_playlistId (playlistId=?)
+  INDEX 2
+  USING INDEX sqlite_autoindex_playlists_1 FOR IN-OPERATOR
+  SEARCH reminder USING INDEX index_reminder_playlistId (playlistId=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+## ReminderDao.observeIsSetIn
+  SCAN CONSTANT ROW
+  SCALAR SUBQUERY 2
+  SEARCH reminder USING INDEX sqlite_autoindex_reminder_1 (reminderKey=? AND profileScope=?)
+  USING INDEX sqlite_autoindex_playlists_1 FOR IN-OPERATOR
+
+## ReminderDao.allOnceIn
+  SCAN reminder
+  USE TEMP B-TREE FOR ORDER BY
+
+## ReminderDao.allScopesOnce
+  SCAN reminder
+  USE TEMP B-TREE FOR ORDER BY
+
+## ReminderDao.deleteScope
+  SCAN reminder
+
+## ReminderDao.allVisibleScopesOnce
+  MULTI-INDEX OR
+  INDEX 1
+  SEARCH reminder USING INDEX index_reminder_playlistId (playlistId=?)
+  INDEX 2
+  USING INDEX sqlite_autoindex_playlists_1 FOR IN-OPERATOR
+  SEARCH reminder USING INDEX index_reminder_playlistId (playlistId=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+## ReminderDao.allForPlaylist
+  SEARCH reminder USING INDEX index_reminder_playlistId (playlistId=?)
+
+## ReminderDao.orphansOnce
+  SCAN reminder
+  USING INDEX sqlite_autoindex_playlists_1 FOR IN-OPERATOR
+
+## ReminderDao.visibleAnyScope
+  SEARCH reminder USING INDEX sqlite_autoindex_reminder_1 (reminderKey=?)
+  USING INDEX sqlite_autoindex_playlists_1 FOR IN-OPERATOR
+
+## ReminderDao.rehome
+  SEARCH reminder USING INDEX sqlite_autoindex_reminder_1 (reminderKey=? AND profileScope=?)

@@ -14,17 +14,26 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
-/** The line under the Media Server row in Settings: what is connected. Seerr needs Plex. */
-fun mediaServerSubtitle(plex: Boolean, seerr: Boolean): String =
-    if (plex && seerr) "Plex and Seerr" else "Plex"
+/**
+ * The line under the Media Server row in Settings: what is connected ("Plex", "Plex, Emby and
+ * Seerr"). With nothing connected it reads "Plex", as it always has.
+ */
+fun mediaServerSubtitle(plex: Boolean, seerr: Boolean, emby: Boolean = false): String {
+    val names = listOfNotNull("Plex".takeIf { plex }, "Emby".takeIf { emby }, "Seerr".takeIf { seerr && (plex || emby) })
+    return when (names.size) {
+        0 -> "Plex"
+        1 -> names.single()
+        else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
+    }
+}
 
 @HiltViewModel
 class MediaServerSubtitleViewModel @Inject constructor(
     plex: MediaServerRepository,
     seerr: SeerrRepository,
 ) : ViewModel() {
-    val subtitle = combine(plex.store.plex, seerr.store.setup) { p, s ->
-        mediaServerSubtitle(plex = p?.server != null, seerr = s != null)
+    val subtitle = combine(plex.store.plex, plex.store.emby, seerr.store.setup) { p, e, s ->
+        mediaServerSubtitle(plex = p?.server != null, seerr = s != null, emby = e != null)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), mediaServerSubtitle(false, false))
 }
 

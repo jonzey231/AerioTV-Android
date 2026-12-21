@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.player
 
+import com.aeriotv.android.core.media.testing.MediaTesting
+
 import com.aeriotv.android.core.media.MediaServerRepository
 import com.aeriotv.android.core.media.ServerKeys
 import com.aeriotv.android.core.media.server.MediaServerSession
@@ -23,7 +25,7 @@ class ServerPlaybackViewModelsTest {
         coEvery { item("8") } returns ServerItem("8", ServerItemType.MOVIE, "No file", 1995, null, null, null, null, null)
         coEvery { introMarker("9") } returns (10_000L to 70_000L)
     }
-    private val repository = mockk<MediaServerRepository> { coEvery { session(any()) } returns session }
+    private val repository = mockk<MediaServerRepository> { MediaTesting.stubSessions(this, null) { session } }
 
     @Test
     fun `original quality plays the file itself, a lower one the converted stream at that rate`() = runTest {
@@ -32,7 +34,7 @@ class ServerPlaybackViewModelsTest {
         assertEquals("http://srv/transcode/9?kbps=4000", vm.address("9", Quality.all[2]))
         assertNull(vm.address("8", Quality.ORIGINAL))
         assertEquals("http://srv/transcode/8?kbps=1500", vm.address("8", Quality.all[3]))
-        coEvery { repository.session(any()) } returns null
+        MediaTesting.stubSessions(repository) { null }
         assertNull(vm.address("9", Quality.ORIGINAL))
     }
 
@@ -41,8 +43,8 @@ class ServerPlaybackViewModelsTest {
         val vm = SkipIntroViewModel(repository)
         assertEquals(10_000L to 70_000L, vm.intro(ServerKeys.videoId("9")))
         assertNull(vm.intro("vod:playlist-uuid"))
-        coVerify(exactly = 1) { repository.session(any()) }
-        coEvery { repository.session(any()) } returns null
+        coVerify(exactly = 1) { repository.sessionFor(any(), any()) }
+        MediaTesting.stubSessions(repository) { null }
         assertNull(vm.intro(ServerKeys.videoId("9")))
     }
 
