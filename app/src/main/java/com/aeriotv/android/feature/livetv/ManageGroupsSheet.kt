@@ -764,6 +764,7 @@ fun TvGroupPicker(
                     itemsIndexed(displayGroups, key = { _, g -> g }) { index, group ->
                         val visible = group !in workingHidden
                         val isMoving = movingGroup == group
+                        val isAllChannels = group == PlaylistViewModel.ALL_GROUPS
                         var focused by remember { mutableStateOf(false) }
                         Row(
                             modifier = Modifier
@@ -849,13 +850,24 @@ fun TvGroupPicker(
                                 .padding(horizontal = 22.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (isAllChannels) {
+                                Checkbox(
+                                    checked = visible,
+                                    onCheckedChange = null,
+                                    colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                            }
                             Text(
                                 text = groupSidebarLabel(group),
                                 style = MaterialTheme.typography.titleMedium,
+                                fontWeight = if (isAllChannels) FontWeight.SemiBold else FontWeight.Normal,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(
+                            // All Channels shows its checkbox (as in Default
+                            // order) instead of On / Off; it says Moving while held.
+                            if (!isAllChannels || isMoving) Text(
                                 text = when {
                                     isMoving -> "Moving"
                                     visible -> "On"
