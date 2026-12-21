@@ -61,6 +61,9 @@ fun MediaServerSettingsScreen(
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val emby: EmbyViewModel = hiltViewModel()
     val embySetup by emby.setup.collectAsStateWithLifecycle()
+    val jellyfin: JellyfinViewModel = hiltViewModel()
+    val jellyfinSetup by jellyfin.setup.collectAsStateWithLifecycle()
+    val others = embySetup != null || jellyfinSetup != null
     val openLibrary = LocalOpenServerLibrary.current
     val server = setup?.server
 
@@ -92,6 +95,7 @@ fun MediaServerSettingsScreen(
         onDispose {
             viewModel.cancelSignIn()
             emby.cancel()
+            jellyfin.cancel()
         }
     }
 
@@ -212,7 +216,9 @@ fun MediaServerSettingsScreen(
 
                     item("emby") { EmbySettingsSection(emby) }
 
-                    if (server != null || embySetup != null) {
+                    item("jellyfin") { JellyfinSettingsSection(jellyfin) }
+
+                    if (server != null || others) {
                         item("seerr") { SeerrSettingsSection() }
                     }
 
@@ -220,10 +226,10 @@ fun MediaServerSettingsScreen(
                         item("profiles") {
                             SettingsSection(
                                 header = "Profiles",
-                                footer = ProfileAccountsText.note(perProfile, emby = embySetup != null),
+                                footer = ProfileAccountsText.note(perProfile, others),
                             ) {
                                 SettingsToggleRow(
-                                    title = ProfileAccountsText.title(emby = embySetup != null),
+                                    title = ProfileAccountsText.title(others),
                                     checked = perProfile,
                                     onCheckedChange = viewModel::setPerProfile,
                                 )

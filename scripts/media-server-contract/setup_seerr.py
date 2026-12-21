@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Sets up a fresh Jellyseerr (or Seerr) for the contract check, signed in to and pointed at the
-contract Emby server, as a person would in its first-run screens. The app's own sign-in is then
-checked by SeerrEmbyLiveContractTest. Prints what each step answered."""
+contract Emby or Jellyfin server, as a person would in its first-run screens. The app's own sign-in is then
+checked by SeerrLiveContractTest. Prints what each step answered."""
 import argparse, http.cookiejar, json, sys, time, urllib.error, urllib.request
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--url", default="http://localhost:5055")
-    p.add_argument("--emby-host", default="emby")
-    p.add_argument("--emby-port", type=int, default=8096)
+    p.add_argument("--kind", choices=["emby", "jellyfin"], default="emby")
+    p.add_argument("--host", help="the media server's name on the shared network; its kind when not given")
+    p.add_argument("--port", type=int, default=8096)
     p.add_argument("--user", default="contract")
     p.add_argument("--password", default="contract-pass")
     a = p.parse_args()
@@ -45,15 +46,15 @@ def main():
     signed = False
     for _ in range(10):
         status, _ = call("/auth/jellyfin", "POST", {
-            "username": a.user, "password": a.password, "hostname": a.emby_host, "port": a.emby_port,
-            "useSsl": False, "urlBase": "", "email": "contract@example.test", "serverType": 3,
+            "username": a.user, "password": a.password, "hostname": a.host or a.kind, "port": a.port,
+            "useSsl": False, "urlBase": "", "email": "contract@example.test", "serverType": 3 if a.kind == "emby" else 2,
         })
         if status == 200:
             signed = True
             break
         time.sleep(5)
     if not signed:
-        sys.exit("first sign-in with Emby failed")
+        sys.exit("first sign-in with " + a.kind + " failed")
     call("/settings/jellyfin/library?sync=true")
     call("/settings/initialize", "POST", {})
     status, text = call("/settings/public")

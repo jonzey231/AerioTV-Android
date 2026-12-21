@@ -2,6 +2,8 @@ package com.aeriotv.android.core.media.emby
 
 import com.aeriotv.android.BuildConfig
 import com.aeriotv.android.core.media.MediaServerRepository
+import com.aeriotv.android.core.media.server.ServerAddress
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.server.ServerLibrary
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
@@ -47,7 +49,7 @@ class EmbyAccess internal constructor(
     /** Signs in as [userName]; the password is sent once and not kept. False when it was refused. */
     suspend fun signIn(server: EmbyServer, userName: String, password: String): Boolean {
         val signIn = client().signIn(server.address, userName, password) ?: return false
-        store.signInEmby(server.copy(id = signIn.serverId.ifBlank { server.id }), signIn)
+        store.signInTo(ServerKind.EMBY, server.copy(id = signIn.serverId.ifBlank { server.id }), signIn)
         return true
     }
 
@@ -61,7 +63,7 @@ class EmbyAccess internal constructor(
             val info = client.serverInfo(address) ?: continue
             if (!info.id.equals(server.id, ignoreCase = true)) continue
             val signIn = client.connectExchange(address, server, account) ?: return false
-            store.signInEmby(EmbyServer(server.id, server.name, address), signIn)
+            store.signInTo(ServerKind.EMBY, EmbyServer(server.id, server.name, address), signIn)
             return true
         }
         return false
@@ -69,30 +71,20 @@ class EmbyAccess internal constructor(
 
     /** The libraries of the server signed in to; null when it did not answer or none is. */
     suspend fun libraries(): List<ServerLibrary>? {
-        val setup = store.emby.first() ?: return null
+        val setup = store.account(ServerKind.EMBY).first() ?: return null
         val client = client()
         return client.libraries(client.base(setup.server.address), setup.token, setup.userId)
     }
 
-    suspend fun setLibraries(keys: Set<String>?) = store.setEmbyLibraries(keys)
+    suspend fun setLibraries(keys: Set<String>?) = store.setLibraries(ServerKind.EMBY, keys)
 
-    suspend fun signOut() = repository.signOutEmby()
+    suspend fun signOut() = repository.signOut(ServerKind.EMBY)
 
     companion object {
         /** "192.168.1.20" to "http://192.168.1.20:8096"; null for something that is not an address. */
-        fun normalize(typed: String): String? {
-            val trimmed = typed.trim().trimEnd('/').removeSuffix("/emby").removeSuffix("/Emby").trimEnd('/')
-            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
-            val withScheme = if ("://" in trimmed) trimmed else "http://$trimmed"
-            val uri = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return null
-            val host = uri.host ?: return null
-            if (uri.scheme != "http" && uri.scheme != "https") return null
-            val port = if (uri.port != -1 || "://" in trimmed) uri.port else DEFAULT_PORT
-            val path = uri.rawPath.orEmpty().trimEnd('/')
-            val hostPart = if (':' in host && !host.startsWith("[")) "[$host]" else host
-            return "${uri.scheme}://$hostPart" + (if (port != -1) ":$port" else "") + path
-        }
+        fun normalize(typed: String): String? =
+            ServerAddress.normalize(typed.trim().trimEnd('/').removeSuffix("/emby").removeSuffix("/Emby"))
 
-        const val DEFAULT_PORT = 8096
+        const val DEFAULT_PORT = ServerAddress.DEFAULT_PORT
     }
 }

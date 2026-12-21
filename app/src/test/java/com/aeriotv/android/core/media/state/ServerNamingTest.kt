@@ -67,10 +67,10 @@ class ServerNamingTest {
     }
 
     @Test fun `the settings subtitle names every server set up`() {
-        assertEquals("Emby", mediaServerSubtitle(plex = false, seerr = false, emby = true))
-        assertEquals("Emby and Seerr", mediaServerSubtitle(plex = false, seerr = true, emby = true))
-        assertEquals("Plex and Emby", mediaServerSubtitle(plex = true, seerr = false, emby = true))
-        assertEquals("Plex, Emby and Seerr", mediaServerSubtitle(plex = true, seerr = true, emby = true))
-        assertEquals("Plex", mediaServerSubtitle(plex = false, seerr = true, emby = false))
+        assertEquals("Emby", mediaServerSubtitle(setOf(ServerKind.EMBY), seerr = false))
+        assertEquals("Emby and Seerr", mediaServerSubtitle(setOf(ServerKind.EMBY), seerr = true))
+        assertEquals("Plex and Emby", mediaServerSubtitle(setOf(ServerKind.PLEX, ServerKind.EMBY), seerr = false))
+        assertEquals("Plex, Emby and Seerr", mediaServerSubtitle(setOf(ServerKind.PLEX, ServerKind.EMBY), seerr = true))
+        assertEquals("Plex", mediaServerSubtitle(setOf(), seerr = true))
     }
 }

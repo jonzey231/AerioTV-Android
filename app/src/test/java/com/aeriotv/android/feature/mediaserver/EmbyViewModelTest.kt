@@ -1,5 +1,6 @@
 package com.aeriotv.android.feature.mediaserver
 
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.MediaServerStore
 import com.aeriotv.android.core.media.emby.EmbyAccess
 import com.aeriotv.android.core.media.emby.EmbyConnect
@@ -50,7 +51,7 @@ class EmbyViewModelTest {
         coEvery { libraries() } returns listOf(ServerLibrary("lib-movies", "Movies", com.aeriotv.android.core.media.server.ServerLibraryType.MOVIE))
     }
     private val emby = MutableStateFlow<EmbySetup?>(null)
-    private val store = mockk<MediaServerStore> { every { this@mockk.emby } returns this@EmbyViewModelTest.emby }
+    private val store = mockk<MediaServerStore> { every { account(ServerKind.EMBY) } returns this@EmbyViewModelTest.emby }
 
     private val share = mockk<com.aeriotv.android.core.media.share.MediaServerShare>(relaxed = true)
     private val seerrSetup = MutableStateFlow<com.aeriotv.android.core.media.seerr.SeerrSetup?>(null)
@@ -179,8 +180,18 @@ class EmbyViewModelTest {
         coEvery { access.signIn(server, "kid", "") } returns true
         vm().pick(server, kid)
         advanceUntilIdle()
-        coVerify(exactly = 1) { share.embyChanged() }
-        coVerify(exactly = 1) { share.applyWaiting(com.aeriotv.android.core.media.server.ServerKind.EMBY) }
+        coVerify(exactly = 1) { share.serverChanged(ServerKind.EMBY) }
+        coVerify(exactly = 1) { share.applyWaiting(ServerKind.EMBY) }
+    }
+
+    @Test fun `leaving as the sign-in ends does not stop it being shared`() = runTest(main.dispatcher) {
+        coEvery { access.signIn(server, "kid", "") } returns true
+        val vm = vm()
+        // The page is left, which cancels, while the sign-in is being shared.
+        coEvery { share.serverChanged(ServerKind.EMBY) } coAnswers { vm.cancel(); kotlinx.coroutines.yield() }
+        vm.pick(server, kid)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { share.applyWaiting(ServerKind.EMBY) }
     }
 
     @Test fun `a library choice is shared`() = runTest(main.dispatcher) {
@@ -190,7 +201,7 @@ class EmbyViewModelTest {
         vm.toggleLibrary("lib-movies")
         advanceUntilIdle()
         coVerify { access.setLibraries(emptySet()) }
-        coVerify(exactly = 1) { share.embyChanged() }
+        coVerify(exactly = 1) { share.serverChanged(ServerKind.EMBY) }
     }
 
     @Test fun `signing out takes the request server signed in with Emby, and only that one`() = runTest(main.dispatcher) {
@@ -198,7 +209,7 @@ class EmbyViewModelTest {
         vm().signOut()
         advanceUntilIdle()
         coVerify(exactly = 0) { seerr.disconnect() }
-        coVerify(exactly = 1) { share.embyRemoved() }
+        coVerify(exactly = 1) { share.serverRemoved(ServerKind.EMBY) }
         seerrSetup.value = com.aeriotv.android.core.media.seerr.SeerrSetup("https://r", "s", serverKind = "Emby")
         vm().signOut()
         advanceUntilIdle()
@@ -208,7 +219,7 @@ class EmbyViewModelTest {
 
     @Test fun `leaving the page does not cut off sharing a finished sign-in`() = runTest(main.dispatcher) {
         coEvery { access.signIn(server, "kid", "") } returns true
-        coEvery { share.embyChanged() } coAnswers { kotlinx.coroutines.delay(1_000) }
+        coEvery { share.serverChanged(ServerKind.EMBY) } coAnswers { kotlinx.coroutines.delay(1_000) }
         val vm = vm()
         vm.pick(server, kid)
         advanceTimeBy(10)
@@ -218,7 +229,7 @@ class EmbyViewModelTest {
     }
 
     @Test fun `leaving the page does not stop a sign-out half way`() = runTest(main.dispatcher) {
-        coEvery { share.embyRemoved() } coAnswers { kotlinx.coroutines.delay(1_000) }
+        coEvery { share.serverRemoved(ServerKind.EMBY) } coAnswers { kotlinx.coroutines.delay(1_000) }
         val vm = vm()
         vm.signOut()
         advanceTimeBy(10)

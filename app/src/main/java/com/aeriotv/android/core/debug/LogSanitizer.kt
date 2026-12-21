@@ -65,6 +65,9 @@ internal object LogSanitizer {
         "(?i)\\b(Bearer|ApiKey|Api-Key|Token)\\s+([A-Za-z0-9._=\\-]{8,})",
     )
 
+    /** `Token="xyz"` inside a Jellyfin or Emby authorization value, wherever that value is printed. */
+    private val QUOTED_TOKEN = Regex("(?i)\\b(Token=\\\\?\")[^\"\\\\]+")
+
     private val JWT = Regex(
         "\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\b",
     )
@@ -88,6 +91,7 @@ internal object LogSanitizer {
         out = JWT.replace(out, "eyJ***")
         out = JSON_CREDENTIAL.replace(out) { mr -> "\"${mr.groupValues[1]}\":\"***\"" }
         out = INLINE_PREFIX.replace(out) { mr -> "${mr.groupValues[1]} ***" }
+        out = QUOTED_TOKEN.replace(out) { mr -> mr.groupValues[1] + "***" }
         out = QUERY_PARAM.replace(out) { mr -> mr.groupValues[1] + "***" }
         return out
     }

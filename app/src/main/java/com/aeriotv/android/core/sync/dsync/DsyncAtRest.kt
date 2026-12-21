@@ -1,7 +1,8 @@
 package com.aeriotv.android.core.sync.dsync
 
-import com.aeriotv.android.core.media.share.EmbyAccountPart
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.share.PlexAccountPart
+import com.aeriotv.android.core.media.share.UserAccountPart
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -21,7 +22,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * empty key to the server. Pure, so the unit test pins it.
  */
 object DsyncAtRest {
-    /** The categories that carry a secret: the tmdbKey's key and a profile's Plex and Emby sign-ins. */
+    /** The categories that carry a secret: the tmdbKey's key and a profile's media server sign-ins. */
     val SECRET = setOf(DsyncKey.TmdbKey, DsyncKey.MediaServers, DsyncKey.MediaServerAccounts)
 
     private const val API_KEY = "apiKey"
@@ -67,10 +68,9 @@ object DsyncAtRest {
      * part, so a copy sealed whole still reads once an update knows the part.
      */
     private fun mapAccounts(data: JsonObject, f: (String) -> String?, opening: Boolean): JsonObject? {
-        val known = MEDIA_SECRETS.toMap()
         return JsonObject(
             data.mapValues { (name, part) ->
-                val fields = known[name]
+                val fields = MEDIA_SECRETS[name]
                 if (opening || fields == null || part !is JsonObject) {
                     mapStrings(part, f) ?: return null
                 } else {
@@ -86,11 +86,10 @@ object DsyncAtRest {
         is JsonPrimitive -> if (e.isString && e.content.isNotEmpty()) f(e.content)?.let(::JsonPrimitive) else e
     }
 
-    /** Each media server sign-in part and its fields that are secret. The Emby address is too. */
-    private val MEDIA_SECRETS = listOf(
-        PlexAccountPart.PART to listOf(PlexAccountPart.TOKEN),
-        EmbyAccountPart.PART to listOf(EmbyAccountPart.TOKEN, "address", EmbyAccountPart.SEERR_SESSION),
-    )
+    /** Each media server sign-in part and its fields that are secret. An address is too. */
+    private val MEDIA_SECRETS: Map<String, List<String>> =
+        ServerKind.USER_KINDS.associate { UserAccountPart.part(it) to UserAccountPart.SECRETS } +
+            (PlexAccountPart.PART to listOf(PlexAccountPart.TOKEN))
 
     private fun mapField(data: JsonObject, name: String, f: (String) -> String?): JsonObject? {
         val v = (data[name] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return data

@@ -20,14 +20,15 @@ paths:
   - "app/src/test/resources/media-server/**"
   - "scripts/media-server-coverage.py"
 ---
-# Media servers (Plex, Emby, Seerr)
+# Media servers (Plex, Emby, Jellyfin, Seerr)
 
 `docs/MediaServers.md` explains how this works. Read the section you need before changing it.
 To add a server type, use the add-media-server skill. To write tests, fixtures or fakes, use the
 media-server-mocks skill.
 
 - Library, watch, playback and screens talk to a server only through `MediaServerSession`. Server
-  specifics stay in that server's package (`core/media/plex/`, `core/media/emby/`).
+  specifics stay in that server's package (`core/media/plex/`, `core/media/emby/`,
+  `core/media/jellyfin/`); what Emby and Jellyfin share is in `core/media/server/`.
 - A title can be on several servers and in the playlist at once. Never assume one server or one
   copy. Anything that names a server title keeps the server it came from. Do not add to the
   single-server assumptions listed in `docs/MediaServers.md` section 3.
@@ -40,13 +41,15 @@ media-server-mocks skill.
   test.
 - Old apps must keep working. New shared data goes in a new part of the `mediaServers` category or
   `media_servers.v1.json`, never in an existing category. Setup parts hold no tokens; a sign-in
-  other than Plex's travels only as its own part of `mediaServerAccounts` sealed by `DsyncAtRest`
-  (Drive: behind Credentials), never a password. Watchlist and hidden lists go through
-  `SyncableMarks`, and `ServerKeys.isServerMark` must recognize every server key form.
-- The request server (Seerr) signs in with the Plex token when Plex is set up, else with the Emby
-  account (password asked each time, never kept; Seerr or Jellyseerr set up for Emby only). Do not
-  assume either sign-in exists. Cross-app cases in
+  other than Plex's travels only as its own part of `mediaServerAccounts` (`<id>Account`), sealed
+  by `DsyncAtRest` (Drive: behind Credentials), never a password. Watchlist and hidden lists go
+  through `SyncableMarks`, and `ServerKeys.isServerMark` must recognize every server key form.
+- The request server (Seerr) signs in with the Plex token when Plex is set up, else with the Emby or
+  Jellyfin account (password asked each time, never kept; Seerr or Jellyseerr set up for that server
+  only). Do not assume any sign-in exists, nor that it uses the first one. Cross-app cases in
   `app/src/test/resources/media-server/*-cases.json` change in the Apple and Roku repos too.
+- Any mix of a playlist and the servers must work, none included (`ServerMixTest`). Code outside a
+  server's package takes a `ServerKind` instead of naming a kind other than Plex.
 - A server title's watch state lives on the server, never in the local progress table or sync.
 - Setup keys are read through `MediaScope` so each profile gets its own.
 - A Room entity or index change bumps the database version and adds a `Migration`.
@@ -61,4 +64,4 @@ media-server-mocks skill.
 - Performance is held by `MediaServerBudgetsTest` (exact request and query counts),
   `MediaServerBenchmarkTest` (timing baselines) and the query-plan snapshots; see
   `docs/Performance.md`. A second server must cost no more than the work it adds: never per row,
-  never a request per poster, and two servers no more than twice one.
+  never a request per poster, two servers no more than twice one and three no more than three times.

@@ -11,6 +11,7 @@ import com.aeriotv.android.core.media.MediaScope
 import com.aeriotv.android.core.media.MediaServerLibrary
 import com.aeriotv.android.core.media.MediaServerRepository
 import com.aeriotv.android.core.media.server.ServerKind
+import com.aeriotv.android.core.media.server.UserServerSetup
 import com.aeriotv.android.core.media.seerr.SeerrRepository
 import com.aeriotv.android.core.preferences.AppPreferences
 import com.aeriotv.android.core.sync.DriveSyncWorker
@@ -33,7 +34,7 @@ private val Context.shareDataStore: DataStore<Preferences> by preferencesDataSto
  * This device's side of [SharedSetup]: records what the person changes here and brings the device
  * in line with what arrives from another one. Arriving settings never sign anyone in: with no Plex
  * sign-in they wait, and settings says "Sign in to finish". Sign-ins travel only as their own
- * account parts ([PlexAccountPart], [EmbyAccountPart]).
+ * account parts ([PlexAccountPart], [UserAccountPart]).
  */
 @Singleton
 class MediaServerShare internal constructor(
@@ -44,7 +45,7 @@ class MediaServerShare internal constructor(
     private val seerr: SeerrRepository,
     private val preferences: AppPreferences,
     private val account: PlexAccountSync,
-    private val emby: EmbyAccountSync,
+    private val others: UserAccountSync,
     private val clock: () -> Long,
     private val pushToDrive: (Context) -> Unit,
 ) {
@@ -55,9 +56,9 @@ class MediaServerShare internal constructor(
         seerr: SeerrRepository,
         preferences: AppPreferences,
         account: PlexAccountSync,
-        emby: EmbyAccountSync,
+        others: UserAccountSync,
     ) : this(
-        context, context.shareDataStore, plex, library, seerr, preferences, account, emby,
+        context, context.shareDataStore, plex, library, seerr, preferences, account, others,
         System::currentTimeMillis, { DriveSyncWorker.enqueueOneShotPush(it) },
     )
 
@@ -79,7 +80,7 @@ class MediaServerShare internal constructor(
     }
 
     /** Changes when a sign-in the `mediaServerAccounts` category carries changes. */
-    val accountsSource: Flow<String> get() = plex.store.embyAccountStamps
+    val accountsSource: Flow<String> get() = plex.store.userAccountStamps
 
     /**
      * What a profile sends in the `mediaServerAccounts` category over [base]: its own sign-ins to
@@ -87,21 +88,26 @@ class MediaServerShare internal constructor(
      */
     suspend fun accountsOutgoing(base: JsonObject?, isBase: Boolean): JsonObject? {
         var doc = base ?: JsonObject(emptyMap())
-        emby.outgoing(isBase)?.let { doc = SharedSetup.with(doc, EmbyAccountPart.PART, it) }
+        for ((kind, part) in others.outgoing(isBase)) doc = SharedSetup.with(doc, UserAccountPart.part(kind), part)
         return doc.takeIf { it.isNotEmpty() }
     }
 
     /** Takes in a profile's `mediaServerAccounts` data. True when this device should send its own back. */
     suspend fun receiveAccounts(remote: JsonObject, isBase: Boolean): Boolean {
         val separateOff = SharedSetup.flagOf(stored(), SharedSetup.PER_PROFILE) == false
-        val part = EmbyAccountPart.of(remote) ?: return emby.outgoing(isBase) != null
-        val result = emby.receive(part, isBase, separateOff)
-        // A request server signed in to with Emby waits for the Emby sign-in.
-        // The setup part is the default profile's and the libraries came with the sign-in: only the
-        // request server signed in to with Emby waits for it.
-        if (result.signedIn) requestServerWaiting(ServerKind.EMBY)
-        EmbyAccountPart.account(part)?.let { emby.takeSeerrSession(it) }
-        return result.localIsNewer
+        val (sent, missing) = ServerKind.USER_KINDS.partition { UserAccountPart.of(remote, it) != null }
+        // A kind signed in to or out of here that the other side has never heard of is sent back.
+        var sendBack = missing.isNotEmpty() && others.outgoing(isBase).keys.any { it in missing }
+        for (kind in sent) {
+            val part = UserAccountPart.of(remote, kind) ?: continue
+            val result = others.receive(kind, part, isBase, separateOff)
+            // The setup part is the default profile's and the libraries came with the sign-in: only
+            // the request server signed in to with this kind waits for it.
+            if (result.signedIn) requestServerWaiting(kind)
+            UserAccountPart.account(part, kind)?.let { others.takeSeerrSession(kind, it) }
+            if (result.localIsNewer) sendBack = true
+        }
+        return sendBack
     }
 
     /** Takes in a profile's data from Dispatcharr Sync. True when this device should send its own back. */
@@ -135,10 +141,9 @@ class MediaServerShare internal constructor(
             val here = SharedSetup.Plex(server.id, server.name, setup.libraryKeys)
             doc = SharedSetup.with(doc, SharedSetup.PLEX, SharedSetup.plex(here, 0))
         }
-        val embySetup = plex.store.emby.first()
-        if (embySetup != null && SharedSetup.EMBY !in doc) {
-            val here = SharedSetup.Emby(embySetup.server.id, embySetup.server.name, embySetup.libraryKeys)
-            doc = SharedSetup.with(doc, SharedSetup.EMBY, SharedSetup.emby(here, 0))
+        for ((kind, other) in plex.store.accounts.first()) {
+            val part = SharedSetup.part(kind)
+            if (part !in doc) doc = SharedSetup.with(doc, part, SharedSetup.server(shared(other), 0))
         }
         val seerrSetup = seerr.store.setup.first()
         val url = seerrSetup?.baseUrl
@@ -166,31 +171,35 @@ class MediaServerShare internal constructor(
         if (!ownAccount()) record(SharedSetup.PLEX, SharedSetup.removed(now()))
     }
 
-    /** The Emby server or its libraries were picked here, or Emby was signed in to. */
-    suspend fun embyChanged() {
+    private fun shared(setup: UserServerSetup) = SharedSetup.Server(setup.server.id, setup.server.name, setup.libraryKeys)
+
+    /** The server of [kind] (not Plex) or its libraries were picked here, or it was signed in to. */
+    suspend fun serverChanged(kind: ServerKind) {
         // A profile with its own account sends it with that account, not to everyone.
         if (ownAccount()) return
-        val setup = plex.store.emby.first() ?: return
-        record(SharedSetup.EMBY, SharedSetup.emby(SharedSetup.Emby(setup.server.id, setup.server.name, setup.libraryKeys), now()))
+        val setup = plex.store.account(kind).first() ?: return
+        record(SharedSetup.part(kind), SharedSetup.server(shared(setup), now()))
     }
 
-    suspend fun embyRemoved() {
-        if (!ownAccount()) record(SharedSetup.EMBY, SharedSetup.removed(now()))
+    suspend fun serverRemoved(kind: ServerKind) {
+        if (!ownAccount()) record(SharedSetup.part(kind), SharedSetup.removed(now()))
     }
 
     suspend fun seerrChanged() {
         val setup = seerr.store.setup.first() ?: return
         val at = now()
-        record(
-            listOfNotNull(
-                SharedSetup.SEERR to SharedSetup.seerr(setup.baseUrl, at),
-                setup.serverKind?.let { SharedSetup.SEERR_SIGN_IN to SharedSetup.seerrSignIn(it, at) },
-            ),
-        )
-        // An Emby-signed request session travels with the Emby sign-in.
-        if (setup.serverKind == com.aeriotv.android.core.media.server.ServerKind.EMBY.label && plex.store.emby.first() != null) {
-            plex.store.touchEmbyAccount()
+        // A profile with its own account keeps its request server to itself, as it does its servers.
+        if (!ownAccount()) {
+            record(
+                listOfNotNull(
+                    SharedSetup.SEERR to SharedSetup.seerr(setup.baseUrl, at),
+                    setup.serverKind?.let { SharedSetup.SEERR_SIGN_IN to SharedSetup.seerrSignIn(it, at) },
+                ),
+            )
         }
+        // A request session signed in to with another server than Plex travels with that sign-in.
+        val kind = setup.serverKind?.let(ServerKind::ofLabel)?.takeIf { it != ServerKind.PLEX } ?: return
+        if (plex.store.account(kind).first() != null) plex.store.touchAccount(kind)
     }
 
     suspend fun seerrRemoved() {
@@ -214,7 +223,7 @@ class MediaServerShare internal constructor(
     suspend fun receive(remote: JsonObject): Boolean = lock.withLock {
         val before = current()
         // A sign-in is never kept here: this document also goes to Google Drive.
-        val arriving = JsonObject(remote - PlexAccountPart.PART - EmbyAccountPart.PART)
+        val arriving = JsonObject(remote - PlexAccountPart.PART - ServerKind.USER_KINDS.map(UserAccountPart::part).toSet())
         val merged = SharedSetup.merge(before, arriving)
         if (stored() != merged) save(merged)
         val changed = merged.keys.filter { merged[it] != before[it] }.toSet()
@@ -229,10 +238,10 @@ class MediaServerShare internal constructor(
     suspend fun applyWaiting(kind: ServerKind? = null) = lock.withLock {
         val doc = stored()
         val seerrKind = SharedSetup.seerrKindOf(doc) ?: ServerKind.PLEX.label
-        val parts = when (kind) {
-            null -> setOf(SharedSetup.PLEX, SharedSetup.EMBY, SharedSetup.SEERR)
-            ServerKind.PLEX -> setOfNotNull(SharedSetup.PLEX, SharedSetup.SEERR.takeIf { seerrKind == kind.label })
-            ServerKind.EMBY -> setOfNotNull(SharedSetup.EMBY, SharedSetup.SEERR.takeIf { seerrKind == kind.label })
+        val parts = if (kind == null) {
+            ServerKind.entries.map(SharedSetup::part) + SharedSetup.SEERR
+        } else {
+            listOfNotNull(SharedSetup.part(kind), SharedSetup.SEERR.takeIf { seerrKind == kind.label })
         }
         // A removal recorded before this sign-in has nothing to do with it.
         apply(doc, parts.filterNot { SharedSetup.isRemoved(doc, it) }.toSet())
@@ -252,7 +261,7 @@ class MediaServerShare internal constructor(
                 SharedSetup.flagOf(doc, SharedSetup.PER_PROFILE)?.let { plex.store.setPerProfile(it) }
             }
             if (SharedSetup.PLEX in parts) applyPlex(doc)
-            if (SharedSetup.EMBY in parts) applyEmby(doc)
+            ServerKind.USER_KINDS.forEach { if (SharedSetup.part(it) in parts) applyServer(it, doc) }
             if (SharedSetup.SEERR in parts || SharedSetup.SEERR_SIGN_IN in parts) applySeerr(doc)
             // "Notify Me When Ready" and playlist reporting stay per device: a document from an
             // older build may still carry them, and they are kept but not applied.
@@ -265,8 +274,8 @@ class MediaServerShare internal constructor(
     private suspend fun applyPlex(doc: JsonObject) {
         val setup = plex.store.plex.first() ?: return
         if (SharedSetup.isRemoved(doc, SharedSetup.PLEX)) {
-            // A request server signed in to with Emby stays.
-            if (!seerrViaEmby()) seerr.disconnect()
+            // A request server signed in to with another server stays.
+            if (seerr.store.setup.first()?.viaPlex != false) seerr.disconnect()
             plex.signOut()
             library.clear()
             return
@@ -280,19 +289,19 @@ class MediaServerShare internal constructor(
         plex.store.setLibraries(wanted.libraries)
     }
 
-    private suspend fun seerrViaEmby() =
-        seerr.store.setup.first()?.serverKind == com.aeriotv.android.core.media.server.ServerKind.EMBY.label
+    /** The kind of server the request server was signed in to with; null when none or not known. */
+    private suspend fun requestsVia(): ServerKind? = seerr.store.setup.first()?.serverKind?.let(ServerKind::ofLabel)
 
-    /** Only the libraries of the same server are taken; the sign-in comes as [EmbyAccountPart]. */
-    private suspend fun applyEmby(doc: JsonObject) {
-        val setup = plex.store.emby.first() ?: return
-        if (SharedSetup.isRemoved(doc, SharedSetup.EMBY)) {
-            if (seerrViaEmby()) seerr.disconnect()
-            plex.signOutEmby()
+    /** Only the libraries of the same server are taken; the sign-in comes as [UserAccountPart]. */
+    private suspend fun applyServer(kind: ServerKind, doc: JsonObject) {
+        val setup = plex.store.account(kind).first() ?: return
+        if (SharedSetup.isRemoved(doc, SharedSetup.part(kind))) {
+            if (requestsVia() == kind) seerr.disconnect()
+            plex.signOut(kind)
             return
         }
-        val wanted = SharedSetup.embyOf(doc) ?: return
-        if (setup.server.id == wanted.serverId) plex.store.setEmbyLibraries(wanted.libraries)
+        val wanted = SharedSetup.serverOf(doc, kind) ?: return
+        if (setup.server.id == wanted.serverId) plex.store.setLibraries(kind, wanted.libraries)
     }
 
     private suspend fun applySeerr(doc: JsonObject) {
@@ -302,16 +311,18 @@ class MediaServerShare internal constructor(
             return
         }
         val url = SharedSetup.seerrUrl(doc) ?: return
-        if (here?.baseUrl == url) return
-        val kind = SharedSetup.seerrKindOf(doc) ?: ServerKind.PLEX.label
-        if (kind == ServerKind.EMBY.label) {
-            // Signed in to with Emby: the address is kept and the session comes with the Emby
-            // sign-in, else the password is asked for once. Plex is never tried.
-            if (plex.store.emby.first() != null) seerr.adoptEmby(url)
-        } else if (kind == ServerKind.PLEX.label && plex.store.plex.first() != null) {
-            seerr.connect(url)
-        }
+        val said = SharedSetup.seerrKindOf(doc)
+        // The same address may have moved to another server; written before kinds, it says nothing.
+        if (here?.baseUrl == url && (said == null || said == (here.serverKind ?: ServerKind.PLEX.label))) return
         // A kind this version does not know waits for an update: Plex would only be refused.
+        val kind = if (said == null) ServerKind.PLEX else ServerKind.ofLabel(said) ?: return
+        if (kind == ServerKind.PLEX) {
+            if (plex.store.plex.first() != null) seerr.connect(url)
+        } else if (plex.store.account(kind).first() != null) {
+            // The address is kept and the session comes with that server's sign-in, else its
+            // password is asked for once. Plex is never tried.
+            seerr.adopt(kind, url)
+        }
     }
 
     private fun decode(text: String?): JsonObject =

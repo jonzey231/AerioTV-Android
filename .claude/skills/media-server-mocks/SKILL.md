@@ -14,11 +14,12 @@ fixtures in `app/src/test/resources/media-server/`.
 | Testing | Use |
 |---|---|
 | Parsing a server answer | A fixture file and the parser directly |
-| What a client sends (address, method, headers, body) and how it reads the answer | The client with a recording fake `<Type>Transport` that answers from fixtures (see `plex/RecordingPlexTransport` and `PlexClientCallsTest`, or `emby/RecordingEmbyTransport` with `routes(...)` and `EmbyClientCallsTest`) |
+| What a client sends (address, method, headers, body) and how it reads the answer | The client with a recording fake `<Type>Transport` that answers from fixtures (see `plex/RecordingPlexTransport` and `PlexClientCallsTest`, or `emby/RecordingEmbyTransport` with `routes(...)` and `EmbyClientCallsTest`; `jellyfin/FakeJellyfin` uses the same one) |
 | The real Ktor transport (timeouts, redirects, TLS, headers on the wire) | `LocalHttpServer` on loopback |
 | Library, watch, Continue Watching, screens' view models | `testing/FakeSession`, `testing/FakeMediaServerDao`, `testing/MediaTesting` |
 | Store, profiles, sync | `MediaTesting.store(...)`, `MediaTesting.activateProfile(...)`, in-memory DataStore, `resetGlobals()` in setup |
-| What every server type must do the same way | `scenarios/ServerScenarios`, run once per type (`PlexScenariosTest`, `EmbyScenariosTest`) |
+| What must hold in every mix of a playlist and servers (16 with three kinds) | `scenarios/ServerMixTest` |
+| What every server type must do the same way | `scenarios/ServerScenarios`, run once per type (`PlexScenariosTest`, `EmbyScenariosTest`, `JellyfinScenariosTest`) |
 | Whether the fixtures still match the real server | The live contract tests in `live/` (skipped without a server; see "Real servers" below) |
 | The app on an emulator or device with no server | `scripts/fake-emby/fake_emby.py` (fixture library, or `--large 20000`) |
 
@@ -72,7 +73,7 @@ Sync (shared-cases files and `SyncableMarksGuardTest`):
 - Server-only marks never leave the device.
 
 ## Real servers
-The live contract tests (`live/EmbyLiveContractTest`, `live/SeerrEmbyLiveContractTest`) run the
+The live contract tests (`live/EmbyLiveContractTest`, `live/SeerrLiveContractTest`) run the
 app's own clients against a real Emby and a real Jellyseerr set up for it, and are skipped unless
 given an address:
 ```bash
@@ -85,6 +86,9 @@ python3 scripts/media-server-contract/setup_seerr.py --url http://localhost:5055
 python3 scripts/media-server-contract/compare.py --captured app/build/reports/emby-live \
   --fixtures app/src/test/resources/media-server/emby --write /tmp/captured-fixtures
 ```
+For Jellyfin: `setup_jellyfin.py`, `-PjellyfinLive=http://localhost:8096` (`live/JellyfinLiveContractTest`),
+and `app/build/reports/jellyfin-live` against the `jellyfin` fixtures. Give each run a fresh server.
+
 Each check the app relies on fails the test; open questions are answered in the `report.md` the
 test writes beside its captures, in the app module's build reports folder `emby-live`. `compare.py` fails on a fixture field the real answer never
 has or has with another type, and `--write` saves the real answers with secrets and addresses

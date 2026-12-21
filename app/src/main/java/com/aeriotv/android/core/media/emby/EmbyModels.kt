@@ -1,29 +1,11 @@
 package com.aeriotv.android.core.media.emby
 
-/** What a server says about itself before anyone signs in (`/System/Info/Public`). */
-data class EmbyServerInfo(val id: String, val name: String, val version: String?, val localAddress: String?)
-
-/** A user listed on the server's sign-in screen (`/Users/Public`). */
-data class EmbyUser(val id: String, val name: String, val hasPassword: Boolean)
-
-/** A signed-in user: the token the server returned, never the password. */
-data class EmbySignIn(val token: String, val userId: String, val userName: String, val serverId: String)
-
-/**
- * A server signed in to: [address] is its base address as the person gave it or the network
- * found it (with no trailing "/emby"); [id] is Emby's own server id.
- */
-data class EmbyServer(val id: String, val name: String, val address: String)
-
-/** Everything an Emby session needs. */
-data class EmbySetup(
-    val server: EmbyServer,
-    val userId: String,
-    val userName: String,
-    val token: String,
-    /** Keys of the libraries to show. Null means all of them. */
-    val libraryKeys: Set<String>?,
-)
+/** Emby's names for the records every server with its own users shares. */
+typealias EmbySignIn = com.aeriotv.android.core.media.server.UserSignIn
+typealias EmbyServer = com.aeriotv.android.core.media.server.UserServer
+typealias EmbySetup = com.aeriotv.android.core.media.server.UserServerSetup
+typealias EmbyServerInfo = com.aeriotv.android.core.media.server.UserServerInfo
+typealias EmbyUser = com.aeriotv.android.core.media.server.ServerUser
 
 /** An Emby Connect code waiting to be entered at emby.media/pin. */
 data class EmbyPin(val code: String, val deviceId: String)
@@ -42,8 +24,3 @@ data class EmbyConnectServer(
     val remoteAddress: String?,
     val accessKey: String,
 )
-
-/** The [com.aeriotv.android.core.media.server.ServerRef] tag of an Emby server's titles. */
-object EmbyTag {
-    fun of(serverId: String): String = "emby-" + serverId.lowercase().filter { it.isLetterOrDigit() || it == '-' }
-}

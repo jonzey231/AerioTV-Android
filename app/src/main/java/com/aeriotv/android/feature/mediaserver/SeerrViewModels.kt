@@ -28,19 +28,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import com.aeriotv.android.core.media.server.ServerKind
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class SeerrSettingsState(val busy: Boolean = false, val error: String? = null)
 
 /**
- * Whether the request server signs in with the Emby account: one connected that way, or, before one
- * is connected, Emby set up without Plex.
+ * The server whose account and password the request server signs in with: the one it was connected
+ * with, or, before one is connected, the one it said it uses ([asked]), else the one set up without
+ * Plex. Null when it signs in with Plex, which needs no password.
  */
-internal fun requestsViaEmby(servers: com.aeriotv.android.core.media.MediaServerStore, repository: SeerrRepository) =
-    combine(servers.plex, servers.emby, repository.store.setup) { p, e, s ->
-        if (s?.serverKind != null) s.serverKind == "Emby" else p == null && e != null
-    }
+internal fun requestPasswordKind(
+    servers: com.aeriotv.android.core.media.MediaServerStore,
+    repository: SeerrRepository,
+    asked: kotlinx.coroutines.flow.Flow<ServerKind?>,
+) = combine(servers.plex, servers.accounts, repository.store.setup, asked) { p, others, s, told ->
+    val connected = s?.serverKind
+    if (connected != null) ServerKind.ofLabel(connected).takeIf { it != ServerKind.PLEX }
+    else told?.takeIf { it in others } ?: others.keys.firstOrNull().takeIf { p == null }
+}
 
 @HiltViewModel
 class SeerrSettingsViewModel @Inject constructor(
@@ -50,8 +57,10 @@ class SeerrSettingsViewModel @Inject constructor(
     private val share: MediaServerShare,
     servers: com.aeriotv.android.core.media.MediaServerStore,
 ) : ViewModel() {
-    val viaEmby = requestsViaEmby(servers, repository)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    private val asked = MutableStateFlow<ServerKind?>(null)
+
+    val passwordKind = requestPasswordKind(servers, repository, asked)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val notify = store.notify.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
@@ -64,29 +73,19 @@ class SeerrSettingsViewModel @Inject constructor(
     private val _ui = MutableStateFlow(SeerrSettingsState())
     val ui = _ui.asStateFlow()
 
-    fun connect(address: String, local: String = "") {
-        if (_ui.value.busy) return
-        viewModelScope.launch {
-            _ui.value = SeerrSettingsState(busy = true)
-            _ui.value = when (val result = repository.connect(address, local)) {
-                SeerrConnect.Ok -> {
-                    share.seerrChanged()
-                    SeerrSettingsState()
-                }
-                is SeerrConnect.Failed -> SeerrSettingsState(error = result.message)
-            }
-        }
+    fun connect(address: String, local: String = "") = settle {
+        repository.connect(address, local).also { if (it == SeerrConnect.Ok) share.seerrChanged() }
     }
 
-    /** Connects signing in with Emby; [password] is sent once and not kept. */
-    fun connectWithEmby(address: String, local: String, password: String) = settle {
-        repository.connectWithEmby(address, local, password).also { if (it == SeerrConnect.Ok) share.seerrChanged() }
+    /** Connects signing in with the account on [kind]; [password] is sent once and not kept. */
+    fun connectWithPassword(kind: ServerKind, address: String, local: String, password: String) = settle {
+        repository.connectWithPassword(kind, address, local, password).also { if (it == SeerrConnect.Ok) share.seerrChanged() }
     }
 
-    /** Signs in again with Emby once the request server's sign-in has ended. */
-    fun renewWithEmby(password: String) = settle {
-        // The new session travels with the Emby sign-in, so other devices need no password.
-        repository.renewWithEmby(password).also { if (it == SeerrConnect.Ok) share.seerrChanged() }
+    /** Signs in again with [kind] once the request server's sign-in has ended. */
+    fun renewWithPassword(kind: ServerKind, password: String) = settle {
+        // The new session travels with that server's sign-in, so other devices need no password.
+        repository.renewWithPassword(kind, password).also { if (it == SeerrConnect.Ok) share.seerrChanged() }
     }
 
     private fun settle(block: suspend () -> SeerrConnect) {
@@ -94,14 +93,15 @@ class SeerrSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _ui.value = SeerrSettingsState(busy = true)
             _ui.value = when (val result = block()) {
-                SeerrConnect.Ok -> SeerrSettingsState()
-                is SeerrConnect.Failed -> SeerrSettingsState(error = result.message)
+                SeerrConnect.Ok -> SeerrSettingsState().also { asked.value = null }
+                is SeerrConnect.Failed -> SeerrSettingsState(error = result.message).also { result.needs?.let { asked.value = it } }
             }
         }
     }
 
     fun disconnect() {
         viewModelScope.launch {
+            asked.value = null
             share.seerrRemoved()
             repository.disconnect()
             _ui.value = SeerrSettingsState()

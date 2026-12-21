@@ -53,7 +53,7 @@ enum class DsyncKey(
     MediaServers("mediaServers", null),
     /**
      * Sign-ins to media servers other than Plex (today Emby's), one part each: see
-     * [com.aeriotv.android.core.media.share.EmbyAccountPart]. A category of its own, so an app that
+     * [com.aeriotv.android.core.media.share.UserAccountPart]. A category of its own, so an app that
      * predates it never applies it or copies it into its shared setup or Drive. Such an app may still
      * keep it unsealed in its raw copy of the whole bucket. Sealed at rest here like [MediaServers].
      */

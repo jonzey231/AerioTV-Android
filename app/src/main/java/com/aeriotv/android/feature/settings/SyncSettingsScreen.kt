@@ -134,7 +134,7 @@ fun SyncSettingsScreen(
 ) {
     val context = LocalContext.current
     val masterEnabled by viewModel.masterEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val embyConnected by viewModel.embyConnected.collectAsStateWithLifecycle(initialValue = false)
+    val othersConnected by viewModel.othersConnected.collectAsStateWithLifecycle(initialValue = false)
     val accountEmail by viewModel.accountEmail.collectAsStateWithLifecycle(initialValue = "")
     val lastPush by viewModel.lastPushAt.collectAsStateWithLifecycle(initialValue = 0L)
     val lastPull by viewModel.lastPullAt.collectAsStateWithLifecycle(initialValue = 0L)
@@ -506,7 +506,7 @@ fun SyncSettingsScreen(
                         footer = when {
                             dsyncOn && masterEnabled -> "Dispatcharr Sync takes precedence for shared data on this server. Google Drive keeps a backup."
                             tvRows -> null
-                            else -> dispatcharrSyncNote(embyConnected)
+                            else -> dispatcharrSyncNote(othersConnected)
                         },
                     ) {
                         SyncTileToggleRow(
@@ -1419,7 +1419,7 @@ private fun CategoryDeleteButton(
 const val DRIVE_SIGN_IN_AGAIN = "Sign in to Google Drive again"
 
 /** What Dispatcharr Sync carries. The same words on Apple. */
-internal fun dispatcharrSyncNote(embyConnected: Boolean) =
+internal fun dispatcharrSyncNote(othersConnected: Boolean) =
     "Each profile syncs as its own Dispatcharr user. Playlists never sync here. " +
-        (if (embyConnected) "Your media server sign-ins do" else "Your Plex sign-in does") +
+        (if (othersConnected) "Your media server sign-ins do" else "Your Plex sign-in does") +
         ". Admins on your Dispatcharr server can view synced data."

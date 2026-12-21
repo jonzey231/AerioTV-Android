@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.share
 
+import com.aeriotv.android.core.media.server.ServerKind
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -64,31 +65,37 @@ data class DriveMediaFile(
 
 /**
  * The Drive file of sign-ins to servers other than Plex, `media_server_accounts.v1.json`, written
- * only with credential sync on. Today `embySignIn`: the fields of the synced `embyAccount` part
- * without its time. Top-level fields this version does not know are written back as they came.
+ * only with credential sync on: `embySignIn` and so on, each the fields of the synced account part
+ * ([UserAccountPart]) without its time. Top-level fields this version does not know are written back
+ * as they came.
  */
 data class DriveAccountsFile(
-    val emby: EmbyAccountPart.Account?,
+    val accounts: Map<ServerKind, UserAccountPart.Account>,
     val extra: JsonObject = JsonObject(emptyMap()),
 ) {
     companion object {
         const val FILE = "media_server_accounts.v1.json"
-        private const val EMBY = "embySignIn"
-        private val KNOWN = setOf("v", EMBY)
+        /** Shared with other apps: never change one. */
+        private fun field(kind: ServerKind) = "${kind.id}SignIn"
+        private val KNOWN = ServerKind.USER_KINDS.map(::field).toSet() + "v"
 
         fun encode(file: DriveAccountsFile): String = JsonObject(
             buildMap {
                 putAll(file.extra.filterKeys { it !in KNOWN })
                 put("v", JsonPrimitive(1))
-                file.emby?.let { put(EMBY, JsonObject(EmbyAccountPart.encode(it, 0L) - "changedAt")) }
+                file.accounts.forEach { (kind, it) -> put(field(kind), JsonObject(UserAccountPart.encode(it, 0L) - "changedAt")) }
             },
         ).toString()
 
         /** Null for a missing or unreadable body. */
         fun decode(body: String?): DriveAccountsFile? {
             val root = body?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return null
-            val emby = (root[EMBY] as? JsonObject)?.let(EmbyAccountPart::account)
-            return DriveAccountsFile(emby, JsonObject(root.filterKeys { it !in KNOWN }))
+            val accounts = buildMap {
+                ServerKind.USER_KINDS.forEach { kind ->
+                    (root[field(kind)] as? JsonObject)?.let { UserAccountPart.account(it, kind) }?.let { put(kind, it) }
+                }
+            }
+            return DriveAccountsFile(accounts, JsonObject(root.filterKeys { it !in KNOWN }))
         }
     }
 }

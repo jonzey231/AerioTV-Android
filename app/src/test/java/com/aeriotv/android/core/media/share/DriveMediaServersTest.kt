@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.share
 
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.MediaServerRepository
 import com.aeriotv.android.core.media.MediaServerStore
 import com.aeriotv.android.core.media.testing.MediaTesting
@@ -50,7 +51,7 @@ class DriveMediaServersTest {
         }
     }
     private val seerrStore by lazy { com.aeriotv.android.core.media.seerr.SeerrStore(MediaTesting.dataStore(), MediaTesting.cipher()) }
-    private val embySync by lazy { EmbyAccountSync(repo, seerrStore) }
+    private val embySync by lazy { UserAccountSync(repo, seerrStore) }
     private val sync by lazy { DriveMediaServers(share, repo, embySync) }
     private val file = DriveMediaServers.FILE
 
@@ -60,7 +61,7 @@ class DriveMediaServersTest {
         MediaTesting.resetGlobals()
         store = MediaTesting.store()
         every { repo.store } returns store
-        coEvery { repo.adoptEmby(any(), any(), any(), any()) } coAnswers { store.adoptEmby(firstArg(), secondArg(), thirdArg(), arg(3)) }
+        coEvery { repo.adopt(any(), any(), any(), any(), any()) } coAnswers { store.adopt(firstArg(), secondArg(), thirdArg(), arg(3), arg(4)) }
     }
 
     @After fun tearDown() = MediaTesting.resetGlobals()
@@ -164,15 +165,14 @@ class DriveMediaServersTest {
         assertEquals("https://x", SharedSetup.seerrUrl(uploaded().data))
     }
 
-    private val embyAccount = EmbyAccountPart.Account(
+    private val embyAccount = UserAccountPart.Account(
         "emby-tok", "user-1", "alex", "emby-srv", "Home Emby", "http://192.168.1.20:8096", null,
     )
 
     private val accountsFile = DriveAccountsFile.FILE
-    private fun accounts(a: EmbyAccountPart.Account?) = DriveAccountsFile.encode(DriveAccountsFile(a))
+    private fun accounts(a: UserAccountPart.Account?) = DriveAccountsFile.encode(DriveAccountsFile(listOfNotNull(a?.let { ServerKind.EMBY to it }).toMap()))
     private fun uploadedAccounts() = DriveAccountsFile.decode(uploads.last { it.first == accountsFile }.second)!!
-    private suspend fun signInEmbyHere(token: String = "mine") = store.signInEmby(
-        com.aeriotv.android.core.media.emby.EmbyServer("emby-srv", "Home Emby", "http://192.168.1.20:8096"),
+    private suspend fun signInEmbyHere(token: String = "mine") = store.signInTo(ServerKind.EMBY, com.aeriotv.android.core.media.emby.EmbyServer("emby-srv", "Home Emby", "http://192.168.1.20:8096"),
         com.aeriotv.android.core.media.emby.EmbySignIn(token, "user-1", "alex", "emby-srv"),
     )
 
@@ -180,8 +180,8 @@ class DriveMediaServersTest {
         files[file] = remote()
         files[accountsFile] = accounts(embyAccount)
         sync.sync(drive, "tok", credentials = true, mayWrite = false)
-        assertEquals("emby-tok", store.emby.first()!!.token)
-        assertEquals("any synced copy wins", 0L, store.embyAccountStamp())
+        assertEquals("emby-tok", store.account(ServerKind.EMBY).first()!!.token)
+        assertEquals("any synced copy wins", 0L, store.accountStamp(ServerKind.EMBY))
         assertTrue(uploads.isEmpty())
         // The setup file is not where it lives: an older app rewriting it cannot drop it.
         assertFalse(files[file]!!.contains("emby-tok"))
@@ -191,10 +191,10 @@ class DriveMediaServersTest {
         files[file] = remote()
         files[accountsFile] = accounts(embyAccount)
         sync.sync(drive, "tok", credentials = false, mayWrite = false)
-        assertNull(store.emby.first())
-        doc = SharedSetup.with(JsonObject(emptyMap()), SharedSetup.EMBY, SharedSetup.removed(9))
+        assertNull(store.account(ServerKind.EMBY).first())
+        doc = SharedSetup.with(JsonObject(emptyMap()), SharedSetup.part(ServerKind.EMBY), SharedSetup.removed(9))
         sync.sync(drive, "tok", credentials = true, mayWrite = false)
-        assertNull(store.emby.first())
+        assertNull(store.account(ServerKind.EMBY).first())
     }
 
     @Test fun anotherProfileNeitherTakesNorWritesTheEmbySignIn() = runBlocking {
@@ -202,18 +202,18 @@ class DriveMediaServersTest {
         files[file] = remote()
         files[accountsFile] = accounts(embyAccount)
         sync.sync(drive, "tok", credentials = true, mayWrite = true)
-        assertNull(store.emby.first())
+        assertNull(store.account(ServerKind.EMBY).first())
         assertTrue(uploads.none { it.first == accountsFile })
     }
 
     @Test fun withCredentialsOnThisDevicesEmbySignInIsWrittenAndUnknownFieldsKept() = runBlocking {
         signInEmbyHere()
         doc = plexPart
-        files[accountsFile] = "{\"v\":1,\"jellyfinSignIn\":{\"token\":\"j\"}}"
+        files[accountsFile] = "{\"v\":1,\"futureSignIn\":{\"token\":\"j\"}}"
         sync.sync(drive, "tok", credentials = true, mayWrite = true)
         val written = uploadedAccounts()
-        assertEquals("mine", written.emby!!.token)
-        assertEquals("a newer app's field is written back", "{\"token\":\"j\"}", written.extra["jellyfinSignIn"].toString())
+        assertEquals("mine", written.accounts[ServerKind.EMBY]!!.token)
+        assertEquals("a newer app's field is written back", "{\"token\":\"j\"}", written.extra["futureSignIn"].toString())
     }
 
     @Test fun nothingSignedInWritesNoAccountsFileAndAnUnchangedOneIsNotUploaded() = runBlocking {
@@ -232,10 +232,10 @@ class DriveMediaServersTest {
     }
 
     @Test fun anEmbyRemovalClearsTheAccountsFile() = runBlocking {
-        doc = SharedSetup.with(plexPart, SharedSetup.EMBY, SharedSetup.removed(9))
+        doc = SharedSetup.with(plexPart, SharedSetup.part(ServerKind.EMBY), SharedSetup.removed(9))
         files[accountsFile] = accounts(embyAccount)
         sync.sync(drive, "tok", credentials = true, mayWrite = true)
-        assertNull(uploadedAccounts().emby)
+        assertNull(uploadedAccounts().accounts[ServerKind.EMBY])
     }
 
     @Test fun aDriveFailureNeverFailsTheSync() = runBlocking {

@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.share
 
+import com.aeriotv.android.core.media.server.ServerKind
 import android.content.Context
 import com.aeriotv.android.core.media.MediaScope
 import com.aeriotv.android.core.media.MediaServerLibrary
@@ -48,7 +49,7 @@ class EmbyShareTest {
     private lateinit var repo: MediaServerRepository
     private lateinit var seerrStore: SeerrStore
     private lateinit var seerr: SeerrRepository
-    private lateinit var embySync: EmbyAccountSync
+    private lateinit var embySync: UserAccountSync
     private val library = mockk<MediaServerLibrary>(relaxed = true)
     private val preferences = mockk<AppPreferences> { every { syncMasterEnabled } returns MutableStateFlow(false) }
     private lateinit var share: MediaServerShare
@@ -56,7 +57,7 @@ class EmbyShareTest {
     private val home = EmbyServer("8d3c2f6a9b1e4c7d", "Home Emby", "http://192.168.1.20:8096")
     private val signIn = EmbySignIn("emby-token", "user-1", "alex", home.id)
     private val seerrUrl = "https://requests.example.test"
-    private val account = EmbyAccountPart.Account(
+    private val account = UserAccountPart.Account(
         "emby-token", "user-1", "alex", home.id, home.name, home.address, setOf("lib-movies"),
     )
 
@@ -70,7 +71,7 @@ class EmbyShareTest {
             seerrCalls += "$method $url"
             if (method == "POST" && url.endsWith("/auth/plex")) SeerrResponse(200, "{}", "connect.sid=p") else null
         }
-        embySync = EmbyAccountSync(repo, seerrStore)
+        embySync = UserAccountSync(repo, seerrStore)
         share = MediaServerShare(
             mockk<Context>(relaxed = true), MediaTesting.dataStore(), repo, library, seerr, preferences,
             PlexAccountSync(repo, library), embySync, clock,
@@ -81,18 +82,18 @@ class EmbyShareTest {
 
     private fun doc(text: String) = Json.parseToJsonElement(text).jsonObject
 
-    private fun accounts(a: EmbyAccountPart.Account?, at: Long) =
-        JsonObject(mapOf(EmbyAccountPart.PART to EmbyAccountPart.encode(a, at)))
+    private fun accounts(a: UserAccountPart.Account?, at: Long) =
+        JsonObject(mapOf(UserAccountPart.part(ServerKind.EMBY) to UserAccountPart.encode(a, at)))
 
     // The sign-in part
 
     @Test fun anEmbySignInRoundTripsAndNeverPrintsItsSecrets() {
         val withSession = account.copy(seerrSession = "connect.sid=e")
-        assertEquals(withSession, EmbyAccountPart.account(EmbyAccountPart.encode(withSession, 5)))
+        assertEquals(withSession, UserAccountPart.account(UserAccountPart.encode(withSession, 5), ServerKind.EMBY))
         assertFalse(withSession.toString().contains("emby-token"))
         assertFalse(withSession.toString().contains("192.168"))
-        assertNull(EmbyAccountPart.account(EmbyAccountPart.encode(null, 5)))
-        assertNull(EmbyAccountPart.account(doc("""{"token":"t","userId":"u","serverId":"s"}""")))
+        assertNull(UserAccountPart.account(UserAccountPart.encode(null, 5), ServerKind.EMBY))
+        assertNull(UserAccountPart.account(doc("""{"token":"t","userId":"u","serverId":"s"}"""), ServerKind.EMBY))
     }
 
     @Test fun nothingSignedInSendsNothing() = runBlocking {
@@ -100,86 +101,86 @@ class EmbyShareTest {
     }
 
     @Test fun theDefaultProfileSendsItsEmbySignInInItsOwnCategory() = runBlocking {
-        store.signInEmby(home, signIn)
-        store.setEmbyLibraries(setOf("lib-movies"))
+        store.signInTo(ServerKind.EMBY, home, signIn)
+        store.setLibraries(ServerKind.EMBY, setOf("lib-movies"))
         val base = doc("""{"future":{"x":1,"changedAt":1}}""")
         val out = share.accountsOutgoing(base, isBase = true)!!
-        assertEquals(account, EmbyAccountPart.account(EmbyAccountPart.of(out)!!))
+        assertEquals(account, UserAccountPart.account(UserAccountPart.of(out, ServerKind.EMBY)!!, ServerKind.EMBY))
         assertEquals(base["future"], out["future"])
         // The shared setup carries the server, never the sign-in.
-        share.embyChanged()
+        share.serverChanged(ServerKind.EMBY)
         val setup = share.outgoing(null, isBase = true)!!
-        assertEquals(home.id, SharedSetup.embyOf(setup)!!.serverId)
-        assertNull(setup[EmbyAccountPart.PART])
+        assertEquals(home.id, SharedSetup.serverOf(setup, ServerKind.EMBY)!!.serverId)
+        assertNull(setup[UserAccountPart.part(ServerKind.EMBY)])
         assertFalse(setup.toString().contains("emby-token"))
     }
 
     @Test fun signingOutSendsTheSignOut() = runBlocking {
-        store.signInEmby(home, signIn)
-        repo.signOutEmby()
-        val part = EmbyAccountPart.of(share.accountsOutgoing(null, isBase = true)!!)!!
-        assertTrue(EmbyAccountPart.isRemoved(part))
+        store.signInTo(ServerKind.EMBY, home, signIn)
+        repo.signOut(ServerKind.EMBY)
+        val part = UserAccountPart.of(share.accountsOutgoing(null, isBase = true)!!, ServerKind.EMBY)!!
+        assertTrue(UserAccountPart.isRemoved(part))
     }
 
     @Test fun anotherDevicesSignInIsTakenWithNoRequest() = runBlocking {
         assertFalse(share.receiveAccounts(accounts(account, 9_000_000), isBase = true))
-        val here = store.emby.first()!!
+        val here = store.account(ServerKind.EMBY).first()!!
         assertEquals(home, here.server)
         assertEquals("emby-token", here.token)
         assertEquals(setOf("lib-movies"), here.libraryKeys)
-        assertEquals(9_000_000L, store.embyAccountStamp())
+        assertEquals(9_000_000L, store.accountStamp(ServerKind.EMBY))
         assertTrue(seerrCalls.isEmpty())
         assertTrue(plexTransport.calls.isEmpty())
     }
 
     @Test fun anOlderSignInIsNotTakenAndOursIsSentBack() = runBlocking {
-        store.signInEmby(home, signIn.copy(token = "mine"))
+        store.signInTo(ServerKind.EMBY, home, signIn.copy(token = "mine"))
         assertTrue(share.receiveAccounts(accounts(account, 1), isBase = true))
-        assertEquals("mine", store.emby.first()!!.token)
+        assertEquals("mine", store.account(ServerKind.EMBY).first()!!.token)
     }
 
     @Test fun aNewerSignOutSignsOutHere() = runBlocking {
-        store.signInEmby(home, signIn)
+        store.signInTo(ServerKind.EMBY, home, signIn)
         share.receiveAccounts(accounts(null, 9_000_000_000), isBase = true)
-        assertNull(store.emby.first())
+        assertNull(store.account(ServerKind.EMBY).first())
     }
 
     @Test fun anotherProfilesSignInIsLeftAloneWhenSeparateAccountsAreOff() = runBlocking {
         share.perProfileChanged(false)
         activateProfile("p")
         assertFalse(share.receiveAccounts(accounts(account, 9_000_000), isBase = false))
-        assertNull(store.emby.first())
+        assertNull(store.account(ServerKind.EMBY).first())
         MediaScope.setPerProfile(false)
     }
 
     @Test fun theAccountsSourceMovesWhenTheEmbySignInChanges() = runBlocking {
         val before = share.accountsSource.first()
-        store.signInEmby(home, signIn)
+        store.signInTo(ServerKind.EMBY, home, signIn)
         assertTrue(before != share.accountsSource.first())
     }
 
     // The setup part
 
     @Test fun theSameServerTakesTheNewerLibraryChoice() = runBlocking {
-        store.signInEmby(home, signIn)
+        store.signInTo(ServerKind.EMBY, home, signIn)
         share.receive(doc("""{"emby":{"serverId":"${home.id}","serverName":"Home Emby","libraries":["lib-tv"],"changedAt":9000000000}}"""))
-        assertEquals(setOf("lib-tv"), store.emby.first()!!.libraryKeys)
+        assertEquals(setOf("lib-tv"), store.account(ServerKind.EMBY).first()!!.libraryKeys)
         share.receive(doc("""{"emby":{"serverId":"other","serverName":"Cabin","libraries":["x"],"changedAt":9000000001}}"""))
-        assertEquals("another server's choice is not taken", setOf("lib-tv"), store.emby.first()!!.libraryKeys)
+        assertEquals("another server's choice is not taken", setOf("lib-tv"), store.account(ServerKind.EMBY).first()!!.libraryKeys)
     }
 
     @Test fun anEmbyRemovalSignsOutAndTakesTheEmbyRequestServer() = runBlocking {
-        store.signInEmby(home, signIn)
+        store.signInTo(ServerKind.EMBY, home, signIn)
         seerrStore.connect(seerrUrl, "connect.sid=e", null, "Emby")
         share.receive(doc("""{"emby":{"removed":true,"changedAt":9000000000}}"""))
-        assertNull(store.emby.first())
+        assertNull(store.account(ServerKind.EMBY).first())
         assertNull(seerrStore.setup.first())
     }
 
     // The request server
 
     @Test fun anEmbyRequestServerIsKeptWithoutPlexAndAsksForThePassword() = runBlocking {
-        store.signInEmby(home, signIn)
+        store.signInTo(ServerKind.EMBY, home, signIn)
         store.signIn("plex-acct", "Nick", false)
         share.receive(doc("""{"seerr":{"url":"$seerrUrl","changedAt":9000000},"seerrSignIn":{"kind":"Emby","changedAt":9000000}}"""))
         val here = seerrStore.setup.first()!!
@@ -200,21 +201,21 @@ class EmbyShareTest {
     }
 
     @Test fun anEmbyRequestSessionIsSentAndAPlexOneIsNot() = runBlocking {
-        store.signInEmby(home, signIn)
+        store.signInTo(ServerKind.EMBY, home, signIn)
         seerrStore.connect(seerrUrl, "connect.sid=e", null, "Emby")
-        val sent = EmbyAccountPart.account(EmbyAccountPart.of(share.accountsOutgoing(null, isBase = true)!!)!!)!!
+        val sent = UserAccountPart.account(UserAccountPart.of(share.accountsOutgoing(null, isBase = true)!!, ServerKind.EMBY)!!, ServerKind.EMBY)!!
         assertEquals("connect.sid=e", sent.seerrSession)
         seerrStore.connect(seerrUrl, "connect.sid=p", null, "Plex")
-        val again = EmbyAccountPart.account(EmbyAccountPart.of(share.accountsOutgoing(null, isBase = true)!!)!!)!!
+        val again = UserAccountPart.account(UserAccountPart.of(share.accountsOutgoing(null, isBase = true)!!, ServerKind.EMBY)!!, ServerKind.EMBY)!!
         assertNull(again.seerrSession)
     }
 
     @Test fun aNewEmbyRequestSessionMovesTheSignInStamp() = runBlocking {
-        store.signInEmby(home, signIn)
-        store.setEmbyAccountStamp(1)
+        store.signInTo(ServerKind.EMBY, home, signIn)
+        store.setAccountStamp(ServerKind.EMBY, 1)
         seerrStore.connect(seerrUrl, "connect.sid=e", null, "Emby")
         share.seerrChanged()
-        assertTrue(store.embyAccountStamp() > 1)
+        assertTrue(store.accountStamp(ServerKind.EMBY) > 1)
         assertEquals("Emby", SharedSetup.seerrKindOf(share.current()))
     }
 
@@ -234,10 +235,10 @@ class EmbyShareTest {
     }
 
     @Test fun theMediaServersCategoryNeverKeepsAnEmbySignIn() = runBlocking {
-        val remote = SharedSetup.with(doc("""{"seerr":{"removed":true,"changedAt":1}}"""), EmbyAccountPart.PART, EmbyAccountPart.encode(account, 1))
+        val remote = SharedSetup.with(doc("""{"seerr":{"removed":true,"changedAt":1}}"""), UserAccountPart.part(ServerKind.EMBY), UserAccountPart.encode(account, 1))
         share.receive(remote)
         assertFalse(share.document.first()!!.contains("emby-token"))
-        assertNull(store.emby.first())
+        assertNull(store.account(ServerKind.EMBY).first())
     }
 
     // Review cases: profiles, stale parts and held reports
@@ -247,7 +248,7 @@ class EmbyShareTest {
         share.perProfileChanged(true)
         activateProfile("kid")
         share.receiveAccounts(accounts(account.copy(libraries = setOf("kid-lib")), 9_000_000), isBase = false)
-        val kid = store.emby.first()!!
+        val kid = store.account(ServerKind.EMBY).first()!!
         assertEquals("emby-token", kid.token)
         assertEquals(setOf("kid-lib"), kid.libraryKeys)
         MediaScope.setPerProfile(false)
@@ -256,34 +257,34 @@ class EmbyShareTest {
     @Test fun aSignInOverAnOlderEmbyRemovalStays() = runBlocking {
         share.receive(doc("""{"emby":{"removed":true,"changedAt":1000}}"""))
         share.receiveAccounts(accounts(account, 9_000_000), isBase = true)
-        assertNotNull(store.emby.first())
+        assertNotNull(store.account(ServerKind.EMBY).first())
     }
 
     @Test fun aNewTokenForTheSameServerAndUserKeepsHeldReports() = runBlocking {
-        store.signInEmby(home, signIn.copy(token = "old-token"))
-        val tag = com.aeriotv.android.core.media.emby.EmbyTag.of(home.id)
+        store.signInTo(ServerKind.EMBY, home, signIn.copy(token = "old-token"))
+        val tag = ServerKind.EMBY.tag(home.id)
         val report = com.aeriotv.android.core.media.state.PendingReports.Report(tag, "$tag:101", 1, 2, null, 3)
         store.updatePending { it + report }
-        store.setEmbyAccountStamp(1)
+        store.setAccountStamp(ServerKind.EMBY, 1)
         share.receiveAccounts(accounts(account, 9_000_000), isBase = true)
-        assertEquals("emby-token", store.emby.first()!!.token)
+        assertEquals("emby-token", store.account(ServerKind.EMBY).first()!!.token)
         assertEquals(listOf(report), store.pendingReports())
     }
 
     @Test fun anotherServersSignInDropsTheOldServersHeldReports() = runBlocking {
         val cabin = EmbyServer("cabin", "Cabin", "http://10.0.0.9:8096")
-        store.signInEmby(cabin, signIn.copy(serverId = cabin.id))
-        val tag = com.aeriotv.android.core.media.emby.EmbyTag.of(cabin.id)
+        store.signInTo(ServerKind.EMBY, cabin, signIn.copy(serverId = cabin.id))
+        val tag = ServerKind.EMBY.tag(cabin.id)
         store.updatePending { it + com.aeriotv.android.core.media.state.PendingReports.Report(tag, "$tag:101", 1, 2, null, 3) }
-        store.setEmbyAccountStamp(1)
+        store.setAccountStamp(ServerKind.EMBY, 1)
         share.receiveAccounts(accounts(account, 9_000_000), isBase = true)
-        assertEquals(home, store.emby.first()!!.server)
+        assertEquals(home, store.account(ServerKind.EMBY).first()!!.server)
         assertTrue(store.pendingReports().isEmpty())
     }
 
     @Test fun aRequestServerKindOlderThanTheRequestServerIsIgnored() = runBlocking {
         store.signIn("plex-acct", "Nick", false)
-        store.signInEmby(home, signIn)
+        store.signInTo(ServerKind.EMBY, home, signIn)
         share.receive(doc("""{"seerr":{"url":"$seerrUrl","changedAt":9000000},"seerrSignIn":{"kind":"Emby","changedAt":1000}}"""))
         assertTrue("written for an earlier request server: Plex is used", seerrCalls.any { it.endsWith("/auth/plex") })
     }
@@ -299,7 +300,7 @@ class EmbyShareTest {
     @Test fun takingASignInWritesTheStoreOnce() = runBlocking {
         var writes = 0
         val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
-            store.embyAccountStamps.collect { writes++ }
+            store.userAccountStamps.collect { writes++ }
         }
         val before = writes
         share.receiveAccounts(accounts(account, 9_000_000), isBase = true)

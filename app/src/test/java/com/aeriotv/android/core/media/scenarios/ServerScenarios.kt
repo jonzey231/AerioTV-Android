@@ -27,6 +27,9 @@ abstract class ServerScenarios {
     interface Harness {
         val token: String
         val tokenHeader: String
+
+        /** The token [headers] carry: the header's whole value, unless the server wants it inside one. */
+        fun tokenIn(headers: Map<String, String>): String? = headers[tokenHeader]
         val movieLibrary: String
         val showLibrary: String
         val movieKey: String
@@ -60,13 +63,13 @@ abstract class ServerScenarios {
         s.markWatched(h.movieKey, true)
         assertTrue(h.sent.isNotEmpty())
         for (r in h.sent) {
-            assertEquals(r.url, h.token, r.headers[h.tokenHeader])
+            assertEquals(r.url, h.token, h.tokenIn(r.headers))
             assertFalse(r.url, h.token in r.url)
         }
         for (url in listOf(s.playbackUrl("/part/1"), s.transcodeUrl(h.movieKey, 4_000), s.posterUrl("/thumb/1", 300))) {
             assertFalse(url, h.token in url)
         }
-        assertEquals(h.token, s.playbackHeaders()[h.tokenHeader])
+        assertEquals(h.token, h.tokenIn(s.playbackHeaders()))
     }
 
     @Test fun `a server that cannot be reached is no answer, never a crash`() = runBlocking {

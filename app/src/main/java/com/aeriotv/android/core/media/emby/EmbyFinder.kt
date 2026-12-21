@@ -1,12 +1,7 @@
 package com.aeriotv.android.core.media.emby
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.net.DatagramPacket
-import java.net.DatagramSocket
+import com.aeriotv.android.core.media.server.ServerSearch
 import java.net.InetAddress
-import java.net.NetworkInterface
-import java.net.SocketTimeoutException
 import javax.inject.Inject
 
 /** Emby servers on the home network. */
@@ -24,47 +19,15 @@ class UdpEmbyFinder internal constructor(
     private val port: Int,
     private val targets: () -> List<InetAddress>,
 ) : EmbyFinder {
-    @Inject constructor() : this(PORT, ::broadcastAddresses)
+    @Inject constructor() : this(PORT, ServerSearch::broadcastAddresses)
 
-    override suspend fun find(timeoutMs: Long): List<EmbyServer> = withContext(Dispatchers.IO) {
-        val found = LinkedHashMap<String, EmbyServer>()
-        runCatching {
-            DatagramSocket().use { socket ->
-                socket.broadcast = true
-                val ask = QUESTION.toByteArray(Charsets.US_ASCII)
-                targets().forEach { runCatching { socket.send(DatagramPacket(ask, ask.size, it, port)) } }
-                val until = System.currentTimeMillis() + timeoutMs
-                val buffer = ByteArray(4096)
-                while (true) {
-                    val left = until - System.currentTimeMillis()
-                    if (left <= 0) break
-                    socket.soTimeout = left.toInt()
-                    val packet = DatagramPacket(buffer, buffer.size)
-                    try {
-                        socket.receive(packet)
-                    } catch (_: SocketTimeoutException) {
-                        break
-                    }
-                    val text = String(packet.data, 0, packet.length, Charsets.UTF_8).trim()
-                    EmbyParser.discovered(text)?.let { found.putIfAbsent(it.id, it) }
-                }
-            }
-        }
-        found.values.toList()
-    }
+    override suspend fun find(timeoutMs: Long): List<EmbyServer> =
+        ServerSearch.ask(QUESTION, port, targets, timeoutMs, EmbyParser::discovered)
 
     companion object {
-        const val PORT = 7359
+        const val PORT = ServerSearch.PORT
         const val QUESTION = "who is EmbyServer?"
 
-        /** The general broadcast address and each network's own. */
-        internal fun broadcastAddresses(): List<InetAddress> {
-            val each = runCatching {
-                NetworkInterface.getNetworkInterfaces().toList()
-                    .filter { it.isUp && !it.isLoopback }
-                    .flatMap { it.interfaceAddresses.mapNotNull { a -> a.broadcast } }
-            }.getOrDefault(emptyList())
-            return (listOf(InetAddress.getByName("255.255.255.255")) + each).distinct()
-        }
+        internal fun broadcastAddresses(): List<InetAddress> = ServerSearch.broadcastAddresses()
     }
 }

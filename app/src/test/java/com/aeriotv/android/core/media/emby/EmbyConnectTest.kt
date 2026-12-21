@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.emby
 
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.MediaFixtures.emby
 import com.aeriotv.android.core.media.MediaServerRepository
 import com.aeriotv.android.core.media.MediaServerStore
@@ -171,7 +172,7 @@ class EmbyAccessTest {
         val t = RecordingEmbyTransport.routes("/Users/AuthenticateByName" to emby("authenticate.json"))
         val server = EmbyServer("8d3c2f6a9b1e4c7d", "Home Emby", "http://192.168.1.20:8096")
         assertTrue(access(t).signIn(server, "alex", "hunter2-pass"))
-        assertEquals("token-secret", store.emby.first()!!.token)
+        assertEquals("token-secret", store.account(ServerKind.EMBY).first()!!.token)
         assertTrue(ds.data.first().asMap().values.none { "hunter2-pass" in it.toString() })
         assertFalse(access(RecordingEmbyTransport { EmbyResponse(401, "") }).signIn(server, "alex", "x"))
     }
@@ -189,14 +190,14 @@ class EmbyAccessTest {
             }
         }
         assertTrue(access(homeDown).join(servers[0], account))
-        assertEquals("https://emby.example.net:8920", store.emby.first()!!.server.address)
-        assertEquals("server-token-secret", store.emby.first()!!.token)
+        assertEquals("https://emby.example.net:8920", store.account(ServerKind.EMBY).first()!!.server.address)
+        assertEquals("server-token-secret", store.account(ServerKind.EMBY).first()!!.token)
 
         // Another server answering at the address is not joined.
         val other = RecordingEmbyTransport.routes("/System/Info/Public" to emby("system-info-public.json"))
-        store.signOutEmby()
+        store.signOut(ServerKind.EMBY)
         assertFalse(access(other).join(servers[1], account))
-        assertNull(store.emby.first())
+        assertNull(store.account(ServerKind.EMBY).first())
     }
 
     @Test fun `libraries are read with the stored token, and choices and sign-out go to the store`() = runBlocking {
@@ -204,13 +205,13 @@ class EmbyAccessTest {
         val a = access(t)
         assertNull(a.libraries())
         assertTrue(t.sent.isEmpty())
-        store.signInEmby(EmbyServer("8d3c2f6a9b1e4c7d", "Home Emby", "http://192.168.1.20:8096"), EmbySignIn("tok", "user-1", "alex", "8d3c2f6a9b1e4c7d"))
+        store.signInTo(ServerKind.EMBY, EmbyServer("8d3c2f6a9b1e4c7d", "Home Emby", "http://192.168.1.20:8096"), EmbySignIn("tok", "user-1", "alex", "8d3c2f6a9b1e4c7d"))
         assertEquals(listOf("lib-movies", "lib-shows"), a.libraries()!!.map { it.key })
         assertEquals("tok", t.sent.single().headers["X-Emby-Token"])
         a.setLibraries(setOf("lib-movies"))
-        assertEquals(setOf("lib-movies"), store.emby.first()!!.libraryKeys)
+        assertEquals(setOf("lib-movies"), store.account(ServerKind.EMBY).first()!!.libraryKeys)
         a.signOut()
-        assertNull(store.emby.first())
+        assertNull(store.account(ServerKind.EMBY).first())
     }
 
     @Test fun `Emby Connect is reached at its own service by default`() = runBlocking {

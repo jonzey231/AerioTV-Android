@@ -32,13 +32,17 @@ the client, so the client is written against real-shaped answers.
 | `<Type>Provider.kt` | `MediaServerProvider`: stored sign-in to session, probing once and checking the server's id |
 
 `core/media/emby/` is the second worked example. Points it settled:
-- The tag is the kind's prefix plus the server's own id (`EmbyTag.of`), never the address.
+- The tag is the kind's prefix plus the server's own id (`ServerKind.tag`), never the address.
 - A server that wants start/progress/stop under one session id keeps that id per title inside the
   session, and a "stopped" with no start (a held report) opens one first (`EmbyMediaSession`).
 - Two lists the app treats as one (Emby's Resume and NextUp) are asked in parallel and joined
   without repeats; null only when neither answered.
 - The provider goes into `MediaServerRepository`'s `@Inject` constructor; with no sign-in it asks
   nothing (`EmbyProviderTest`).
+
+`core/media/jellyfin/` shows a kind that shares code with another: the parser extends
+`MediaBrowserParser`, the provider `UserServerProvider`, and only what differs is written again.
+Share code only where a real server of each kind was seen to answer alike.
 
 Translate inside the session (`docs/MediaServers.md` section 2): dates to Unix seconds, ticks to
 milliseconds, Plex's "playing"/"stopped" timeline states to the server's own start, progress and
@@ -49,8 +53,10 @@ away-from-home play is free). Never copy a Plex rule (Plex Pass, plex.direct, re
 type.
 
 ## 4. Sign-in and storage
-- Store the setup through `MediaServerStore` and `MediaScope` keys, encrypted with
-  `CredentialCipher`. Never store a password; keep only the token the server returns.
+- Add the kind to `ServerKind`; its `id` starts its stored keys and names its shared parts, so it
+  can never change. `MediaServerStore` then keeps the sign-in per profile, encrypted
+  (`signInTo(kind, ...)`, `account(kind)`), and `MediaServerRepository.signOut(kind)` ends it. Do not add
+  methods or keys for one kind. Never store a password; keep only the token the server returns.
 - Existing Plex keys are never renamed or moved.
 - Sign-in should work from a TV remote: offer servers found on the home network and a user list
   where the server provides them, before asking anyone to type.
@@ -71,25 +77,25 @@ type.
 - Show a mockup to the maintainer before building any visible change.
 
 ## 7. Request server, setup step and prompt
-- Seerr signs in with Plex when Plex is set up, else with Emby (`SeerrRepository.connectWithEmby`).
-  Decide with the maintainer how a household with only the new type signs in to it; Emby's way
-  (asking the password each time, `SeerrSetup.serverKind`, a refusal explained from
-  `/settings/public`) is the pattern. Add this server's addresses to `SeerrFinder.candidates`.
-- The first-run step offers Plex and Emby; the sign-in prompt is Plex-only. Adding the new type to
-  either is a visible change and needs a mockup first. Reuse its settings section in the step, as
-  Emby does, rather than a second sign-in screen.
+- Seerr signs in with Plex when Plex is set up, else with the other server's account
+  (`SeerrRepository.connectWithPassword`: the password each time, `SeerrSetup.serverKind`, a refusal
+  explained from `/settings/public`). Add the new kind's `mediaServerType` number to the repository's
+  table and to `SeerrMixTest`, whose mixes pick up the kind on their own.
+- The first-run step offers Plex, Emby and Jellyfin; the sign-in prompt is Plex-only. Adding the new type to
+  either is a visible change and needs a mockup first. Build its settings section from the
+  rows in `UserServerSteps.kt` and reuse it in the step, as Emby and Jellyfin do, rather than a second sign-in screen.
 - If the server keeps a watchlist of its own, answer `MediaServerSession.favorites` and
   `setFavorite`; `ServerWatchlist` then shows and sets it with no screen change.
 - New wording goes through `ServerNaming`, never a literal server name.
 
 ## 8. Sharing between devices
-- New `mediaServers` part (and `media_servers.v1.json` field) for this type, listed in
-  `SharedSetup.KNOWN`. No token or password in it.
-- Its sign-in, if shared, is its own part of the `mediaServerAccounts` category, like `embyAccount`
-  (`EmbyAccountPart`, `EmbyAccountSync`), never in `mediaServers`: an app that predates it would
-  copy an unknown part there into its shared setup and Drive file. Add its secret fields to
-  `DsyncAtRest` so they are sealed at rest; in Drive, a field of `DriveAccountsFile`, behind the
-  Credentials item. Never a password. Taking it makes no request and counts as the oldest change.
+- The kind's id gives it everything Emby has, with no new sharing code: a setup part in
+  `mediaServers` with no token in it (`SharedSetup.part`), the sign-in in `mediaServerAccounts`
+  (`UserAccountPart`, `UserAccountSync`), sealed by `DsyncAtRest`, and in Drive a field of
+  `DriveAccountsFile` behind the Credentials item. The sign-in never goes in `mediaServers`: an app
+  that predates it would copy an unknown part there into its shared setup and Drive file. Never a
+  password. Taking it makes no request and counts as the oldest change. A secret field Emby does not
+  have is added to `UserAccountPart.SECRETS`.
 - If the request server can sign in with it, write that kind into `seerrSignIn` and carry the
   request server's session in the sign-in part, as Emby does.
 - Update `docs/DispatcharrSyncSchema.md` sections 4.14 and 4.15 and the cross-app `sync-cases.json`
@@ -100,8 +106,11 @@ type.
 ## 9. Gates
 - Add `com/aeriotv/android/core/media/<type>` to `AREAS` in `scripts/media-server-coverage.py`
   (Emby has its own area).
+- `ServerMixTest` runs every mix of a playlist and the server kinds, and picks up the new kind on
+  its own; it must pass unchanged.
 - Add `<Type>BudgetsTest` like `EmbyBudgetsTest`: the type alone, and beside Plex, through its real
-  client on a fake transport. Add its parser to `MediaServerBenchmarkTest` and record only the new
+  client on a fake transport (`FakeUserServer` answers for a kind; `ThreeServerBudgetsTest` holds the
+  mixes). Add its parser to `MediaServerBenchmarkTest` and record only the new
   cases (recording keeps the better of old and new).
 - Run the media server tests and the coverage gate (`docs/MediaServers.md` section 9).
 - Follow the performance skill.

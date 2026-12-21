@@ -22,11 +22,12 @@ class SeerrFinder(private val reachable: suspend (baseUrl: String) -> Boolean) {
         const val PORT = 5055
 
         /**
-         * Addresses to try, without repeats: each media server's machine first (its home ones
-         * before the rest), then [others] (the Dispatcharr server's address).
+         * Addresses to try, without repeats: each media server's machine first ([servers]: Plex's
+         * home connections before its others, then the other servers), then [others] (the Dispatcharr
+         * server's address).
          */
-        fun candidates(serverUris: List<String>, others: List<String>): List<String> =
-            (serverUris.mapNotNull(::hostOf) + others.mapNotNull(::hostOf))
+        fun candidates(servers: List<String>, others: List<String>): List<String> =
+            (servers.mapNotNull(::hostOf) + others.mapNotNull(::hostOf))
                 .distinct()
                 .map { "http://$it:$PORT" }
                 .filter { SeerrAddress.parse(it) is SeerrAddress.Ok }

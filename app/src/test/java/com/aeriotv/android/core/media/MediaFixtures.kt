@@ -16,4 +16,6 @@ object MediaFixtures {
     fun seerr(name: String) = read("seerr/$name")
 
     fun emby(name: String) = read("emby/$name")
+
+    fun jellyfin(name: String) = read("jellyfin/$name")
 }

@@ -1,5 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
+import kotlinx.coroutines.flow.map
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.requests.OpenRequest
 import com.aeriotv.android.core.media.requests.ReadyBoard
 import com.aeriotv.android.core.media.requests.RequestRepository
@@ -61,7 +63,7 @@ class SeerrSettingsViewModelTest {
     private val embySetup = kotlinx.coroutines.flow.MutableStateFlow<com.aeriotv.android.core.media.emby.EmbySetup?>(null)
     private val servers = mockk<com.aeriotv.android.core.media.MediaServerStore> {
         every { plex } returns plexSetup
-        every { emby } returns embySetup
+        every { accounts } returns embySetup.map { listOfNotNull(it?.let { e -> ServerKind.EMBY to e }).toMap() }
     }
 
     private fun viewModel() = SeerrSettingsViewModel(repository, requestStore, watcher, share, servers)
@@ -92,6 +94,24 @@ class SeerrSettingsViewModelTest {
         assertEquals(SeerrSettingsState(error = "Sign in to Plex first."), vm.ui.value)
         coVerify(exactly = 0) { share.seerrChanged() }
         coVerify { repository.connect("seerr.home", "") }
+    }
+
+    @Test
+    fun `a request server that uses another server than Plex asks for that password next`() = runTest(main.dispatcher) {
+        plexSetup.value = mockk()
+        embySetup.value = mockk()
+        coEvery { repository.connect(any(), any()) } returns SeerrConnect.Failed("Enter it.", needs = ServerKind.EMBY)
+        val vm = viewModel()
+        backgroundScope.launch { vm.passwordKind.collect {} }
+        runCurrent()
+        assertEquals(null, vm.passwordKind.value)
+        vm.connect("seerr.home")
+        advanceUntilIdle()
+        assertEquals(ServerKind.EMBY, vm.passwordKind.value)
+        assertEquals("Enter it.", vm.ui.value.error)
+        vm.disconnect()
+        advanceUntilIdle()
+        assertEquals(null, vm.passwordKind.value)
     }
 
     @Test

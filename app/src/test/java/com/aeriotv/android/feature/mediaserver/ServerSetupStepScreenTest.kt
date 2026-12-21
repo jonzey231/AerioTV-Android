@@ -2,8 +2,11 @@ package com.aeriotv.android.feature.mediaserver
 
 import android.app.Application
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -11,6 +14,9 @@ import com.aeriotv.android.core.media.PlexSetup
 import com.aeriotv.android.core.media.plex.PlexConnection
 import com.aeriotv.android.core.media.plex.PlexServer
 import com.aeriotv.android.testing.ComponentActivityRule
+import com.aeriotv.android.core.media.server.ServerKind
+import com.aeriotv.android.core.media.server.UserServer
+import com.aeriotv.android.core.media.server.UserServerSetup
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -41,13 +47,13 @@ class ServerSetupStepScreenTest {
     private val find = MutableStateFlow<RequestFind>(RequestFind.Idle)
     private val error = MutableStateFlow<String?>(null)
     private val perProfile = MutableStateFlow(false)
-    private val requestsKind = MutableStateFlow("Plex")
+    private val via = MutableStateFlow<ServerKind?>(null)
     private val stepVm = mockk<ServerSetupViewModel>(relaxed = true) {
         every { this@mockk.opening } returns this@ServerSetupStepScreenTest.opening
         every { this@mockk.find } returns this@ServerSetupStepScreenTest.find
         every { this@mockk.error } returns this@ServerSetupStepScreenTest.error
-        every { this@mockk.requestsKind } returns this@ServerSetupStepScreenTest.requestsKind
         every { this@mockk.perProfile } returns this@ServerSetupStepScreenTest.perProfile
+        every { this@mockk.passwordKind } returns this@ServerSetupStepScreenTest.via
     }
     private var done = 0
     private val embyUi = MutableStateFlow(EmbyViewModel.Ui())
@@ -57,9 +63,16 @@ class ServerSetupStepScreenTest {
         every { this@mockk.setup } returns embySetup
     }
 
+    private val jellyfinUi = MutableStateFlow(JellyfinViewModel.Ui())
+    private val jellyfinSetup = MutableStateFlow<UserServerSetup?>(null)
+    private val jellyfinVm = mockk<JellyfinViewModel>(relaxed = true) {
+        every { this@mockk.ui } returns jellyfinUi
+        every { this@mockk.setup } returns jellyfinSetup
+    }
+
     private fun show(childOnly: Boolean = false) {
         compose.setContent {
-            ServerSetupStepScreen(playlistId = "p", childOnly = childOnly, onDone = { done++ }, plexVm = plexVm, vm = stepVm, embyVm = embyVm)
+            ServerSetupStepScreen(playlistId = "p", childOnly = childOnly, onDone = { done++ }, plexVm = plexVm, vm = stepVm, embyVm = embyVm, jellyfinVm = jellyfinVm)
         }
     }
 
@@ -144,9 +157,9 @@ class ServerSetupStepScreenTest {
         compose.waitForIdle()
         text(ServerSetupCopy.found("http://10.0.0.2:5055")).assertExists()
         text(ServerSetupCopy.USE_IT).performClick()
-        verify { stepVm.connect("http://10.0.0.2:5055", "") }
+        verify { stepVm.connect("http://10.0.0.2:5055") }
 
-        text(ServerSetupCopy.accountsQuestion(others = false)).assertExists()
+        text("Does everyone use the same Plex account?").assertExists()
         text(ServerSetupCopy.EACH_OWN).performClick()
         verify { stepVm.setPerProfile(true) }
         text(ServerSetupCopy.SAME).performClick()
@@ -169,10 +182,10 @@ class ServerSetupStepScreenTest {
         show()
         text(ServerSetupCopy.NOT_FOUND_PHONE).assertExists()
         text(ServerSetupCopy.CONNECT).performClick()
-        verify(exactly = 0) { stepVm.connect(any(), any()) }
+        verify(exactly = 0) { stepVm.connect(any()) }
         compose.onNode(hasSetTextAction()).performTextInput("seerr.home")
         text(ServerSetupCopy.CONNECT).performClick()
-        verify { stepVm.connect("seerr.home", "") }
+        verify { stepVm.connect("seerr.home") }
     }
 
     @Test
@@ -205,42 +218,144 @@ class ServerSetupStepScreenTest {
         verify { stepVm.findRequests("p") }
     }
 
-    private val homeEmby = com.aeriotv.android.core.media.emby.EmbySetup(
-        com.aeriotv.android.core.media.emby.EmbyServer("e", "Home Emby", "http://h:8096"), "u", "alex", "t", null,
-    )
-
     @Test
-    fun `with Emby alone the request server asks for the Emby password, and the question names no server`() {
+    fun `the offer also signs in to Jellyfin, and asks for its password to turn on requests`() {
         opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, true)
-        embySetup.value = homeEmby
-        requestsKind.value = "Emby"
-        find.value = RequestFind.Found("http://10.0.0.2:5055")
         show()
-        text(ServerSetupCopy.accountsQuestion(others = true)).assertExists()
-        text(ServerSetupCopy.password("Emby")).assertExists()
-        compose.onNode(hasSetTextAction()).performTextInput("pw")
+        text(ServerSetupCopy.SIGN_IN_JELLYFIN).performClick()
+        verify { jellyfinVm.start() }
+        val home = UserServer("j", "Home Jellyfin", "http://h:8096")
+        jellyfinUi.value = JellyfinViewModel.Ui(step = JellyfinViewModel.Step.Code(home, "482913"))
+        compose.waitForIdle()
+        text("482 913").assertExists()
+        text(ServerSetupCopy.SKIP).assertExists()
+        jellyfinUi.value = JellyfinViewModel.Ui()
+        jellyfinSetup.value = UserServerSetup(home, "u", "alex", "t", null)
+        compose.waitForIdle()
+        text(ServerSetupCopy.DONE_TITLE).assertExists()
+        text("Jellyfin: Home Jellyfin").assertExists()
+        text("Does everyone use the same media server account?").assertExists()
+        verify(exactly = 0) { jellyfinVm.cancel() }
+        verify { stepVm.findRequests("p") }
+        via.value = ServerKind.JELLYFIN
+        find.value = RequestFind.Found("http://10.0.0.2:5055")
+        compose.waitForIdle()
+        text(ServerSetupCopy.passwordNote("Jellyfin")).assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("pass")
         text(ServerSetupCopy.USE_IT).performClick()
-        verify { stepVm.connect("http://10.0.0.2:5055", "pw") }
+        verify { stepVm.connect("http://10.0.0.2:5055", "pass") }
         find.value = RequestFind.Connected
         compose.waitForIdle()
-        text(ServerSetupCopy.connected("Emby")).assertExists()
+        text(ServerSetupCopy.connected("Jellyfin")).assertExists()
+        text(ServerSetupCopy.DONE).performClick()
+        assertEquals(1, done)
     }
 
     @Test
-    fun `leaving the step cancels an unfinished Emby sign-in, but moving to its last page does not`() {
+    fun `once signed in to one server the others are offered, until all are`() {
+        opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, false)
+        setup.value = PlexSetup("acct", "Nick", false, server, null)
+        show()
+        compose.onAllNodesWithText(ServerSetupCopy.signInAlso("Plex")).assertCountEquals(0)
+        text("Also Sign In to Emby").performClick()
+        verify { embyVm.start() }
+        text("Also Sign In to Jellyfin").performClick()
+        verify { jellyfinVm.start() }
+
+        // Its steps show, and leaving them comes back here with nothing lost.
+        jellyfinUi.value = JellyfinViewModel.Ui(step = JellyfinViewModel.Step.Address)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(ServerSetupCopy.DONE_TITLE).assertCountEquals(0)
+        jellyfinUi.value = JellyfinViewModel.Ui()
+        compose.waitForIdle()
+        text("Plex: Home").assertExists()
+
+        jellyfinSetup.value = UserServerSetup(UserServer("j", "Home Jellyfin", "http://h:8096"), "u", "alex", "t", null)
+        embySetup.value = UserServerSetup(UserServer("e", "Home Emby", "http://h:8097"), "u", "alex", "t", null)
+        compose.waitForIdle()
+        text("Emby: Home Emby").assertExists()
+        text("Jellyfin: Home Jellyfin").assertExists()
+        compose.onAllNodesWithText("Also Sign In", substring = true).assertCountEquals(0)
+        verify(atLeast = 2) { stepVm.findRequests("p") }
+        assertEquals(0, done)
+        text(ServerSetupCopy.DONE).performClick()
+        assertEquals(1, done)
+    }
+
+    @Test
+    fun `Plex can be added after another server, and choosing its server comes back too`() {
+        opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, false)
+        jellyfinSetup.value = UserServerSetup(UserServer("j", "Home Jellyfin", "http://h:8096"), "u", "alex", "t", null)
+        show()
+        text("Also Sign In to Plex").performClick()
+        verify { plexVm.signIn() }
+        ui.value = MediaServerUiState(code = "WXYZ")
+        compose.waitForIdle()
+        text("WXYZ").assertExists()
+        ui.value = MediaServerUiState()
+        setup.value = PlexSetup("acct", "Nick", false, server, null)
+        compose.waitForIdle()
+        text("Plex: Home").assertExists()
+        text("Jellyfin: Home Jellyfin").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "+television")
+    fun `on a TV the remote starts on Done, not on another sign in`() {
+        opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, false)
+        setup.value = PlexSetup("acct", "Nick", false, server, null)
+        find.value = RequestFind.NotFound
+        show()
+        compose.waitForIdle()
+        compose.onNodeWithText(ServerSetupCopy.DONE).assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "+television")
+    fun `on a TV the remote starts on the password when one is needed`() {
+        opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, false)
+        jellyfinSetup.value = UserServerSetup(UserServer("j", "Home Jellyfin", "http://h:8096"), "u", "alex", "t", null)
+        via.value = ServerKind.JELLYFIN
+        find.value = RequestFind.Found("http://10.0.0.2:5055")
+        show()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+    }
+
+    @Test
+    fun `leaving the step cancels an unfinished sign in, but finishing one does not`() {
         val shown = androidx.compose.runtime.mutableStateOf(true)
         opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, false)
         embyUi.value = EmbyViewModel.Ui(step = EmbyViewModel.Step.Code("48213"))
         compose.setContent {
-            if (shown.value) ServerSetupStepScreen(playlistId = "p", childOnly = false, onDone = {}, plexVm = plexVm, vm = stepVm, embyVm = embyVm)
+            if (shown.value) {
+                ServerSetupStepScreen("p", childOnly = false, onDone = {}, plexVm = plexVm, vm = stepVm, embyVm = embyVm, jellyfinVm = jellyfinVm)
+            }
         }
         compose.waitForIdle()
         embyUi.value = EmbyViewModel.Ui()
-        embySetup.value = homeEmby
+        embySetup.value = UserServerSetup(UserServer("e", "Home Emby", "http://h:8097"), "u", "alex", "t", null)
         compose.waitForIdle()
         verify(exactly = 0) { embyVm.cancel() }
+        verify(exactly = 0) { jellyfinVm.cancel() }
         shown.value = false
         compose.waitForIdle()
         verify(exactly = 1) { embyVm.cancel() }
+        verify(exactly = 1) { jellyfinVm.cancel() }
+    }
+
+    @Test
+    fun `a mistyped password keeps the address that was typed`() {
+        opening.value = ServerSetupViewModel.Opening(ServerStepKind.Offer, null, false)
+        setup.value = PlexSetup("acct", "Nick", false, server, null)
+        find.value = RequestFind.NotFound
+        show()
+        compose.onNode(hasSetTextAction()).performTextInput("seerr.home")
+        find.value = RequestFind.Looking
+        compose.waitForIdle()
+        find.value = RequestFind.NotFound
+        compose.waitForIdle()
+        text(ServerSetupCopy.CONNECT).performClick()
+        verify { stepVm.connect("seerr.home", any()) }
     }
 }

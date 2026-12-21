@@ -1,6 +1,7 @@
 package com.aeriotv.android.feature.mediaserver
 
 import android.app.Application
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -150,5 +151,27 @@ class EmbySettingsSectionTest {
         setup.value = EmbySetup(server, "user-1", "alex", "t", null)
         compose.waitForIdle()
         compose.onNode(focused and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Sign Out")), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "+television")
+    fun `on a TV, scrolling back to a sign-in leaves the remote where it is`() {
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        val other = androidx.compose.ui.focus.FocusRequester()
+        ui.value = EmbyViewModel.Ui(step = Step.Code("48213"))
+        compose.setContent {
+            val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            androidx.compose.foundation.layout.Column {
+                androidx.compose.material3.Button({}, androidx.compose.ui.Modifier.focusRequester(other)) { androidx.compose.material3.Text("Elsewhere") }
+                if (shown.value) holder.SaveableStateProvider("emby") { EmbySettingsSection(vm) }
+            }
+        }
+        compose.waitForIdle()
+        shown.value = false
+        compose.waitForIdle()
+        compose.runOnIdle { other.requestFocus() }
+        shown.value = true
+        compose.waitForIdle()
+        compose.onNode(focused and androidx.compose.ui.test.hasText("Elsewhere")).assertExists()
     }
 }

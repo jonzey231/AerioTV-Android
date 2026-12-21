@@ -12,11 +12,11 @@ import com.aeriotv.android.core.media.emby.EmbyPlayback
 import com.aeriotv.android.core.media.emby.EmbyServer
 import com.aeriotv.android.core.media.emby.EmbySetup
 import com.aeriotv.android.core.media.emby.EmbyUser
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.server.ServerLibrary
 import com.aeriotv.android.core.media.server.ServerRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -61,7 +60,7 @@ class EmbyViewModel @Inject constructor(
     private val _ui = MutableStateFlow(Ui())
     val ui: StateFlow<Ui> = _ui.asStateFlow()
 
-    val setup: StateFlow<EmbySetup?> = store.emby.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val setup: StateFlow<EmbySetup?> = store.account(ServerKind.EMBY).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private var job: Job? = null
     private var account: EmbyConnectAccount? = null
@@ -143,15 +142,15 @@ class EmbyViewModel @Inject constructor(
         finish()
     }
 
-    private suspend fun finish() {
-        // Leaving the page cancels a sign-in under way, but never stops a finished one half way.
-        withContext(NonCancellable) {
-            _ui.update { Ui() }
+    private fun finish() {
+        _ui.update { Ui() }
+        // Not the sign-in's job: leaving the page must not stop this half way.
+        viewModelScope.launch {
             // Other devices pick the sign-in up, and what they shared that waited for Emby is taken.
-            share.embyChanged()
-            share.applyWaiting(com.aeriotv.android.core.media.server.ServerKind.EMBY)
+            share.serverChanged(ServerKind.EMBY)
+            share.applyWaiting(ServerKind.EMBY)
+            loadLibraries()
         }
-        refresh()
     }
 
     fun cancel() {
@@ -160,19 +159,23 @@ class EmbyViewModel @Inject constructor(
         _ui.update { Ui(libraries = it.libraries) }
     }
 
-    fun signOut() = run(busy = true) {
-        // Leaving the page must not stop a sign-out half way.
-        withContext(NonCancellable) {
-            // The request server signed in with the Emby account goes too.
-            val viaEmby = seerr.store.setup.first()?.serverKind == com.aeriotv.android.core.media.server.ServerKind.EMBY.label
-            if (viaEmby) {
-                share.seerrRemoved()
-                seerr.disconnect()
-            }
-            share.embyRemoved()
-            access.signOut()
-            _ui.update { Ui() }
+    fun signOut() {
+        job?.cancel()
+        _ui.update { it.copy(busy = true, error = null) }
+        // Not the sign-in's job: leaving the page must not stop a sign-out half way.
+        viewModelScope.launch { forget() }
+    }
+
+    private suspend fun forget() {
+        // The request server signed in with the Emby account goes too.
+        val viaEmby = seerr.store.setup.first()?.serverKind == ServerKind.EMBY.label
+        if (viaEmby) {
+            share.seerrRemoved()
+            seerr.disconnect()
         }
+        share.serverRemoved(ServerKind.EMBY)
+        access.signOut()
+        _ui.update { Ui() }
     }
 
     /** Reads the server's libraries for the choice below the sign-in; nothing when signed out. */
@@ -189,7 +192,7 @@ class EmbyViewModel @Inject constructor(
         val next = if (key in current) current - key else current + key
         // The library reads the new choice from the setup; all chosen is stored as "all".
         access.setLibraries(next.takeUnless { it == all })
-        share.embyChanged()
+        share.serverChanged(ServerKind.EMBY)
     }
 
     private fun show(step: Step) {

@@ -3,6 +3,7 @@ package com.aeriotv.android.core.media.share
 import android.util.Log
 import com.aeriotv.android.core.media.MediaScope
 import com.aeriotv.android.core.media.MediaServerRepository
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.sync.DriveAppDataClient
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
@@ -19,7 +20,7 @@ import javax.inject.Singleton
 class DriveMediaServers @Inject constructor(
     private val share: MediaServerShare,
     private val plex: MediaServerRepository,
-    private val emby: EmbyAccountSync,
+    private val others: UserAccountSync,
 ) {
     /** [mayWrite] is false on a pull. A failure is logged and never fails the rest of the sync. */
     suspend fun sync(drive: DriveAppDataClient, token: String, credentials: Boolean, mayWrite: Boolean) {
@@ -44,20 +45,20 @@ class DriveMediaServers @Inject constructor(
             !SharedSetup.isRemoved(share.current(), SharedSetup.PLEX)
         ) {
             plex.store.signIn(arriving.token, arriving.accountName, arriving.hasPass)
-            share.applyWaiting(com.aeriotv.android.core.media.server.ServerKind.PLEX)
+            share.applyWaiting(ServerKind.PLEX)
         }
         // Other servers' sign-ins: only with credential sync on, and only the default profile's.
         val accounts = credentials && MediaScope.suffixNow().isEmpty()
         val accountsId = if (accounts) files.firstOrNull { it.second == DriveAccountsFile.FILE }?.first else null
         val accountsBody = if (accountsId == null) null else drive.download(token, accountsId)
         val accountsRemote = DriveAccountsFile.decode(accountsBody)
-        val arrivingEmby = accountsRemote?.emby
-        if (arrivingEmby != null && plex.store.emby.first() == null &&
-            !SharedSetup.isRemoved(share.current(), SharedSetup.EMBY)
-        ) {
-            emby.takeFromDrive(arrivingEmby)
-            share.requestServerWaiting(com.aeriotv.android.core.media.server.ServerKind.EMBY)
-            emby.takeSeerrSession(arrivingEmby)
+        val arrivingAccounts = accountsRemote?.accounts.orEmpty()
+        for ((kind, account) in arrivingAccounts) {
+            if (plex.store.account(kind).first() != null) continue
+            if (SharedSetup.isRemoved(share.current(), SharedSetup.part(kind))) continue
+            others.takeFromDrive(kind, account)
+            share.requestServerWaiting(kind)
+            others.takeSeerrSession(kind, account)
         }
         if (!mayWrite) return
 
@@ -74,13 +75,14 @@ class DriveMediaServers @Inject constructor(
 
         // An unreadable accounts file is left alone, like the setup file.
         if (!accounts || (accountsId != null && accountsBody == null)) return
-        val embySignIn = when {
-            SharedSetup.isRemoved(data, SharedSetup.EMBY) -> null
-            plex.store.emby.first() != null -> emby.driveSignIn()
-            else -> arrivingEmby
+        val signIns = buildMap {
+            for (kind in ServerKind.USER_KINDS) {
+                if (SharedSetup.isRemoved(data, SharedSetup.part(kind))) continue
+                (others.signedIn(kind) ?: arrivingAccounts[kind])?.let { put(kind, it) }
+            }
         }
-        if (accountsBody == null && embySignIn == null) return
-        val nextAccounts = DriveAccountsFile.encode(DriveAccountsFile(embySignIn, accountsRemote?.extra ?: JsonObject(emptyMap())))
+        if (accountsBody == null && signIns.isEmpty()) return
+        val nextAccounts = DriveAccountsFile.encode(DriveAccountsFile(signIns, accountsRemote?.extra ?: JsonObject(emptyMap())))
         if (!sameJson(accountsBody, nextAccounts)) drive.upload(token, DriveAccountsFile.FILE, nextAccounts).getOrThrow()
     }
 

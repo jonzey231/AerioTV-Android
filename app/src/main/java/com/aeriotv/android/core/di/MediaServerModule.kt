@@ -1,7 +1,9 @@
 package com.aeriotv.android.core.di
 
-import com.aeriotv.android.core.media.emby.EmbyTransport
-import com.aeriotv.android.core.media.emby.KtorEmbyTransport
+import com.aeriotv.android.core.media.jellyfin.JellyfinFinder
+import com.aeriotv.android.core.media.jellyfin.UdpJellyfinFinder
+import com.aeriotv.android.core.media.server.KtorServerTransport
+import com.aeriotv.android.core.media.server.ServerTransport
 import com.aeriotv.android.BuildConfig
 import com.aeriotv.android.core.media.plex.KtorPlexTransport
 import com.aeriotv.android.core.media.plex.PlexEndpoints
@@ -23,11 +25,15 @@ object MediaServerModule {
 
     @Provides
     @Singleton
-    fun embyTransport(transport: KtorEmbyTransport): EmbyTransport = transport
+    fun serverTransport(transport: KtorServerTransport): ServerTransport = transport
 
     @Provides
     @Singleton
     fun embyFinder(finder: com.aeriotv.android.core.media.emby.UdpEmbyFinder): com.aeriotv.android.core.media.emby.EmbyFinder = finder
+
+    @Provides
+    @Singleton
+    fun jellyfinFinder(finder: UdpJellyfinFinder): JellyfinFinder = finder
 
     @Provides
     @Singleton

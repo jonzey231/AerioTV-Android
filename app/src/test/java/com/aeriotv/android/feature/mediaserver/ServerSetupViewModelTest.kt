@@ -5,8 +5,6 @@ import com.aeriotv.android.core.data.repository.PlaylistRepository
 import com.aeriotv.android.core.media.MediaServerRepository
 import com.aeriotv.android.core.media.MediaServerStore
 import com.aeriotv.android.core.media.PlexSetup
-import com.aeriotv.android.core.media.emby.EmbyServer
-import com.aeriotv.android.core.media.emby.EmbySetup
 import com.aeriotv.android.core.media.plex.PlexConnection
 import com.aeriotv.android.core.media.plex.PlexServer
 import com.aeriotv.android.core.media.seerr.SeerrConnect
@@ -15,6 +13,9 @@ import com.aeriotv.android.core.media.seerr.SeerrResponse
 import com.aeriotv.android.core.media.seerr.SeerrSetup
 import com.aeriotv.android.core.media.seerr.SeerrStore
 import com.aeriotv.android.core.media.seerr.SeerrTransport
+import com.aeriotv.android.core.media.server.ServerKind
+import com.aeriotv.android.core.media.server.UserServer
+import com.aeriotv.android.core.media.server.UserServerSetup
 import com.aeriotv.android.core.media.share.MediaServerShare
 import com.aeriotv.android.core.media.share.SharedSetup
 import com.aeriotv.android.core.profiles.DispatcharrProfile
@@ -42,12 +43,12 @@ class ServerSetupViewModelTest {
     @get:Rule val main = MainDispatcherRule()
 
     private val plexSetup = MutableStateFlow<PlexSetup?>(null)
-    private val embySetup = MutableStateFlow<EmbySetup?>(null)
     private val seerrSetup = MutableStateFlow<SeerrSetup?>(null)
+    private val others = MutableStateFlow<Map<ServerKind, UserServerSetup>>(emptyMap())
     private val plexStore = mockk<MediaServerStore>(relaxed = true) {
         every { plex } returns plexSetup
-        every { emby } returns embySetup
         every { perProfile } returns flowOf(true)
+        every { accounts } returns others
     }
     private val plex = mockk<MediaServerRepository> { every { store } returns plexStore }
     private val seerrStore = mockk<SeerrStore> { every { setup } returns seerrSetup }
@@ -151,6 +152,42 @@ class ServerSetupViewModelTest {
     }
 
     @Test
+    fun `signing in to a second server looks again, from its machine too`() = runTest(main.dispatcher) {
+        plexSetup.value = PlexSetup("acct", "Nick", false, server, null)
+        val vm = viewModel()
+        vm.findRequests("p")
+        advanceUntilIdle()
+        assertEquals(RequestFind.NotFound, vm.find.value)
+        answering += "http://192.168.1.7:5055"
+        others.value = mapOf(ServerKind.JELLYFIN to jellyfin())
+        vm.findRequests("p")
+        advanceUntilIdle()
+        assertEquals(RequestFind.Found("http://192.168.1.7:5055"), vm.find.value)
+        // Found stands: a third sign-in asks nothing more.
+        val count = asked.size
+        others.value = others.value + (ServerKind.EMBY to jellyfin().let { it.copy(server = it.server.copy(id = "e")) })
+        vm.findRequests("p")
+        advanceUntilIdle()
+        assertEquals(count, asked.size)
+    }
+
+    @Test
+    fun `a server signed in to during the search is looked at next`() = runTest(main.dispatcher) {
+        plexSetup.value = PlexSetup("acct", "Nick", false, server, null)
+        answering += "http://192.168.1.7:5055"
+        val vm = viewModel()
+        coEvery { playlists.effectiveBaseUrl(playlist) } coAnswers {
+            others.value = mapOf(ServerKind.JELLYFIN to jellyfin())
+            vm.findRequests("p") // the screen asks again; the search under way finishes first
+            "http://192.168.1.9:9191"
+        }
+        // The first search has already read which servers there are when the second one signs in.
+        vm.findRequests("p")
+        advanceUntilIdle()
+        assertEquals(RequestFind.Found("http://192.168.1.7:5055"), vm.find.value)
+    }
+
+    @Test
     fun `a request server that came with the sign in counts as connected without a search`() = runTest(main.dispatcher) {
         seerrSetup.value = SeerrSetup("http://seerr", "s")
         val vm = viewModel()
@@ -193,18 +230,78 @@ class ServerSetupViewModelTest {
         val found = vm.find.value
 
         coEvery { seerr.connect("http://192.168.1.5:5055") } returns SeerrConnect.Failed("The server did not accept this Plex account.")
-        vm.connect("http://192.168.1.5:5055", "")
+        vm.connect("http://192.168.1.5:5055")
         advanceUntilIdle()
         assertEquals(found, vm.find.value)
         assertEquals("The server did not accept this Plex account.", vm.error.value)
         coVerify(exactly = 0) { share.seerrChanged() }
 
         coEvery { seerr.connect(any()) } returns SeerrConnect.Ok
-        vm.connect("seerr.home", "")
+        vm.connect("seerr.home")
         advanceUntilIdle()
         assertEquals(RequestFind.Connected, vm.find.value)
         assertNull(vm.error.value)
         coVerify { share.seerrChanged() }
+    }
+
+    private fun jellyfin() = UserServerSetup(UserServer("j", "Home Jellyfin", "http://192.168.1.7:8096"), "u", "alex", "t", null)
+
+    @Test
+    fun `a home already signed in to another server is not asked again`() = runTest(main.dispatcher) {
+        others.value = mapOf(ServerKind.JELLYFIN to jellyfin())
+        val vm = viewModel()
+        vm.open("p", childOnly = false)
+        advanceUntilIdle()
+        assertEquals(ServerStepKind.Hidden, vm.opening.value?.kind)
+    }
+
+    @Test
+    fun `with Jellyfin alone the search starts at its machine and the sign in takes its password`() = runTest(main.dispatcher) {
+        others.value = mapOf(ServerKind.JELLYFIN to jellyfin())
+        answering += "http://192.168.1.7:5055"
+        val vm = viewModel()
+        backgroundScope.launch { vm.passwordKind.collect {} }
+        vm.findRequests("p")
+        advanceUntilIdle()
+        assertEquals(RequestFind.Found("http://192.168.1.7:5055"), vm.find.value)
+        assertEquals(ServerKind.JELLYFIN, vm.passwordKind.value)
+        coEvery { seerr.connectWithPassword(ServerKind.JELLYFIN, "http://192.168.1.7:5055", "", "pass") } returns SeerrConnect.Ok
+        vm.connect("http://192.168.1.7:5055", "pass")
+        advanceUntilIdle()
+        assertEquals(RequestFind.Connected, vm.find.value)
+        coVerify(exactly = 0) { seerr.connect(any(), any()) }
+        coVerify { share.seerrChanged() }
+    }
+
+    @Test
+    fun `a request server that came without its session asks for the password, not a search`() = runTest(main.dispatcher) {
+        others.value = mapOf(ServerKind.JELLYFIN to jellyfin())
+        seerrSetup.value = SeerrSetup("http://seerr", null, serverKind = "Jellyfin")
+        val vm = viewModel()
+        vm.findRequests("p")
+        advanceUntilIdle()
+        assertEquals(RequestFind.Found("http://seerr"), vm.find.value)
+        assertTrue(asked.isEmpty())
+        coEvery { seerr.renewWithPassword(ServerKind.JELLYFIN, "pass") } returns SeerrConnect.Ok
+        vm.connect("http://seerr", "pass")
+        advanceUntilIdle()
+        assertEquals(RequestFind.Connected, vm.find.value)
+        coVerify(exactly = 0) { seerr.connectWithPassword(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `with Plex too, a request server that uses Jellyfin asks for that password next`() = runTest(main.dispatcher) {
+        plexSetup.value = PlexSetup("acct", "Nick", false, server, null)
+        others.value = mapOf(ServerKind.JELLYFIN to jellyfin())
+        val vm = viewModel()
+        backgroundScope.launch { vm.passwordKind.collect {} }
+        advanceUntilIdle()
+        assertNull(vm.passwordKind.value)
+        coEvery { seerr.connect("seerr.home") } returns SeerrConnect.Failed("Enter it.", needs = ServerKind.JELLYFIN)
+        vm.connect("seerr.home")
+        advanceUntilIdle()
+        assertEquals("Enter it.", vm.error.value)
+        assertEquals(ServerKind.JELLYFIN, vm.passwordKind.value)
     }
 
     @Test
@@ -216,35 +313,5 @@ class ServerSetupViewModelTest {
         coVerify { plexStore.setPerProfile(true) }
         coVerify { share.perProfileChanged(true) }
         assertTrue(vm.perProfile.value)
-    }
-
-    @Test
-    fun `with Emby alone the request server is looked for on its machine and signed in to with Emby`() = runTest(main.dispatcher) {
-        embySetup.value = EmbySetup(EmbyServer("e", "Home Emby", "http://192.168.1.20:8096"), "u", "alex", "t", null)
-        answering += "http://192.168.1.20:5055"
-        coEvery { seerr.connectWithEmby(any(), any(), any()) } returns SeerrConnect.Ok
-        val vm = viewModel()
-        vm.findRequests("p")
-        advanceUntilIdle()
-        assertEquals(RequestFind.Found("http://192.168.1.20:5055"), vm.find.value)
-        assertEquals("Emby", vm.requestsKind.value)
-        vm.connect("http://192.168.1.20:5055", "pw")
-        advanceUntilIdle()
-        assertEquals(RequestFind.Connected, vm.find.value)
-        coVerify(exactly = 1) { seerr.connectWithEmby("http://192.168.1.20:5055", "", "pw") }
-        coVerify(exactly = 0) { seerr.connect(any(), any()) }
-        coVerify(exactly = 1) { share.seerrChanged() }
-    }
-
-    @Test
-    fun `with Plex and Emby the request server is signed in to with Plex`() = runTest(main.dispatcher) {
-        plexSetup.value = PlexSetup("acct", "Nick", false, server, null)
-        embySetup.value = EmbySetup(EmbyServer("e", "Home Emby", "http://192.168.1.20:8096"), "u", "alex", "t", null)
-        coEvery { seerr.connect(any()) } returns SeerrConnect.Ok
-        val vm = viewModel()
-        vm.connect("seerr.home", "")
-        advanceUntilIdle()
-        assertEquals("Plex", vm.requestsKind.value)
-        coVerify(exactly = 0) { seerr.connectWithEmby(any(), any(), any()) }
     }
 }

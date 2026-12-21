@@ -1,5 +1,6 @@
 package com.aeriotv.android.bench
 
+import com.aeriotv.android.core.media.server.ServerKind
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -88,9 +89,8 @@ class BenchSetupActivity : ComponentActivity() {
                 ),
             )
         }
-        if (emby != null && store.emby.first() == null) {
-            store.signInEmby(
-                EmbyServer("bench-emby", "Benchmark Emby", emby),
+        if (emby != null && store.account(ServerKind.EMBY).first() == null) {
+            store.signInTo(ServerKind.EMBY, EmbyServer("bench-emby", "Benchmark Emby", emby),
                 EmbySignIn("bench-emby-token", "bench-emby-user", "Benchmark", "bench-emby"),
             )
         }

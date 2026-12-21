@@ -3,9 +3,8 @@ package com.aeriotv.android.core.media
 import com.aeriotv.android.BuildConfig
 import com.aeriotv.android.core.media.emby.EmbyClient
 import com.aeriotv.android.core.media.emby.EmbyProvider
-import com.aeriotv.android.core.media.emby.EmbyTransport
-import com.aeriotv.android.core.media.emby.EmbyServer
-import com.aeriotv.android.core.media.emby.EmbySignIn
+import com.aeriotv.android.core.media.jellyfin.JellyfinAccess
+import com.aeriotv.android.core.media.jellyfin.JellyfinProvider
 import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.plex.PlexClient
 import com.aeriotv.android.core.media.plex.PlexEndpoints
@@ -15,7 +14,10 @@ import com.aeriotv.android.core.media.server.MediaServerProvider
 import com.aeriotv.android.core.media.server.MediaServerSession
 import com.aeriotv.android.core.media.server.ServerRef
 import com.aeriotv.android.core.media.server.ServerSetup
+import com.aeriotv.android.core.media.server.ServerTransport
 import com.aeriotv.android.core.media.server.TaggedSession
+import com.aeriotv.android.core.media.server.UserServer
+import com.aeriotv.android.core.media.server.UserSignIn
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -39,8 +41,11 @@ class MediaServerRepository internal constructor(
     private val endpoints: PlexEndpoints,
     others: List<MediaServerProvider> = emptyList(),
 ) {
-    @Inject constructor(store: MediaServerStore, transport: PlexTransport, endpoints: PlexEndpoints, emby: EmbyTransport) :
-        this(store, transport, endpoints, listOf(EmbyProvider(store) { embyClient(store, emby) }))
+    @Inject constructor(store: MediaServerStore, transport: PlexTransport, endpoints: PlexEndpoints, servers: ServerTransport) :
+        this(
+            store, transport, endpoints,
+            listOf(EmbyProvider(store) { embyClient(store, servers) }, JellyfinProvider(store) { JellyfinAccess.client(store, servers) }),
+        )
 
     private val plex = PlexProvider(store) { client() }
 
@@ -48,7 +53,7 @@ class MediaServerRepository internal constructor(
     val providers: List<MediaServerProvider> = listOf(plex) + others
 
     private companion object {
-        suspend fun embyClient(store: MediaServerStore, transport: EmbyTransport) =
+        suspend fun embyClient(store: MediaServerStore, transport: ServerTransport) =
             EmbyClient(transport, store.clientId(), BuildConfig.VERSION_NAME)
     }
 
@@ -97,20 +102,20 @@ class MediaServerRepository internal constructor(
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             .getOrNull()?.let(::TaggedSession)
 
-    /** Signs out of Emby on this profile, keeping Plex. */
-    suspend fun signOutEmby() {
-        providers.filter { it.kind == ServerKind.EMBY }.forEach { it.forget() }
-        store.signOutEmby()
+    /** Signs out of the server of [kind] on this profile, keeping the others. */
+    suspend fun signOut(kind: ServerKind) {
+        forget(kind)
+        store.signOut(kind)
     }
 
-    /** Takes another device's Emby sign-in: one write, no request. A new token or server drops the cached session. */
-    suspend fun adoptEmby(server: EmbyServer, signIn: EmbySignIn, libraries: Set<String>?, stamp: Long) {
-        val here = store.emby.first()
-        if (here?.token != signIn.token || here.server != server) {
-            providers.filter { it.kind == ServerKind.EMBY }.forEach { it.forget() }
-        }
-        store.adoptEmby(server, signIn, libraries, stamp)
+    /** Takes another device's sign-in to [kind]: one write, no request. A new token or server drops the cached session. */
+    suspend fun adopt(kind: ServerKind, server: UserServer, signIn: UserSignIn, libraries: Set<String>?, stamp: Long) {
+        val here = store.account(kind).first()
+        if (here?.token != signIn.token || here.server != server) forget(kind)
+        store.adopt(kind, server, signIn, libraries, stamp)
     }
+
+    private fun forget(kind: ServerKind) = providers.filter { it.kind == kind }.forEach { it.forget() }
 
     /** Signs out of Plex on this profile. */
     suspend fun signOut() {

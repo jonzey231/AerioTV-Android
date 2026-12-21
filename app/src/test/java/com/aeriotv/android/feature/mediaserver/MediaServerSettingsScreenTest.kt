@@ -1,7 +1,13 @@
 package com.aeriotv.android.feature.mediaserver
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
@@ -12,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.unit.dp
 import com.aeriotv.android.core.media.PlexSetup
 import com.aeriotv.android.core.media.plex.PlexConnection
 import com.aeriotv.android.core.media.plex.PlexServer
@@ -19,6 +26,9 @@ import com.aeriotv.android.core.media.seerr.SeerrSetup
 import com.aeriotv.android.core.media.server.ServerLibrary
 import com.aeriotv.android.core.media.server.ServerLibraryType
 import com.aeriotv.android.core.media.server.ServerRoute
+import com.aeriotv.android.core.media.server.ServerKind
+import com.aeriotv.android.core.media.server.UserServer
+import com.aeriotv.android.core.media.server.UserServerSetup
 import com.aeriotv.android.testing.ComponentActivityRule
 import com.aeriotv.android.testing.TestViewModels
 import com.aeriotv.android.testing.vm
@@ -26,6 +36,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,17 +70,27 @@ class MediaServerSettingsScreenTest {
 
     private val seerrSetup = MutableStateFlow<SeerrSetup?>(null)
     private val seerrUi = MutableStateFlow(SeerrSettingsState())
+    private val requestsVia = MutableStateFlow<ServerKind?>(null)
     private val seerrVm = mockk<SeerrSettingsViewModel>(relaxed = true) {
         every { this@mockk.setup } returns seerrSetup
         every { this@mockk.ui } returns seerrUi
         every { notify } returns MutableStateFlow(true)
-        every { viaEmby } returns MutableStateFlow(false)
+        every { passwordKind } returns requestsVia
     }
     private var libraryOpened = 0
     private var back = 0
 
+    private val jellyfinSetup = MutableStateFlow<UserServerSetup?>(null)
+    private val jellyfinVm = mockk<JellyfinViewModel>(relaxed = true) {
+        every { this@mockk.ui } returns MutableStateFlow(JellyfinViewModel.Ui())
+        every { this@mockk.setup } returns jellyfinSetup
+        every { route(any()) } returns ServerRoute.LOCAL
+    }
+
+    private val embyVm = ScreenFakes.idleEmby()
+
     private fun show() {
-        val owner = TestViewModels(vm(seerrVm), vm(ScreenFakes.idleEmby()))
+        val owner = TestViewModels(vm(seerrVm), vm(embyVm), vm(jellyfinVm))
         compose.setContent {
             owner.Provide {
                 CompositionLocalProvider(LocalOpenServerLibrary provides { libraryOpened++ }) {
@@ -210,5 +231,43 @@ class MediaServerSettingsScreenTest {
         compose.onAllNodes(hasSetTextAction())[1].performTextInput("10.0.0.5")
         text("Connect").performClick()
         verify { seerrVm.connect("seerr.home", "10.0.0.5") }
+    }
+
+    @Test
+    fun `with Jellyfin alone the profile choice names no server, and requests sign in with it`() {
+        jellyfinSetup.value = UserServerSetup(UserServer("j", "Home Jellyfin", "http://h:8096"), "u", "alex", "t", null)
+        others.value = true
+        show()
+        scrollTo("Separate media server account for each profile")
+        text("All profiles use the same media server sign-ins.").assertExists()
+        requestsVia.value = ServerKind.JELLYFIN
+        scrollTo("Jellyfin Password")
+    }
+
+    @Test
+    fun `leaving the page cancels a sign-in under way, scrolling does not`() {
+        jellyfinSetup.value = UserServerSetup(UserServer("j", "Home Jellyfin", "http://h:8096"), "u", "alex", "t", null)
+        var open by mutableStateOf(true)
+        val owner = TestViewModels(vm(seerrVm), vm(embyVm), vm(jellyfinVm))
+        compose.setContent {
+            owner.Provide { if (open) Box(Modifier.height(200.dp)) { MediaServerSettingsScreen(onBack = {}, viewModel = plexVm) } }
+        }
+        scrollTo("Home Jellyfin")
+        scrollTo("Browse and play your Plex libraries in AerioTV.")
+        compose.waitForIdle()
+        verify(exactly = 0) { jellyfinVm.cancel() }
+        verify(exactly = 0) { embyVm.cancel() }
+        open = false
+        compose.waitForIdle()
+        verify(exactly = 1) { jellyfinVm.cancel() }
+        verify(exactly = 1) { embyVm.cancel() }
+    }
+
+    @Test
+    fun `Jellyfin is offered below Emby`() {
+        show()
+        val emby = text("Sign In to Emby").fetchSemanticsNode().positionInRoot.y
+        val jellyfin = text("Sign In to Jellyfin").fetchSemanticsNode().positionInRoot.y
+        assertTrue(jellyfin > emby)
     }
 }

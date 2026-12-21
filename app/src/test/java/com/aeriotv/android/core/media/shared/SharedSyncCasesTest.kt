@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.shared
 
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.share.SharedSetup
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -39,23 +40,28 @@ class SharedSyncCasesTest {
         ) + check(ab, case)
     }
 
-    /** Emby's setup part and the request server's sign-in kind; a case with `a` and `b` is merged first, both ways round. */
+    /** Another server's setup part and the request server's sign-in kind; a case with `a` and `b` is merged first, both ways round. */
     @Test
-    fun embyCasesReadTheEmbySetup() = runGroup("emby") { case ->
+    fun embyCasesReadTheEmbySetup() = serverCases(ServerKind.EMBY)
+
+    @Test
+    fun jellyfinCasesReadTheJellyfinSetup() = serverCases(ServerKind.JELLYFIN)
+
+    private fun serverCases(kind: ServerKind) = runGroup(kind.id) { case ->
         val doc = case["doc"] as? JsonObject
-        if (doc != null) return@runGroup checkEmby(doc, case)
+        if (doc != null) return@runGroup checkServer(kind, doc, case)
         val a = case["a"] as JsonObject
         val b = case["b"] as JsonObject
         val ab = SharedSetup.merge(a, b)
-        listOfNotNull("a+b and b+a differ".takeIf { ab != SharedSetup.merge(b, a) }) + checkEmby(ab, case)
+        listOfNotNull("a+b and b+a differ".takeIf { ab != SharedSetup.merge(b, a) }) + checkServer(kind, ab, case)
     }
 
-    private fun checkEmby(doc: JsonObject, case: JsonObject): List<String> {
-        val emby = SharedSetup.embyOf(doc)
+    private fun checkServer(kind: ServerKind, doc: JsonObject, case: JsonObject): List<String> {
+        val server = SharedSetup.serverOf(doc, kind)
         val actual = mapOf(
-            "embyServerId" to emby?.serverId,
-            "embyServerName" to emby?.serverName,
-            "embyLibraries" to emby?.libraries?.sorted(),
+            "${kind.id}ServerId" to server?.serverId,
+            "${kind.id}ServerName" to server?.serverName,
+            "${kind.id}Libraries" to server?.libraries?.sorted(),
             "seerrKind" to SharedSetup.seerrKindOf(doc),
         )
         return compare(case, actual)

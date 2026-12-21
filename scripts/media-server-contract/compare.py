@@ -24,8 +24,8 @@ def shape(value, path="$", out=None):
     return out
 
 
-SECRET_KEYS = {"AccessToken", "accessToken", "Token", "token", "AccessKey", "ConnectAccessKey", "Password", "Pw", "X-Emby-Token", "api_key"}
-TOKEN_IN_URL = re.compile(r"(api_key|X-Emby-Token|X-Plex-Token)=[^&\"\s]*")
+SECRET_KEYS = {"AccessToken", "accessToken", "Token", "token", "AccessKey", "ConnectAccessKey", "Password", "Pw", "Secret", "X-Emby-Token", "api_key"}
+TOKEN_IN_URL = re.compile(r"(api_key|ApiKey|X-Emby-Token|X-Plex-Token)=[^&\"\s]*")
 ADDRESS = re.compile(r"\b(?:127\.0\.0\.1|localhost|172\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)(?::\d+)?")
 
 

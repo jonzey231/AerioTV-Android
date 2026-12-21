@@ -168,10 +168,12 @@ android {
             test.systemProperty("bench.root", rootDir.absolutePath)
             // Contract checks against real servers (CI "Media server contract" job; skipped otherwise).
             listOf("embyLive" to "emby.live.url", "embyLiveUser" to "emby.live.user", "embyLivePassword" to "emby.live.password",
-                "seerrLive" to "seerr.live.url").forEach { (prop, key) ->
+                "jellyfinLive" to "jellyfin.live.url", "jellyfinLiveUser" to "jellyfin.live.user", "jellyfinLivePassword" to "jellyfin.live.password",
+                "seerrLive" to "seerr.live.url", "seerrLiveKind" to "seerr.live.kind").forEach { (prop, key) ->
                 project.findProperty(prop)?.let { test.systemProperty(key, it.toString()) }
             }
             test.systemProperty("emby.live.out", layout.buildDirectory.dir("reports/emby-live").get().asFile.absolutePath)
+            test.systemProperty("jellyfin.live.out", layout.buildDirectory.dir("reports/jellyfin-live").get().asFile.absolutePath)
             test.systemProperty("seerr.live.out", layout.buildDirectory.dir("reports/seerr-live").get().asFile.absolutePath)
             // Baselines, query plans and the guidance files the guard tests read are test inputs.
             test.inputs.files(

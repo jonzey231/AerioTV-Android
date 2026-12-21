@@ -10,7 +10,8 @@ import javax.inject.Singleton
 
 sealed interface SeerrConnect {
     data object Ok : SeerrConnect
-    data class Failed(val message: String) : SeerrConnect
+    /** [needs] is the server whose password to ask for, when the request server uses that one instead. */
+    data class Failed(val message: String, val needs: ServerKind? = null) : SeerrConnect
 }
 
 /**
@@ -43,60 +44,79 @@ class SeerrRepository internal constructor(
     suspend fun connect(typed: String, localTyped: String = ""): SeerrConnect {
         val token = plex.plex.first()?.accountToken
             ?: return SeerrConnect.Failed("Sign in to Plex first.")
-        return connectWith(typed, localTyped, "Plex") { it.signIn(token) }
+        // With Plex alone a refusal is the account's: nothing more is asked of the server.
+        val accepts: suspend (SeerrClient) -> SeerrConnect.Failed? = {
+            if (plex.accounts.first().isEmpty()) null else accepted(it.mediaServerType(), ServerKind.PLEX)
+        }
+        return connectWith(typed, localTyped, "Plex", accepts) { it.signIn(token) }
     }
 
     /**
-     * Connects with the Emby account signed in to, for a home with Emby and no Plex. The request
-     * server must be Seerr or Jellyseerr set up for Emby; [password] is sent once and never kept.
+     * Connects with the account of the [kind] of server signed in to. The request server must be
+     * Seerr or Jellyseerr set up for that kind; one that uses Plex is signed in to with Plex when
+     * that is signed in to here too. [password] is sent once and never kept.
      */
-    suspend fun connectWithEmby(typed: String, localTyped: String, password: String): SeerrConnect {
-        val userName = plex.emby.first()?.userName?.takeIf { it.isNotBlank() }
-            ?: return SeerrConnect.Failed("Sign in to Emby first.")
-        return connectWith(typed, localTyped, "Emby", ::embyAccepted) { it.signInEmby(userName, password) }
+    suspend fun connectWithPassword(kind: ServerKind, typed: String, localTyped: String, password: String): SeerrConnect {
+        val userName = plex.account(kind).first()?.userName?.takeIf { it.isNotBlank() }
+            ?: return SeerrConnect.Failed("Sign in to ${kind.label} first.")
+        // Two servers may share a name and password, and the request server takes either at the same
+        // address: with several signed in to, it is asked which one it uses before the password goes.
+        val several = plex.accounts.first().size > 1
+        val before: suspend (SeerrClient) -> SeerrConnect.Failed? = { client ->
+            client.takeIf { several }?.mediaServerType()?.takeIf { it in TYPES }?.let { accepted(it, kind) }
+        }
+        val result = connectWith(typed, localTyped, kind.label, { accepted(it.mediaServerType(), kind) }, before) { it.signInWithPassword(userName, password) }
+        return if ((result as? SeerrConnect.Failed)?.needs == ServerKind.PLEX) connect(typed, localTyped) else result
     }
 
     /**
-     * Keeps a request server another device signed in to with Emby, with no session yet: the Emby
-     * sign-in may bring one, else settings asks for the Emby password. Makes no request.
+     * Keeps a request server another device signed in to with [kind], with no session yet: that
+     * server's sign-in may bring one, else settings asks for its password. Makes no request.
      */
-    suspend fun adoptEmby(url: String) {
+    suspend fun adopt(kind: ServerKind, url: String) {
         forget()
-        store.connect(url, "", null, ServerKind.EMBY.label)
+        store.connect(url, "", null, kind.label)
         store.endSession()
-        com.aeriotv.android.core.media.state.ServerNaming.requestsGoTo(ServerKind.EMBY)
+        com.aeriotv.android.core.media.state.ServerNaming.requestsGoTo(kind)
     }
 
-    /** Signs in again with Emby on the request server already connected, when its sign-in has ended. */
-    suspend fun renewWithEmby(password: String): SeerrConnect {
+    /** Signs in again with [kind] on the request server already connected, when its sign-in has ended. */
+    suspend fun renewWithPassword(kind: ServerKind, password: String): SeerrConnect {
         val setup = store.setup.first() ?: return SeerrConnect.Failed("Connect a request server first.")
-        val userName = plex.emby.first()?.userName ?: return SeerrConnect.Failed("Sign in to Emby first.")
+        val userName = plex.account(kind).first()?.userName ?: return SeerrConnect.Failed("Sign in to ${kind.label} first.")
         val client = SeerrClient(transport, addressFor(setup))
-        return when (val result = client.signInEmby(userName, password)) {
+        return when (val result = client.signInWithPassword(userName, password)) {
             is SeerrSignIn.Ok -> {
                 forget()
                 store.renewSession(result.session)
                 SeerrConnect.Ok
             }
-            else -> failedSignIn(result, "Emby")
+            else -> failedSignIn(result, kind.label)
         }
     }
 
-    /** Why a request server cannot take an Emby sign-in, or null when it can. */
-    private suspend fun embyAccepted(client: SeerrClient): String? = when (client.mediaServerType()) {
-        EMBY -> null
-        PLEX -> "This request server uses Plex. Sign in to Plex to use it."
-        JELLYFIN -> "This request server uses Jellyfin, not Emby."
-        NOT_SET_UP -> "Finish setting up the request server first."
-        // No answer from an address that does answer, or Overseerr, which has no Emby sign-in.
-        else -> "This request server cannot sign in with Emby. It needs Seerr or Jellyseerr."
+    /** Why a request server of [type] cannot take a sign-in with [kind], or null when it can. */
+    private suspend fun accepted(type: Int?, kind: ServerKind): SeerrConnect.Failed? {
+        if (type == NOT_SET_UP) return SeerrConnect.Failed("Finish setting up the request server first.")
+        val withPlex = plex.plex.first() != null
+        // Overseerr names no server: it only knows Plex.
+        val uses = TYPES[type] ?: ServerKind.PLEX.takeIf { withPlex }
+        return when {
+            uses == kind -> null
+            uses == null -> SeerrConnect.Failed("This request server cannot sign in with ${kind.label}. It needs Seerr or Jellyseerr.")
+            uses == ServerKind.PLEX -> SeerrConnect.Failed("This request server uses Plex. Sign in to Plex to use it.", needs = uses.takeIf { withPlex })
+            plex.account(uses).first() != null ->
+                SeerrConnect.Failed("This request server uses ${uses.label}. Enter your ${uses.label} password to sign in.", needs = uses)
+            else -> SeerrConnect.Failed("This request server uses ${uses.label}, not ${kind.label}.")
+        }
     }
 
     private suspend fun connectWith(
         typed: String,
         localTyped: String,
         kind: String,
-        accepts: suspend (SeerrClient) -> String? = { null },
+        accepts: suspend (SeerrClient) -> SeerrConnect.Failed?,
+        before: suspend (SeerrClient) -> SeerrConnect.Failed? = { null },
         signIn: suspend (SeerrClient) -> SeerrSignIn,
     ): SeerrConnect {
         val remote = when (val address = parse(typed)) {
@@ -116,10 +136,11 @@ class SeerrRepository internal constructor(
         var failure: SeerrSignIn = SeerrSignIn.Unreachable
         for (url in listOfNotNull(extra, base)) {
             val client = SeerrClient(transport, url)
+            before(client)?.let { return it }
             val result = signIn(client)
             if (result is SeerrSignIn.Refused) {
                 // Say why a server of the wrong kind refused, rather than blaming the account.
-                accepts(client)?.let { return SeerrConnect.Failed(it) }
+                accepts(client)?.let { return it }
             }
             when (result) {
                 is SeerrSignIn.Ok -> {
@@ -223,7 +244,7 @@ class SeerrRepository internal constructor(
         }
         // Only a request server connected with Plex signs in again on its own; another kind asks for
         // its own sign-in again, even once Plex is added later. No kind is one from before they were kept.
-        if (setup.serverKind != null && setup.serverKind != ServerKind.PLEX.label) return null
+        if (!setup.viaPlex) return null
         val token = plex.plex.first()?.accountToken ?: return null
         val fresh = (client.signIn(token) as? SeerrSignIn.Ok)?.session ?: return null
         store.renewSession(fresh)
@@ -246,9 +267,7 @@ class SeerrRepository internal constructor(
     private companion object {
         const val STALE_MS = 15 * 60_000L
         /** Seerr's `MediaServerType` numbers. */
-        const val PLEX = 1
-        const val JELLYFIN = 2
-        const val EMBY = 3
+        val TYPES = mapOf(1 to ServerKind.PLEX, 2 to ServerKind.JELLYFIN, 3 to ServerKind.EMBY)
         const val NOT_SET_UP = 4
     }
 }

@@ -320,11 +320,11 @@ class ServerComposablesTest {
             every { hasOtherProfiles } returns MutableStateFlow(false)
             every { ui } returns MutableStateFlow(MediaServerUiState())
         }
-        val owner = TestViewModels(vm(plexVm), vm(ScreenFakes.idleEmby()), vm(mockk<SeerrSettingsViewModel>(relaxed = true) {
+        val owner = TestViewModels(vm(plexVm), vm(ScreenFakes.idleEmby()), vm(ScreenFakes.idleJellyfin()), vm(mockk<SeerrSettingsViewModel>(relaxed = true) {
             every { setup } returns MutableStateFlow(null)
             every { ui } returns MutableStateFlow(SeerrSettingsState())
             every { notify } returns MutableStateFlow(true)
-            every { viaEmby } returns MutableStateFlow(false)
+            every { passwordKind } returns MutableStateFlow(null)
         }))
         compose.setContent { owner.Provide { PlexSignInDialog(onClose = {}) } }
         text("Sign In to Plex").performClick()

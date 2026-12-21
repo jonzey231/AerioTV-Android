@@ -46,14 +46,15 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aeriotv.android.ui.scale.subtext
+import com.aeriotv.android.ui.settings.dpadFocusRing
 import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.ui.settings.SettingsTextField
-import com.aeriotv.android.ui.settings.dpadFocusRing
 import com.aeriotv.android.ui.settings.rememberIsTvDevice
 
 /**
- * Setup, after Add Profiles and before Home: "Movies and TV from your own servers". One Plex
- * sign-in (code, plus a QR code on TV), then the request server is looked for on the home network.
+ * Setup, after Add Profiles and before Home: "Movies and TV from your own servers". A sign-in to
+ * one server (Plex's code comes with a QR code on TV), then the request server is looked for on the
+ * home network. The finished screen offers the servers not signed in to yet, so all can be set up here.
  * Skip for Now is always there. Calls [onDone] at once when the step does not apply.
  */
 @Composable
@@ -64,16 +65,19 @@ fun ServerSetupStepScreen(
     plexVm: MediaServerViewModel = hiltViewModel(),
     vm: ServerSetupViewModel = hiltViewModel(),
     embyVm: EmbyViewModel = hiltViewModel(),
+    jellyfinVm: JellyfinViewModel = hiltViewModel(),
 ) {
     val embyUi by embyVm.ui.collectAsStateWithLifecycle()
     val embySetup by embyVm.setup.collectAsStateWithLifecycle()
+    val jellyfinUi by jellyfinVm.ui.collectAsStateWithLifecycle()
+    val jellyfinSetup by jellyfinVm.setup.collectAsStateWithLifecycle()
     val opening by vm.opening.collectAsStateWithLifecycle()
     val setup by plexVm.setup.collectAsStateWithLifecycle()
     val ui by plexVm.ui.collectAsStateWithLifecycle()
     val find by vm.find.collectAsStateWithLifecycle()
     val findError by vm.error.collectAsStateWithLifecycle()
     val perProfile by vm.perProfile.collectAsStateWithLifecycle()
-    val requestsKind by vm.requestsKind.collectAsStateWithLifecycle()
+    val passwordKind by vm.passwordKind.collectAsStateWithLifecycle()
     val isTv = rememberIsTvDevice()
     var finished by remember { mutableStateOf(false) }
     val done = { if (!finished) { finished = true; plexVm.cancelSignIn(); onDone() } }
@@ -85,11 +89,13 @@ fun ServerSetupStepScreen(
         onDispose {
             plexVm.cancelSignIn()
             embyVm.cancel()
+            jellyfinVm.cancel()
         }
     }
 
     val server = setup?.server
-    LaunchedEffect(server?.id, embySetup?.server?.id) { if (server != null || embySetup != null) vm.findRequests(playlistId) }
+    val signedIn = server != null || embySetup != null || jellyfinSetup != null
+    LaunchedEffect(server?.id, embySetup?.server?.id, jellyfinSetup?.server?.id) { if (signedIn) vm.findRequests(playlistId) }
 
     val primary = remember { FocusRequester() }
     val stage = when {
@@ -97,13 +103,17 @@ fun ServerSetupStepScreen(
         ui.code != null -> "code"
         ui.servers.isNotEmpty() -> "servers"
         embyUi.step !is EmbyViewModel.Step.Idle -> "emby"
-        server != null || embySetup != null -> "done"
+        jellyfinUi.step !is JellyfinViewModel.Step.Idle -> "jellyfin"
+        signedIn -> "done"
         else -> "intro"
     }
-    LaunchedEffect(stage, find) {
+    val passwordFocus = remember { FocusRequester() }
+    LaunchedEffect(stage, find, passwordKind) {
         if (stage == null) return@LaunchedEffect
         withFrameNanos {}
-        runCatching { primary.requestFocus() }
+        // On a TV the remote starts where something has to be typed; a phone's keyboard stays down.
+        val typeFirst = isTv && stage == "done" && find is RequestFind.Found && passwordKind != null
+        runCatching { (if (typeFirst) passwordFocus else primary).requestFocus() }
     }
 
     if (open == null || stage == null) {
@@ -133,12 +143,19 @@ fun ServerSetupStepScreen(
                     ui.error?.let { Body(it, error = true) }
                     Spacer(Modifier.height(8.dp))
                     PrimaryButton(ServerSetupCopy.SIGN_IN, primary, busy = ui.busy) { if (!ui.busy) plexVm.signIn() }
-                    if (!finish) SecondaryButton(ServerSetupCopy.SIGN_IN_EMBY) { embyVm.start() }
+                    if (!finish) {
+                        SecondaryButton(ServerSetupCopy.SIGN_IN_EMBY) { embyVm.start() }
+                        SecondaryButton(ServerSetupCopy.SIGN_IN_JELLYFIN) { jellyfinVm.start() }
+                    }
                     SecondaryButton(ServerSetupCopy.SKIP) { done() }
                 }
                 "emby" -> {
                     // The same Emby sign-in as Settings: found servers, an address, or an Emby Connect code.
                     EmbySettingsSection(embyVm)
+                    SecondaryButton(ServerSetupCopy.SKIP) { done() }
+                }
+                "jellyfin" -> {
+                    JellyfinSettingsSection(jellyfinVm)
                     SecondaryButton(ServerSetupCopy.SKIP) { done() }
                 }
                 "code" -> {
@@ -173,13 +190,22 @@ fun ServerSetupStepScreen(
                     Title(ServerSetupCopy.DONE_TITLE)
                     server?.let { Body("Plex: ${it.name}") }
                     embySetup?.let { Body("Emby: ${it.server.name}") }
+                    jellyfinSetup?.let { Body("Jellyfin: ${it.server.name}") }
                     ui.error?.let { Body(it, error = true) }
+                    MoreServers(
+                        listOfNotNull(
+                            MoreServer(ServerKind.PLEX, busy = ui.busy) { plexVm.signIn() }.takeIf { server == null },
+                            MoreServer(ServerKind.EMBY) { embyVm.start() }.takeIf { embySetup == null },
+                            MoreServer(ServerKind.JELLYFIN) { jellyfinVm.start() }.takeIf { jellyfinSetup == null },
+                        ),
+                        sideBySide = isTv,
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(ServerSetupCopy.REQUESTS, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    RequestsPart(find, findError, isTv, requestsKind, primary, onConnect = vm::connect)
+                    RequestsPart(find, findError, isTv, passwordKind, primary, passwordFocus, onConnect = vm::connect)
                     if (open.asksAboutAccounts) {
                         Spacer(Modifier.height(4.dp))
-                        Text(ServerSetupCopy.accountsQuestion(others = embySetup != null), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(ServerSetupCopy.accountsQuestion(others = embySetup != null || jellyfinSetup != null), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             ChoiceButton(ServerSetupCopy.SAME, selected = !perProfile) { vm.setPerProfile(false) }
                             ChoiceButton(ServerSetupCopy.EACH_OWN, selected = perProfile) { vm.setPerProfile(true) }
@@ -197,33 +223,50 @@ fun ServerSetupStepScreen(
     }
 }
 
+/** A server that can still be signed in to; [busy] while its sign-in is getting ready. */
+private class MoreServer(val kind: ServerKind, val busy: Boolean = false, val signIn: () -> Unit)
+
+/** A button for each of [servers]: side by side on a TV, where height is short, else stacked. */
+@Composable
+private fun MoreServers(servers: List<MoreServer>, sideBySide: Boolean) {
+    if (servers.isEmpty()) return
+    val button: @Composable (MoreServer, Modifier) -> Unit = { server, modifier ->
+        SecondaryButton(ServerSetupCopy.signInAlso(server.kind.label), modifier) { if (!server.busy) server.signIn() }
+    }
+    if (sideBySide) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { servers.forEach { button(it, Modifier.weight(1f)) } }
+    } else {
+        servers.forEach { button(it, Modifier) }
+    }
+}
+
 @Composable
 private fun RequestsPart(
     find: RequestFind,
     error: String?,
     isTv: Boolean,
-    /** The server whose account signs in. Only Plex's needs no password. */
-    kind: String,
+    /** The server whose password signing in takes; null with Plex, which needs none. */
+    via: ServerKind?,
     primary: FocusRequester,
+    passwordFocus: FocusRequester,
     onConnect: (address: String, password: String) -> Unit,
 ) {
     // Held only while on screen; never saved or logged.
-    var password by remember(kind) { mutableStateOf("") }
+    var password by remember(via) { mutableStateOf("") }
+    // Kept while a sign-in is tried, so a mistyped password does not cost the address too.
+    var address by rememberSaveable { mutableStateOf("") }
     val passwordField: @Composable () -> Unit = {
-        if (kind != ServerKind.PLEX.label) {
-            Body(ServerSetupCopy.passwordNote(kind))
+        if (via != null) {
+            Body(ServerSetupCopy.passwordNote(via.label))
             SettingsTextField(
-                label = ServerSetupCopy.password(kind),
+                label = ServerSetupCopy.password(via.label),
                 value = password,
                 onValueChange = { password = it },
+                modifier = Modifier.focusRequester(passwordFocus),
                 secure = true,
                 secureLabel = "password",
             )
         }
-    }
-    val connect = { address: String ->
-        onConnect(address, password)
-        password = ""
     }
     when (find) {
         RequestFind.Idle, RequestFind.Looking -> {
@@ -235,15 +278,14 @@ private fun RequestsPart(
         is RequestFind.Found -> {
             Body(ServerSetupCopy.found(find.url))
             passwordField()
-            PrimaryButton(ServerSetupCopy.USE_IT, primary) { connect(find.url) }
+            PrimaryButton(ServerSetupCopy.USE_IT, primary) { onConnect(find.url, password) }
         }
-        RequestFind.Connected -> Body(ServerSetupCopy.connected(kind))
+        RequestFind.Connected -> Body(ServerSetupCopy.connected((via ?: ServerKind.PLEX).label))
         RequestFind.NotFound -> {
             if (isTv) {
                 Body(ServerSetupCopy.NOT_FOUND_TV)
             } else {
                 Body(ServerSetupCopy.NOT_FOUND_PHONE)
-                var address by rememberSaveable { mutableStateOf("") }
                 OutlinedTextField(
                     value = address,
                     onValueChange = { address = it },
@@ -254,7 +296,7 @@ private fun RequestsPart(
                 )
                 passwordField()
                 OutlinedButton(
-                    onClick = { if (address.isNotBlank()) connect(address) },
+                    onClick = { if (address.isNotBlank()) onConnect(address, password) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadFocusRing(RoundedCornerShape(50)),
                 ) { Text(ServerSetupCopy.CONNECT) }
             }
@@ -310,11 +352,11 @@ private fun PrimaryButton(label: String, focus: FocusRequester, busy: Boolean = 
 }
 
 @Composable
-private fun SecondaryButton(label: String, onClick: () -> Unit) {
+private fun SecondaryButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).dpadFocusRing(RoundedCornerShape(50)),
-    ) { Text(label, style = MaterialTheme.typography.titleMedium) }
+        modifier = modifier.fillMaxWidth().heightIn(min = 54.dp).dpadFocusRing(RoundedCornerShape(50)),
+    ) { Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
 }
 
 @Composable

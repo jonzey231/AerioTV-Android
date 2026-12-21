@@ -17,7 +17,7 @@ import org.junit.Test
 /** The app reports Plex's way (playing, paused, stopped); the session turns that into Emby's start, progress and stop. */
 class EmbyMediaSessionTest {
     private val base = "http://192.168.1.20:8096/emby"
-    private val tag = EmbyTag.of("8d3c2f6a9b1e4c7d")
+    private val tag = ServerKind.EMBY.tag("8d3c2f6a9b1e4c7d")
 
     private fun session(t: EmbyTransport) =
         EmbyMediaSession(EmbyClient(t, "device-1", "1"), base, "token-secret", "user-1", tag, null, ServerRoute.LOCAL)

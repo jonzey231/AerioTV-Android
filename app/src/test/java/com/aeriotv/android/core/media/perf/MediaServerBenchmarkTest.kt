@@ -5,8 +5,9 @@ import com.aeriotv.android.core.media.server.ServerRef
 import com.aeriotv.android.core.media.emby.EmbyClient
 import com.aeriotv.android.core.media.emby.EmbyMediaSession
 import com.aeriotv.android.core.media.emby.EmbyResponse
-import com.aeriotv.android.core.media.emby.EmbyTag
 import com.aeriotv.android.core.media.emby.RecordingEmbyTransport
+import com.aeriotv.android.core.media.jellyfin.JellyfinClient
+import com.aeriotv.android.core.media.jellyfin.JellyfinMediaSession
 import com.aeriotv.android.core.media.ServerAliases
 import com.aeriotv.android.core.media.server.MediaServerSession
 import com.aeriotv.android.core.media.server.ServerKind
@@ -88,56 +89,79 @@ class MediaServerBenchmarkTest {
     }
 
     /**
-     * A library refresh of [n] movies on Emby (through its real client and parser, answering from
-     * a fake transport), and beside it Plex holding the same [n] when [withPlex]: the cost of a
-     * second server. Emby's answers are built once, so the runs time the app, not the fake.
+     * A user server of [kind] holding [n] movies, behind the app's real client and parser. Its
+     * answers are built once, so the runs time the app, not the fake.
      */
-    private fun refreshEmby(n: Int, withPlex: Boolean): () -> Unit {
-        val db = mockk<AerioDatabase>()
-        coEvery { db.withTransaction(any<suspend () -> Any?>()) } coAnswers { secondArg<suspend () -> Any?>().invoke() }
+    private fun userServer(kind: ServerKind, n: Int): MediaServerSession {
         val answers = HashMap<String, String>()
         val transport = RecordingEmbyTransport { sent ->
-            val path = sent.url.substringAfter("/emby").substringBefore('?')
-            val query = sent.url.substringAfter('?', "").split('&').associate { it.substringBefore('=') to it.substringAfter('=', "") }
-            when {
-                path.endsWith("/Views") -> RecordingEmbyTransport.ok(
+            val query = sent.url.substringAfter('?', "").split('&').associate { it.substringBefore('=').lowercase() to it.substringAfter('=', "") }
+            when (sent.url.substringBefore('?').substringAfterLast('/')) {
+                "Views", "UserViews" -> RecordingEmbyTransport.ok(
                     """{"Items":[{"Id":"lib-m","Name":"Movies","CollectionType":"movies"}],"TotalRecordCount":1}""",
                 )
-                path.endsWith("/Items") -> RecordingEmbyTransport.ok(
-                    answers.getOrPut(query.getValue("StartIndex") + "/" + query.getValue("Limit")) {
-                        val start = query.getValue("StartIndex").toInt()
-                        val end = minOf(n, start + query.getValue("Limit").toInt())
+                "Items" -> RecordingEmbyTransport.ok(
+                    answers.getOrPut(query.getValue("startindex") + "/" + query.getValue("limit")) {
+                        val start = query.getValue("startindex").toInt()
+                        val end = minOf(n, start + query.getValue("limit").toInt())
                         (start + 1..end).joinToString(",", "{\"Items\":[", "],\"TotalRecordCount\":$n}") { i ->
-                            val tmdb = if (i % 5 == 0) "" else ",\"ProviderIds\":{\"Tmdb\":\"t$i\"}"
-                            // As full as a real 4.10 list item with the fields the app asks for.
-                            val played = if (i % 3 == 0) ",\"LastPlayedDate\":\"2026-12-18T20:30:00.0000000Z\"" else ""
-                            "{\"Name\":\"Movie $i\",\"ServerId\":\"s\",\"Id\":\"e$i\",\"DateCreated\":\"2026-11-02T18:00:00.0000000Z\"," +
-                                "\"RunTimeTicks\":${60_000_000_000L + i},\"ProductionYear\":${1990 + i % 30}," +
-                                (if (tmdb.isEmpty()) "" else tmdb.removePrefix(",").dropLast(1) + ",\"Imdb\":\"tt$i\"},") +
-                                "\"IsFolder\":false,\"Type\":\"Movie\",\"ImageTags\":{\"Primary\":\"p$i\"},\"MediaType\":\"Video\"," +
-                                "\"UserData\":{\"PlaybackPositionTicks\":0,\"PlayCount\":${i % 3},\"IsFavorite\":false$played,\"Played\":false}}"
+                            if (kind == ServerKind.JELLYFIN) jellyfinMovie(i) else embyMovie(i)
                         }
                     },
                 )
                 else -> EmbyResponse(404, "")
             }
         }
-        val tag = EmbyTag.of("8d3c2f6a9b1e4c7d")
-        val emby = EmbyMediaSession(EmbyClient(transport, "device-1", "1"), "http://e/emby", "tok", "user-1", tag, null, ServerRoute.LOCAL)
+        val tag = kind.tag("8d3c2f6a9b1e4c7d")
+        return if (kind == ServerKind.JELLYFIN) JellyfinMediaSession(JellyfinClient(transport, "device-1", "1"), "http://j", "tok", "user-1", tag, null, ServerRoute.LOCAL)
+        else EmbyMediaSession(EmbyClient(transport, "device-1", "1"), "http://e/emby", "tok", "user-1", tag, null, ServerRoute.LOCAL)
+    }
+
+    /** As full as a real 4.10 list item with the fields the app asks for. */
+    private fun embyMovie(i: Int): String {
+        val tmdb = if (i % 5 == 0) "" else ",\"ProviderIds\":{\"Tmdb\":\"t$i\"}"
+        val played = if (i % 3 == 0) ",\"LastPlayedDate\":\"2026-12-18T20:30:00.0000000Z\"" else ""
+        return "{\"Name\":\"Movie $i\",\"ServerId\":\"s\",\"Id\":\"e$i\",\"DateCreated\":\"2026-11-02T18:00:00.0000000Z\"," +
+            "\"RunTimeTicks\":${60_000_000_000L + i},\"ProductionYear\":${1990 + i % 30}," +
+            (if (tmdb.isEmpty()) "" else tmdb.removePrefix(",").dropLast(1) + ",\"Imdb\":\"tt$i\"},") +
+            "\"IsFolder\":false,\"Type\":\"Movie\",\"ImageTags\":{\"Primary\":\"p$i\"},\"MediaType\":\"Video\"," +
+            "\"UserData\":{\"PlaybackPositionTicks\":0,\"PlayCount\":${i % 3},\"IsFavorite\":false$played,\"Played\":false}}"
+    }
+
+    /** As full as a real 12.4 list item (`media-server/jellyfin/movies-page-1.json`), blur hashes included. */
+    private fun jellyfinMovie(i: Int): String {
+        val id = i.toString().padStart(32, '0')
+        val ids = if (i % 5 == 0) "" else "\"Imdb\":\"tt$i\",\"Tmdb\":\"t$i\""
+        val played = if (i % 3 == 0) "\"LastPlayedDate\":\"2026-12-18T20:30:00.0000000Z\"," else ""
+        return "{\"Name\":\"Movie $i\",\"ServerId\":\"7c1d9e5b3a8f4c2e9b6d0f1a2c3e4b5d\",\"Id\":\"$id\",\"DateCreated\":\"2026-11-02T18:00:00.0000000Z\"," +
+            "\"Container\":\"mov,mp4,m4a,3gp,3g2,mj2\",\"ChannelId\":null,\"RunTimeTicks\":${60_000_000_000L + i},\"ProductionYear\":${1990 + i % 30}," +
+            "\"ProviderIds\":{$ids},\"IsFolder\":false,\"Type\":\"Movie\"," +
+            "\"UserData\":{\"PlaybackPositionTicks\":0,\"PlayCount\":${i % 3},\"IsFavorite\":false,$played\"Played\":false,\"Key\":\"$i\",\"ItemId\":\"$id\"}," +
+            "\"VideoType\":\"VideoFile\",\"ImageTags\":{\"Primary\":\"$id\"}," +
+            "\"ImageBlurHashes\":{\"Primary\":{\"$id\":\"d~Kd=4#fsk*ZRoR*k9oeRoV[XQocWDV]X7bYeqSLbYbb\"}},\"LocationType\":\"FileSystem\",\"MediaType\":\"Video\"}"
+    }
+
+    /**
+     * A library refresh with each of [kinds] holding the same [n] movies: the cost of each further
+     * server. Emby and Jellyfin go through their real client and parser; Plex is the fake session.
+     */
+    private fun refreshOn(n: Int, vararg kinds: ServerKind): () -> Unit {
+        val db = mockk<AerioDatabase>()
+        coEvery { db.withTransaction(any<suspend () -> Any?>()) } coAnswers { secondArg<suspend () -> Any?>().invoke() }
+        val servers = kinds.filter { it != ServerKind.PLEX }.associateWith { userServer(it, n) }
         val plex = FakeSession().apply {
             libraries = listOf(ServerLibrary("1", "Movies", ServerLibraryType.MOVIE))
             pages["1"] = (1..n).map { i -> FakeSession.movie("m$i", "Movie $i", 1990 + i % 30, tmdb = if (i % 5 == 0) null else "t$i") }
         }
         val setups = MutableStateFlow(
-            listOfNotNull(
-                ServerSetup(tag, ServerKind.EMBY, tag, null, "u"),
-                if (withPlex) ServerSetup(ServerRef.PLEX_TAG, ServerKind.PLEX, "srv1", null, "a") else null,
-            ),
+            kinds.map { k ->
+                servers[k]?.let { ServerSetup(it.serverId, k, it.serverId, null, "u") } ?: ServerSetup(ServerRef.PLEX_TAG, k, "srv1", null, "a")
+            },
         )
         val repository = mockk<MediaServerRepository> {
             every { this@mockk.setups } returns setups
             fun live(): List<TaggedSession> = setups.value.map { s ->
-                TaggedSession(if (s.kind == ServerKind.EMBY) emby else plex as MediaServerSession)
+                TaggedSession(servers[s.kind] ?: plex as MediaServerSession)
             }.sortedWith(compareBy(ServerRef.order) { ServerRef.global(it.tag, "") })
             coEvery { sessions(any()) } answers { live() }
             coEvery { sessionFor(any(), any()) } answers { live().firstOrNull { it.owns(firstArg()) } }
@@ -222,14 +246,20 @@ class MediaServerBenchmarkTest {
         // A large Emby library, alone and beside Plex holding the same titles. Two servers must cost
         // no more than twice one (.claude/rules/media-server.md); Plex's fake is cheaper than Emby's
         // real client, so Emby alone is the fair "one".
-        suite.case("refresh.emby.5k", block = refreshEmby(5_000, withPlex = false))
-        suite.case("refresh.emby.20k", block = refreshEmby(20_000, withPlex = false))
-        suite.case("refresh.two.20k", block = refreshEmby(20_000, withPlex = true))
+        suite.case("refresh.emby.5k", block = refreshOn(5_000, ServerKind.EMBY))
+        suite.case("refresh.emby.20k", block = refreshOn(20_000, ServerKind.EMBY))
+        suite.case("refresh.two.20k", block = refreshOn(20_000, ServerKind.EMBY, ServerKind.PLEX))
+
+        // Jellyfin alone, and all three with the same titles: no more than three times one.
+        suite.case("refresh.jellyfin.20k", block = refreshOn(20_000, ServerKind.JELLYFIN))
+        suite.case("refresh.three.20k", block = refreshOn(20_000, ServerKind.EMBY, ServerKind.JELLYFIN, ServerKind.PLEX))
 
         suite.growth("match.5k", "match.20k", ratio = 4.0)
         suite.growth("refresh.emby.5k", "refresh.emby.20k", ratio = 4.0)
         // The framework allows 1.5x a ratio; 1.34 makes the real limit 2.0x.
         suite.growth("refresh.emby.20k", "refresh.two.20k", ratio = 1.34)
+        // As above: 2.0 makes the real limit 3.0x.
+        suite.growth("refresh.jellyfin.20k", "refresh.three.20k", ratio = 2.0)
         suite.growth("refresh.5k", "refresh.20k", ratio = 4.0)
         suite.growth("emby.parse.5k", "emby.parse.20k", ratio = 4.0)
         suite.verify()

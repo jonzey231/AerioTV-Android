@@ -26,7 +26,10 @@ data class SeerrSetup(
     val localUrl: String? = null,
     /** The media server it adds to ("Plex", "Emby"), as it said when connected; null when not known. */
     val serverKind: String? = null,
-)
+) {
+    /** Signed in to with the Plex account: no kind is one connected before kinds were kept. */
+    val viaPlex: Boolean get() = serverKind == null || serverKind == com.aeriotv.android.core.media.server.ServerKind.PLEX.label
+}
 
 /** The request server on this device. Address and sign-in are encrypted at rest. */
 @Singleton

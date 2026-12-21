@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.emby
 
+import com.aeriotv.android.core.media.server.MediaBrowserParser
 import com.aeriotv.android.core.media.server.ServerItem
 import com.aeriotv.android.core.media.server.ServerItemType
 import com.aeriotv.android.core.media.server.ServerLibrary
@@ -99,12 +100,7 @@ class EmbyClient(
             ok("GET", "$base/Shows/NextUp?UserId=${enc(userId)}&Fields=$LIST_FIELDS&Limit=$DECK&EnableUserData=true", token)
                 .parsed(EmbyParser::page)?.items
         }
-        val started = resume.await()
-        val upNext = next.await()
-        if (started == null && upNext == null) return@coroutineScope null
-        val first = started.orEmpty().filter { it.type == ServerItemType.EPISODE }.sortedByDescending { it.lastViewedAt }
-        val seen = first.mapTo(HashSet()) { it.ratingKey }
-        first + upNext.orEmpty().filter { it.type == ServerItemType.EPISODE && it.ratingKey !in seen }
+        MediaBrowserParser.deck(resume.await(), next.await())
     }
 
     /** The latest additions to a library: movies, or for a show library its episodes. */

@@ -161,12 +161,11 @@ class MediaServerViewModel @Inject constructor(
         signInJob?.cancel()
         viewModelScope.launch {
             // The request server signed in with the Plex account goes too; one signed in with
-            // Emby stays.
+            // another server stays.
             val request = seerr.store.setup.first()
-            val viaEmby = request?.serverKind == com.aeriotv.android.core.media.server.ServerKind.EMBY.label
-            if (request != null && !viaEmby) share.seerrRemoved()
+            if (request?.viaPlex == true) share.seerrRemoved()
             if (setup.value?.server != null) share.plexRemoved()
-            if (!viaEmby) seerr.disconnect()
+            if (request?.viaPlex != false) seerr.disconnect()
             repository.signOut()
             library.clear()
             _ui.value = MediaServerUiState()

@@ -41,6 +41,14 @@
             "cpu": 0.7915,
             "alloc": 33043212
         },
+        "refresh.jellyfin.20k": {
+            "cpu": 3.0039,
+            "alloc": 146266824
+        },
+        "refresh.three.20k": {
+            "cpu": 6.32,
+            "alloc": 321769480
+        },
         "refresh.two.20k": {
             "cpu": 4.5982,
             "alloc": 219857288

@@ -1,10 +1,10 @@
 package com.aeriotv.android.core.media.scenarios
 
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.MediaFixtures
 import com.aeriotv.android.core.media.emby.EmbyClient
 import com.aeriotv.android.core.media.emby.EmbyMediaSession
 import com.aeriotv.android.core.media.emby.EmbyResponse
-import com.aeriotv.android.core.media.emby.EmbyTag
 import com.aeriotv.android.core.media.emby.RecordingEmbyTransport
 import com.aeriotv.android.core.media.server.MediaServerSession
 import com.aeriotv.android.core.media.server.ServerRoute
@@ -40,7 +40,7 @@ class EmbyScenariosTest : ServerScenarios() {
                 }
             }
             transport = t
-            return EmbyMediaSession(EmbyClient(t, "device-1", "1"), base, token, "user-1", EmbyTag.of("8d3c2f6a9b1e4c7d"), null, ServerRoute.LOCAL)
+            return EmbyMediaSession(EmbyClient(t, "device-1", "1"), base, token, "user-1", ServerKind.EMBY.tag("8d3c2f6a9b1e4c7d"), null, ServerRoute.LOCAL)
         }
 
         private fun answer(method: String, url: String, pages: ((Int, Int) -> Pair<List<String>, Int>)?): String {

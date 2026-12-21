@@ -9,7 +9,6 @@ import com.aeriotv.android.core.media.ServerAliases
 import com.aeriotv.android.core.media.emby.EmbyClient
 import com.aeriotv.android.core.media.emby.EmbyMediaSession
 import com.aeriotv.android.core.media.emby.EmbyResponse
-import com.aeriotv.android.core.media.emby.EmbyTag
 import com.aeriotv.android.core.media.emby.RecordingEmbyTransport
 import com.aeriotv.android.core.media.server.MediaServerSession
 import com.aeriotv.android.core.media.server.ServerKind
@@ -47,7 +46,7 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EmbyBudgetsTest {
-    private val tag = EmbyTag.of("8d3c2f6a9b1e4c7d")
+    private val tag = ServerKind.EMBY.tag("8d3c2f6a9b1e4c7d")
     private val key = "pl1"
     private val dao = FakeMediaServerDao()
     private val db = mockk<AerioDatabase>()

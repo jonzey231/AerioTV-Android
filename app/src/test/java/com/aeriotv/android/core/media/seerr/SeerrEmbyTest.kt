@@ -54,7 +54,7 @@ class SeerrEmbyTest {
         store = SeerrStore(MediaTesting.dataStore(), MediaTesting.cipher())
         repo = SeerrRepository(transport, store, servers) { 0L }
         val signIn = EmbyParser.signIn(emby("authenticate.json"))!!
-        servers.signInEmby(EmbyServer("8d3c2f6a9b1e4c7d", "Home Emby", "http://192.168.1.20:8096"), signIn)
+        servers.signInTo(ServerKind.EMBY, EmbyServer("8d3c2f6a9b1e4c7d", "Home Emby", "http://192.168.1.20:8096"), signIn)
     }
 
     @After fun tearDown() = MediaTesting.resetGlobals()
@@ -67,10 +67,10 @@ class SeerrEmbyTest {
     }
 
     @Test fun `the Emby account signs in once and only the session is kept`() = runBlocking {
-        assertEquals(SeerrConnect.Ok, repo.connectWithEmby(base, "", "hunter2-pass"))
+        assertEquals(SeerrConnect.Ok, repo.connectWithPassword(ServerKind.EMBY, base, "", "hunter2-pass"))
         val signIn = sent.single { it.url.endsWith("/auth/jellyfin") }
         val body = Json.parseToJsonElement(signIn.json!!).jsonObject
-        assertEquals(servers.emby.first()!!.userName, body["username"]!!.jsonPrimitive.content)
+        assertEquals(servers.account(ServerKind.EMBY).first()!!.userName, body["username"]!!.jsonPrimitive.content)
         assertEquals("hunter2-pass", body["password"]!!.jsonPrimitive.content)
         assertFalse("hunter2" in signIn.url)
         val setup = store.setup.first()!!
@@ -84,37 +84,37 @@ class SeerrEmbyTest {
     @Test fun `a refusal says why when the request server is not set up for Emby`() = runBlocking {
         signInStatus = 403
         settings = """{"mediaServerType":1}"""
-        assertEquals(SeerrConnect.Failed("This request server uses Plex. Sign in to Plex to use it."), repo.connectWithEmby(base, "", "p"))
+        assertEquals(SeerrConnect.Failed("This request server uses Plex. Sign in to Plex to use it."), repo.connectWithPassword(ServerKind.EMBY, base, "", "p"))
         settings = """{"mediaServerType":2}"""
-        assertEquals(SeerrConnect.Failed("This request server uses Jellyfin, not Emby."), repo.connectWithEmby(base, "", "p"))
+        assertEquals(SeerrConnect.Failed("This request server uses Jellyfin, not Emby."), repo.connectWithPassword(ServerKind.EMBY, base, "", "p"))
         settings = """{"mediaServerType":4}"""
-        assertEquals(SeerrConnect.Failed("Finish setting up the request server first."), repo.connectWithEmby(base, "", "p"))
+        assertEquals(SeerrConnect.Failed("Finish setting up the request server first."), repo.connectWithPassword(ServerKind.EMBY, base, "", "p"))
         settings = seerr("settings-public-overseerr.json")
         assertEquals(
             SeerrConnect.Failed("This request server cannot sign in with Emby. It needs Seerr or Jellyseerr."),
-            repo.connectWithEmby(base, "", "p"),
+            repo.connectWithPassword(ServerKind.EMBY, base, "", "p"),
         )
         settings = seerr("settings-public-emby.json")
-        assertEquals(SeerrConnect.Failed("The server did not accept this Emby account."), repo.connectWithEmby(base, "", "p"))
+        assertEquals(SeerrConnect.Failed("The server did not accept this Emby account."), repo.connectWithPassword(ServerKind.EMBY, base, "", "p"))
         assertNull(store.setup.first())
     }
 
     @Test fun `without an Emby sign-in nothing is sent`() = runBlocking {
-        servers.signOutEmby()
-        assertEquals(SeerrConnect.Failed("Sign in to Emby first."), repo.connectWithEmby(base, "", "p"))
+        servers.signOut(ServerKind.EMBY)
+        assertEquals(SeerrConnect.Failed("Sign in to Emby first."), repo.connectWithPassword(ServerKind.EMBY, base, "", "p"))
         assertTrue(sent.isEmpty())
     }
 
     @Test fun `an ended sign-in is renewed with Emby on the same server`() = runBlocking {
-        repo.connectWithEmby(base, "", "p")
+        repo.connectWithPassword(ServerKind.EMBY, base, "", "p")
         store.endSession()
-        assertEquals(SeerrConnect.Ok, repo.renewWithEmby("p"))
+        assertEquals(SeerrConnect.Ok, repo.renewWithPassword(ServerKind.EMBY, "p"))
         assertEquals("connect.sid=s%3Aemby", store.setup.first()!!.session)
         assertEquals("Emby", store.setup.first()!!.serverKind)
     }
 
     @Test fun `a server connected with Emby is never signed in to with Plex added later`() = runBlocking {
-        repo.connectWithEmby(base, "", "p")
+        repo.connectWithPassword(ServerKind.EMBY, base, "", "p")
         store.endSession()
         servers.signIn("plex-account-token", "n", false)
         sent.clear()
@@ -123,7 +123,7 @@ class SeerrEmbyTest {
     }
 
     @Test fun `disconnecting forgets where requests went`() = runBlocking {
-        repo.connectWithEmby(base, "", "p")
+        repo.connectWithPassword(ServerKind.EMBY, base, "", "p")
         assertEquals("Emby", ServerNaming.requests)
         repo.disconnect()
         ServerNaming.setUp(listOf(ServerKind.PLEX))

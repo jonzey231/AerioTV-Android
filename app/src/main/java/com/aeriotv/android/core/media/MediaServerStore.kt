@@ -9,19 +9,20 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.aeriotv.android.core.media.emby.EmbyServer
-import com.aeriotv.android.core.media.emby.EmbyServerCodec
-import com.aeriotv.android.core.media.emby.EmbySetup
-import com.aeriotv.android.core.media.emby.EmbySignIn
-import com.aeriotv.android.core.media.emby.EmbyTag
 import com.aeriotv.android.core.media.plex.PlexServer
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.server.ServerRef
+import com.aeriotv.android.core.media.server.UserServer
+import com.aeriotv.android.core.media.server.UserServerCodec
+import com.aeriotv.android.core.media.server.UserServerSetup
+import com.aeriotv.android.core.media.server.UserSignIn
 import com.aeriotv.android.core.media.plex.PlexServerCodec
 import com.aeriotv.android.core.media.state.PendingReports
 import com.aeriotv.android.core.security.CredentialCipher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -74,33 +75,59 @@ class MediaServerStore internal constructor(
     }.flowOn(Dispatchers.IO)
 
     /**
-     * The Emby server signed in to, or null. Kept under its own "emby_" keys, apart from Plex's
-     * and from what is shared between devices. Token and address are encrypted at rest.
+     * The server of [kind] signed in to, or null. Each kind of [ServerKind.USER_KINDS] has its own
+     * keys, apart from Plex's and from what is shared between devices. Token and address are
+     * encrypted at rest. The calls below that take a kind are for these; those without are Plex's.
      */
-    val emby: Flow<EmbySetup?> = combine(dataStore.data, MediaScope.changes) { prefs, s ->
-        val token = cipher.decrypt(prefs[MediaScope.stringKey("emby_token", s)]) ?: return@combine null
-        val server = cipher.decrypt(prefs[MediaScope.stringKey("emby_server", s)])?.let(EmbyServerCodec::decode) ?: return@combine null
-        EmbySetup(
-            server = server,
-            userId = prefs[MediaScope.stringKey("emby_user_id", s)] ?: return@combine null,
-            userName = prefs[MediaScope.stringKey("emby_user_name", s)].orEmpty(),
-            token = token,
-            libraryKeys = prefs[MediaScope.setKey("emby_libraries", s)],
-        )
+    fun account(kind: ServerKind): Flow<UserServerSetup?> =
+        combine(dataStore.data, MediaScope.changes) { prefs, s -> readAccount(prefs, UserKeys(kind, s), kind) }.flowOn(Dispatchers.IO)
+
+    /** Every server signed in to but Plex, by kind. */
+    val accounts: Flow<Map<ServerKind, UserServerSetup>> = combine(dataStore.data, MediaScope.changes) { prefs, s ->
+        buildMap { ServerKind.USER_KINDS.forEach { kind -> readAccount(prefs, UserKeys(kind, s), kind)?.let { put(kind, it) } } }
     }.flowOn(Dispatchers.IO)
 
-    /** Keeps an Emby sign-in: the token the server returned, never a password. */
-    suspend fun signInEmby(server: EmbyServer, signIn: EmbySignIn) {
-        val k = EmbyKeys()
+    private fun readAccount(prefs: Preferences, k: UserKeys, kind: ServerKind): UserServerSetup? {
+        val token = cipher.decrypt(prefs[k.token]) ?: return null
+        return UserServerSetup(
+            server = serverIn(prefs, k, kind) ?: return null,
+            userId = prefs[k.userId] ?: return null,
+            userName = prefs[k.userName].orEmpty(),
+            token = token,
+            libraryKeys = prefs[k.libraries],
+        )
+    }
+
+    /** A kind's sign-in, null once signed out, and when it last changed (as [accountStamp]). */
+    data class AccountState(val setup: UserServerSetup?, val changedAt: Long)
+
+    /** The [AccountState] of every kind but Plex, from one read. A kind never signed in to is left out. */
+    suspend fun accountStates(): Map<ServerKind, AccountState> = withContext(Dispatchers.IO) {
+        val prefs = dataStore.data.first()
+        buildMap {
+            for (kind in ServerKind.USER_KINDS) {
+                val k = UserKeys(kind)
+                val state = AccountState(readAccount(prefs, k, kind), prefs[k.changed] ?: 0L)
+                if (state.setup != null || state.changedAt > 0L) put(kind, state)
+            }
+        }
+    }
+
+    private fun serverIn(prefs: Preferences, k: UserKeys, kind: ServerKind): UserServer? =
+        cipher.decrypt(prefs[k.server])?.let { UserServerCodec.decode(it, kind) }
+
+    /** Keeps a sign-in to a server of [kind]: the token the server returned, never a password. */
+    suspend fun signInTo(kind: ServerKind, server: UserServer, signIn: UserSignIn) {
+        val k = UserKeys(kind)
         dataStore.edit {
-            val previous = cipher.decrypt(it[k.server])?.let(EmbyServerCodec::decode)
+            val previous = serverIn(it, k, kind)
             if (previous?.id != server.id) it.remove(k.libraries)
             // Held reports belong to the account that made them: never send them to another one.
             if (previous != null && (previous.id != server.id || it[k.userId] != signIn.userId)) {
-                dropEmbyReports(it, EmbyTag.of(previous.id))
+                dropReports(it, kind.tag(previous.id))
             }
             it[k.token] = cipher.encrypt(signIn.token).orEmpty()
-            it[k.server] = cipher.encrypt(EmbyServerCodec.encode(server)).orEmpty()
+            it[k.server] = cipher.encrypt(UserServerCodec.encode(server)).orEmpty()
             it[k.userId] = signIn.userId
             it[k.userName] = signIn.userName
             it[k.changed] = now()
@@ -108,19 +135,19 @@ class MediaServerStore internal constructor(
     }
 
     /**
-     * Takes another device's Emby sign-in in one write: the sign-in, its libraries and [stamp], the
-     * time of the change it came from (0 when not known, so any synced copy wins).
+     * Takes another device's sign-in to a server of [kind] in one write: the sign-in, its libraries
+     * and [stamp], the time of the change it came from (0 when not known, so any synced copy wins).
      */
-    suspend fun adoptEmby(server: EmbyServer, signIn: EmbySignIn, libraries: Set<String>?, stamp: Long) {
-        val k = EmbyKeys()
+    suspend fun adopt(kind: ServerKind, server: UserServer, signIn: UserSignIn, libraries: Set<String>?, stamp: Long) {
+        val k = UserKeys(kind)
         dataStore.edit {
-            val previous = cipher.decrypt(it[k.server])?.let(EmbyServerCodec::decode)
+            val previous = serverIn(it, k, kind)
             if (previous != null && (previous.id != server.id || it[k.userId] != signIn.userId)) {
-                dropEmbyReports(it, EmbyTag.of(previous.id))
+                dropReports(it, kind.tag(previous.id))
             }
             // Encrypting again gives new bytes: only a changed sign-in is written.
             if (cipher.decrypt(it[k.token]) != signIn.token) it[k.token] = cipher.encrypt(signIn.token).orEmpty()
-            if (previous != server) it[k.server] = cipher.encrypt(EmbyServerCodec.encode(server)).orEmpty()
+            if (previous != server) it[k.server] = cipher.encrypt(UserServerCodec.encode(server)).orEmpty()
             it[k.userId] = signIn.userId
             it[k.userName] = signIn.userName
             if (libraries == null) it.remove(k.libraries) else it[k.libraries] = libraries
@@ -129,8 +156,8 @@ class MediaServerStore internal constructor(
     }
 
     /** Null shows all of them. */
-    suspend fun setEmbyLibraries(keys: Set<String>?) {
-        val k = EmbyKeys()
+    suspend fun setLibraries(kind: ServerKind, keys: Set<String>?) {
+        val k = UserKeys(kind)
         dataStore.edit {
             if (keys == it[k.libraries]) return@edit
             if (keys == null) it.remove(k.libraries) else it[k.libraries] = keys
@@ -138,33 +165,30 @@ class MediaServerStore internal constructor(
         }
     }
 
-    /** When this profile's Emby sign-in, server, libraries or request session last changed (Unix seconds, 0 never). */
-    suspend fun embyAccountStamp(): Long = dataStore.data.first()[EmbyKeys().changed] ?: 0L
+    /** When this profile's sign-in to [kind], its server, libraries or request session last changed (Unix seconds, 0 never). */
+    suspend fun accountStamp(kind: ServerKind): Long = dataStore.data.first()[UserKeys(kind).changed] ?: 0L
 
-    suspend fun setEmbyAccountStamp(seconds: Long) {
-        val key = EmbyKeys().changed
+    suspend fun setAccountStamp(kind: ServerKind, seconds: Long) {
+        val key = UserKeys(kind).changed
         dataStore.edit { it[key] = seconds }
     }
 
-    /** Something the Emby sign-in carries changed outside the store (the request session): send it again. */
-    suspend fun touchEmbyAccount() {
-        val key = EmbyKeys().changed
-        dataStore.edit { it[key] = now() }
-    }
+    /** Something the sign-in to [kind] carries changed outside the store (the request session): send it again. */
+    suspend fun touchAccount(kind: ServerKind) = setAccountStamp(kind, now())
 
-    /** Forgets the Emby sign-in and its held reports; Plex's are untouched. */
-    suspend fun signOutEmby() {
-        val k = EmbyKeys()
+    /** Forgets the sign-in to [kind] and its held reports; every other server's are untouched. */
+    suspend fun signOut(kind: ServerKind) {
+        val k = UserKeys(kind)
         dataStore.edit {
-            val server = cipher.decrypt(it[k.server])?.let(EmbyServerCodec::decode)
+            val server = serverIn(it, k, kind)
             listOf(k.token, k.server, k.userId, k.userName).forEach(it::remove)
             it.remove(k.libraries)
-            if (server != null) dropEmbyReports(it, EmbyTag.of(server.id))
+            if (server != null) dropReports(it, kind.tag(server.id))
             it[k.changed] = now()
         }
     }
 
-    private fun dropEmbyReports(prefs: androidx.datastore.preferences.core.MutablePreferences, tag: String) {
+    private fun dropReports(prefs: androidx.datastore.preferences.core.MutablePreferences, tag: String) {
         val key = Keys().pending
         val all = PendingReports.decode(prefs[key])
         val kept = all.filterNot { r -> ServerRef.tagOf(r.ratingKey) == tag }
@@ -172,13 +196,16 @@ class MediaServerStore internal constructor(
         if (kept.isEmpty()) prefs.remove(key) else prefs[key] = PendingReports.encode(kept)
     }
 
-    private class EmbyKeys(s: String = MediaScope.suffixNow()) {
-        val token = MediaScope.stringKey("emby_token", s)
-        val server = MediaScope.stringKey("emby_server", s)
-        val userId = MediaScope.stringKey("emby_user_id", s)
-        val userName = MediaScope.stringKey("emby_user_name", s)
-        val libraries = MediaScope.setKey("emby_libraries", s)
-        val changed = longPreferencesKey(EMBY_CHANGED + s)
+    /** The stored keys of [kind]: "emby_token" and so on. Stored: never change a name. */
+    private class UserKeys(kind: ServerKind, s: String = MediaScope.suffixNow()) {
+        init { require(kind != ServerKind.PLEX) { "Plex keeps its own keys" } }
+
+        val token = MediaScope.stringKey("${kind.id}_token", s)
+        val server = MediaScope.stringKey("${kind.id}_server", s)
+        val userId = MediaScope.stringKey("${kind.id}_user_id", s)
+        val userName = MediaScope.stringKey("${kind.id}_user_name", s)
+        val libraries = MediaScope.setKey("${kind.id}_libraries", s)
+        val changed = longPreferencesKey(changedName(kind) + s)
     }
 
     /** When this profile's sign-in, server or libraries last changed (Unix seconds, 0 never). */
@@ -190,13 +217,13 @@ class MediaServerStore internal constructor(
     }
 
     /** Moves when any profile's Plex sign-in, server or libraries change. */
-    val accountStamps: Flow<String> = stamps(CHANGED)
+    val accountStamps: Flow<String> = stamps(listOf(CHANGED))
 
-    /** Moves when any profile's Emby sign-in, libraries or request session change. */
-    val embyAccountStamps: Flow<String> = stamps(EMBY_CHANGED)
+    /** Moves when any profile's sign-in to a server other than Plex, its libraries or request session change. */
+    val userAccountStamps: Flow<String> = stamps(ServerKind.USER_KINDS.map(::changedName))
 
-    private fun stamps(prefix: String): Flow<String> = dataStore.data
-        .map { prefs -> prefs.asMap().filterKeys { it.name.startsWith(prefix) }.map { "${it.key.name}=${it.value}" }.sorted().joinToString() }
+    private fun stamps(prefixes: List<String>): Flow<String> = dataStore.data
+        .map { prefs -> prefs.asMap().filterKeys { key -> prefixes.any(key.name::startsWith) }.map { "${it.key.name}=${it.value}" }.sorted().joinToString() }
         .distinctUntilChanged()
 
     private fun now() = clock() / 1000
@@ -233,8 +260,9 @@ class MediaServerStore internal constructor(
     suspend fun applyToProfiles(profileIds: List<String>) {
         val from = MediaScope.suffixNow()
         dataStore.edit { prefs ->
-            // Emby's sign-in travels with Plex's: held reports in the target are dropped for both.
-            val names = listOf("plex_token", "plex_account_name", "plex_server", "emby_token", "emby_server", "emby_user_id", "emby_user_name")
+            // Every server's sign-in travels with Plex's: held reports in the target are dropped for all.
+            val names = listOf("plex_token", "plex_account_name", "plex_server") +
+                ServerKind.USER_KINDS.flatMap { k -> listOf("token", "server", "user_id", "user_name").map { "${k.id}_$it" } }
             for (id in profileIds) {
                 val to = MediaScope.suffix(perProfile = true, token = id)
                 if (to == from) continue
@@ -243,10 +271,11 @@ class MediaServerStore internal constructor(
                     if (value != null) prefs[MediaScope.stringKey(n, to)] = value else prefs.remove(MediaScope.stringKey(n, to))
                 }
                 prefs[MediaScope.boolKey("plex_account_pass", to)] = prefs[MediaScope.boolKey("plex_account_pass", from)] == true
-                prefs[MediaScope.setKey("plex_libraries", from)]?.let { prefs[MediaScope.setKey("plex_libraries", to)] = it }
-                    ?: prefs.remove(MediaScope.setKey("plex_libraries", to))
-                prefs[MediaScope.setKey("emby_libraries", from)]?.let { prefs[MediaScope.setKey("emby_libraries", to)] = it }
-                    ?: prefs.remove(MediaScope.setKey("emby_libraries", to))
+                for (kind in ServerKind.entries) {
+                    val name = "${kind.id}_libraries"
+                    prefs[MediaScope.setKey(name, from)]?.let { prefs[MediaScope.setKey(name, to)] = it }
+                        ?: prefs.remove(MediaScope.setKey(name, to))
+                }
                 prefs.remove(MediaScope.stringKey("plex_pending_reports", to))
                 prefs[Keys(to).changed] = now()
             }
@@ -345,6 +374,6 @@ class MediaServerStore internal constructor(
         val PLAYLIST_WATCH = booleanPreferencesKey("plex_playlist_watch")
         val PER_PROFILE = booleanPreferencesKey("plex_per_profile")
         const val CHANGED = "plex_account_changed"
-        const val EMBY_CHANGED = "emby_account_changed"
+        fun changedName(kind: ServerKind) = "${kind.id}_account_changed"
     }
 }

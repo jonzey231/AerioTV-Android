@@ -1,18 +1,31 @@
 package com.aeriotv.android.core.media.server
 
-/** The kinds of media server AerioTV can sign in to, with the name people see. */
-enum class ServerKind(val label: String, private val tagPrefix: String) {
-    PLEX("Plex", ServerRef.PLEX_TAG),
-    EMBY("Emby", "emby-");
+/**
+ * The kinds of media server AerioTV can sign in to, with the name people see. [id] starts this kind's stored keys and names its shared parts: never change one.
+ */
+enum class ServerKind(val label: String, val id: String, private val tagPrefix: String) {
+    PLEX("Plex", "plex", ServerRef.PLEX_TAG),
+    EMBY("Emby", "emby", "emby-"),
+    JELLYFIN("Jellyfin", "jellyfin", "jellyfin-");
+
+    /** The [ServerRef] tag of the titles of the server with [serverId], its own id. */
+    fun tag(serverId: String): String =
+        if (this == PLEX) ServerRef.PLEX_TAG else tagPrefix + serverId.lowercase().filter { it.isLetterOrDigit() || it == '-' }
 
     companion object {
+        /**
+         * The kinds signed in to with a user on the server itself ([UserServerSetup]), in the order
+         * they are offered. Plex signs in with an account at plex.tv instead and keeps its own records.
+         */
+        val USER_KINDS: List<ServerKind> = entries.filter { it != PLEX }
+
         /** The kind a [ServerRef] tag belongs to; null for a tag no kind claims. */
         fun ofTag(tag: String): ServerKind? = when {
             tag == ServerRef.PLEX_TAG -> PLEX
             else -> entries.firstOrNull { it != PLEX && tag.startsWith(it.tagPrefix) }
         }
 
-        /** The kind named [label] ("Plex", "Emby"); null for any other. */
+        /** The kind named [label] ("Plex", "Emby", "Jellyfin"); null for any other. */
         fun ofLabel(label: String): ServerKind? = entries.firstOrNull { it.label == label }
     }
 }

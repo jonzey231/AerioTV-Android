@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.ui.settings.SettingsActionRow
 import com.aeriotv.android.ui.settings.SettingsInfoRow
 import com.aeriotv.android.ui.settings.SettingsSection
@@ -26,8 +27,9 @@ import com.aeriotv.android.ui.settings.SettingsToggleRow
 import com.aeriotv.android.ui.settings.rememberIsTvDevice
 
 /**
- * The Seerr block on the Media Server Integration page. Shown once Plex or Emby is signed in; with
- * Emby and no Plex it signs in with the Emby account, asking for its password each time.
+ * The Seerr block on the Media Server Integration page. Shown once any server is signed in. It signs
+ * in with Plex when that is set up; with another server, or once the request server says it uses
+ * another one, with that account, asking for its password each time.
  */
 @Composable
 fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
@@ -36,7 +38,8 @@ fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
     val notify by viewModel.notify.collectAsStateWithLifecycle()
     var address by rememberSaveable { mutableStateOf("") }
     var localAddress by rememberSaveable { mutableStateOf("") }
-    val viaEmby by viewModel.viaEmby.collectAsStateWithLifecycle()
+    val passwordKind by viewModel.passwordKind.collectAsStateWithLifecycle()
+    val via = passwordKind
     // Held only while on screen; never saved or logged.
     var password by remember { mutableStateOf("") }
     val connected = setup != null
@@ -56,7 +59,7 @@ fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
         header = "Seerr",
         footer = ui.error ?: when {
             connected -> null
-            viaEmby -> "Find and request movies and shows. Signs in with your Emby account; asks for its password once and never keeps it. At home, the home network address is tried first."
+            via != null -> "Find and request movies and shows. Signs in with your ${via.label} account; asks for its password once and never keeps it. At home, the home network address is tried first."
             else -> "Find and request movies and shows. Signs in with your Plex account. At home, the home network address is tried first."
         },
     ) {
@@ -68,12 +71,12 @@ fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
                 onCheckedChange = viewModel::setNotify,
                 subtitle = "Says so when something you requested arrives.",
             )
-            if (viaEmby && setup?.session == null) {
-                EmbyPassword(password) { password = it }
+            if (via != null && setup?.session == null) {
+                ServerPassword(via, password) { password = it }
                 SettingsActionRow(
-                    label = "Sign In with Emby",
+                    label = "Sign In with ${via.label}",
                     leadingIcon = Icons.AutoMirrored.Filled.Login,
-                    onClick = { viewModel.renewWithEmby(password).also { password = "" } },
+                    onClick = { viewModel.renewWithPassword(via, password).also { password = "" } },
                     running = ui.busy,
                 )
             }
@@ -102,14 +105,14 @@ fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
                 placeholder = "http://192.168.1.10:5055",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            if (viaEmby) EmbyPassword(password) { password = it }
+            if (via != null) ServerPassword(via, password) { password = it }
             SettingsActionRow(
-                label = if (viaEmby) "Sign In with Emby" else "Connect",
+                label = if (via != null) "Sign In with ${via.label}" else "Connect",
                 leadingIcon = Icons.AutoMirrored.Filled.Login,
                 onClick = {
                     following = true
-                    if (viaEmby) {
-                        viewModel.connectWithEmby(address, localAddress, password)
+                    if (via != null) {
+                        viewModel.connectWithPassword(via, address, localAddress, password)
                         password = ""
                     } else {
                         viewModel.connect(address, localAddress)
@@ -123,9 +126,9 @@ fun SeerrSettingsSection(viewModel: SeerrSettingsViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun EmbyPassword(value: String, onChange: (String) -> Unit) {
+private fun ServerPassword(kind: ServerKind, value: String, onChange: (String) -> Unit) {
     SettingsTextField(
-        label = "Emby Password",
+        label = "${kind.label} Password",
         value = value,
         onValueChange = onChange,
         secure = true,

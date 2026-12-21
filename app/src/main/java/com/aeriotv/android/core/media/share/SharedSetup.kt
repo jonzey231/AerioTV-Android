@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.share
 
+import com.aeriotv.android.core.media.server.ServerKind
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -11,7 +12,7 @@ import kotlinx.serialization.json.longOrNull
 /**
  * The media server setup that travels between devices: the `mediaServers` category of Dispatcharr
  * Sync and its Google Drive file. No sign-ins and nothing platform-specific: Dispatcharr Sync adds a
- * profile's Plex and Emby sign-ins beside it ([PlexAccountPart], [EmbyAccountPart]), which are never
+ * profile's sign-ins beside it ([PlexAccountPart], [UserAccountPart]), which are never
  * stored here. Older apps keep the parts they do not know, so a new part never needs them. Each part carries the
  * time it was last changed, so the newest change wins part by part and a disconnect stays
  * disconnected. Fields this version does not know are kept.
@@ -22,8 +23,7 @@ object SharedSetup {
     const val NOTIFY = "notifyReady"
     const val PLAYLIST_WATCH = "playlistWatch"
     const val PER_PROFILE = "perProfile"
-    const val EMBY = "emby"
-    /** How the request server was signed in to: "Plex" or "Emby". */
+    /** How the request server was signed in to: "Plex", "Emby" or another [ServerKind.label]. */
     const val SEERR_SIGN_IN = "seerrSignIn"
 
     private const val CHANGED = "changedAt"
@@ -34,18 +34,24 @@ object SharedSetup {
         NOTIFY to setOf("on", CHANGED),
         PLAYLIST_WATCH to setOf("on", CHANGED),
         PER_PROFILE to setOf("on", CHANGED),
-        EMBY to setOf("serverId", "serverName", "libraries", REMOVED, CHANGED),
         SEERR_SIGN_IN to setOf("kind", CHANGED),
-        EmbyAccountPart.PART to EmbyAccountPart.FIELDS,
         PlexAccountPart.PART to setOf(PlexAccountPart.TOKEN, "name", "hasPass", "serverId", "libraries", REMOVED, CHANGED),
-    )
+    ) + ServerKind.USER_KINDS.flatMap { kind ->
+        listOf(
+            part(kind) to setOf("serverId", "serverName", "libraries", REMOVED, CHANGED),
+            UserAccountPart.part(kind) to UserAccountPart.FIELDS,
+        )
+    }
+
+    /** The setup part of [kind]: "plex", "emby" and so on. Shared with other apps: never change one. */
+    fun part(kind: ServerKind): String = kind.id
 
     data class Plex(val serverId: String, val serverName: String, val libraries: Set<String>?)
 
-    /** The Emby server picked and its libraries; the sign-in itself is [EmbyAccountPart]. */
-    data class Emby(val serverId: String, val serverName: String, val libraries: Set<String>?)
+    /** The server picked of a kind other than Plex and its libraries; the sign-in itself is [UserAccountPart]. */
+    data class Server(val serverId: String, val serverName: String, val libraries: Set<String>?)
 
-    fun emby(value: Emby, changedAt: Long): JsonObject = entry(
+    fun server(value: Server, changedAt: Long): JsonObject = entry(
         changedAt,
         "serverId" to JsonPrimitive(value.serverId),
         "serverName" to JsonPrimitive(value.serverName),
@@ -119,18 +125,18 @@ object SharedSetup {
         return Plex(id, o.text("serverName").orEmpty(), libraries)
     }
 
-    fun embyOf(doc: JsonObject): Emby? {
-        if (isRemoved(doc, EMBY)) return null
-        val o = doc[EMBY] as? JsonObject ?: return null
+    fun serverOf(doc: JsonObject, kind: ServerKind): Server? {
+        if (isRemoved(doc, part(kind))) return null
+        val o = doc[part(kind)] as? JsonObject ?: return null
         val id = o.text("serverId") ?: return null
         val libraries = (o["libraries"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.toSet()
-        return Emby(id, o.text("serverName").orEmpty(), libraries)
+        return Server(id, o.text("serverName").orEmpty(), libraries)
     }
 
-    /** "Plex" or "Emby"; null when the request server was shared by an app that did not say. */
     /**
-     * Which sign-in the request server takes; null when not known (Plex). A kind older than the
+     * Which sign-in the request server takes; null when the app that shared it did
+     * not say (Plex). A kind older than the
      * `seerr` part was written for an earlier request server, by an app that does not write kinds.
      */
     fun seerrKindOf(doc: JsonObject): String? {

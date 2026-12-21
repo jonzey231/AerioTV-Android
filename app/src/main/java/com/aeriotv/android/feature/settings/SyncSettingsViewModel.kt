@@ -38,8 +38,8 @@ class SyncSettingsViewModel @Inject constructor(
     mediaServers: com.aeriotv.android.core.media.MediaServerRepository,
 ) : ViewModel() {
 
-    /** Emby is signed in on this device: its sign-in syncs too, so the note names both. */
-    val embyConnected = mediaServers.setups.map { all -> all.any { it.kind == com.aeriotv.android.core.media.server.ServerKind.EMBY } }
+    /** A server other than Plex is signed in on this device: its sign-in syncs too, so the note covers all. */
+    val othersConnected = mediaServers.setups.map { all -> all.any { it.kind != com.aeriotv.android.core.media.server.ServerKind.PLEX } }
 
     // ---- Rule 4: choosing a source when both hold data ----
 

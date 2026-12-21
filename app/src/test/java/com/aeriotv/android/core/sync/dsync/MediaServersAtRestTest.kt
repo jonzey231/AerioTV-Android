@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.sync.dsync
 
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.share.PlexAccountPart
 import com.aeriotv.android.core.media.share.SharedSetup
 import kotlinx.serialization.json.Json
@@ -95,13 +96,13 @@ class MediaServersAtRestTest {
 
     @Test fun theEmbySignInCategoryIsSealedTokenAddressAndSession() {
         assertTrue(DsyncKey.MediaServerAccounts in DsyncAtRest.SECRET)
-        val account = com.aeriotv.android.core.media.share.EmbyAccountPart.Account(
+        val account = com.aeriotv.android.core.media.share.UserAccountPart.Account(
             "emby-token", "user-1", "alex", "srv", "Home Emby", "http://192.168.1.20:8096", null, "connect.sid=s",
         )
         val data = JsonObject(
             mapOf(
-                com.aeriotv.android.core.media.share.EmbyAccountPart.PART to
-                    com.aeriotv.android.core.media.share.EmbyAccountPart.encode(account, 5),
+                com.aeriotv.android.core.media.share.UserAccountPart.part(ServerKind.EMBY) to
+                    com.aeriotv.android.core.media.share.UserAccountPart.encode(account, 5),
             ),
         )
         val raw = Json.parseToJsonElement(

@@ -3,12 +3,10 @@ package com.aeriotv.android.core.media.emby
 import com.aeriotv.android.core.media.server.MediaServerSession
 import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.media.server.ServerRoute
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * [MediaServerSession] for an Emby server signed in as [userId]. [serverId] is the server's
- * [EmbyTag], which is also the tag of its titles.
+ * [ServerKind.tag], which is also the tag of its titles.
  *
  * Progress: the app reports Plex's way, a "playing" or "paused" state every few seconds and
  * "stopped" at the end. Emby wants a start, then progress, then a stop, all under one play
@@ -79,20 +77,4 @@ class EmbyMediaSession(
         EmbyPlayback.fixFor(errorCode, httpStatus, alreadyTranscoding)
 }
 
-/** The titles being played on one Emby server, each with its play session id. Thread-safe. */
-class EmbyPlays {
-    class Play(val id: String) {
-        @Volatile var started = false
-        @Volatile var transcoding = false
-    }
-
-    private val byKey = ConcurrentHashMap<String, Play>()
-
-    fun of(ratingKey: String): Play = byKey.computeIfAbsent(ratingKey) { Play(UUID.randomUUID().toString().replace("-", "")) }
-
-    fun end(ratingKey: String) {
-        byKey.remove(ratingKey)
-    }
-
-    fun clear() = byKey.clear()
-}
+typealias EmbyPlays = com.aeriotv.android.core.media.server.ServerPlays

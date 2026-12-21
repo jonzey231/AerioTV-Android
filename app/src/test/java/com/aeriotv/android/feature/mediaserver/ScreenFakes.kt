@@ -13,6 +13,12 @@ object ScreenFakes {
         every { setup } returns MutableStateFlow(null)
     }
 
+    /** Jellyfin not set up and no sign-in under way. */
+    fun idleJellyfin(): JellyfinViewModel = mockk(relaxed = true) {
+        every { ui } returns MutableStateFlow(JellyfinViewModel.Ui())
+        every { setup } returns MutableStateFlow(null)
+    }
+
     /** One server set up: no title has a copy on another. */
     fun noOtherCopies(): ServerCopyViewModel = mockk(relaxed = true) {
         every { revision } returns MutableStateFlow(0)

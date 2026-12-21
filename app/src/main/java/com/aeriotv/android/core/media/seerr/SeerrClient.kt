@@ -46,7 +46,7 @@ class SeerrClient(private val transport: SeerrTransport, private val baseUrl: St
      * Signs in with an Emby (or Jellyfin) account on a request server already set up for one.
      * The password is sent once and never kept.
      */
-    suspend fun signInEmby(userName: String, password: String): SeerrSignIn {
+    suspend fun signInWithPassword(userName: String, password: String): SeerrSignIn {
         val body = buildJsonObject {
             put("username", userName)
             put("password", password)

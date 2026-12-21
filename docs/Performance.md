@@ -66,6 +66,10 @@ machine does not change the result. Each suite compares with `perf/baselines/jvm
 
 Suites: `MediaServerBenchmarkTest` (`media-server`: title matching, key parsing, library refresh).
 
+Memory held at once is a budget of its own, in every build: `ThreeServerMemoryTest` refreshes three
+servers of 20,000 movies and 2,000 shows each and limits what is held at the fullest moment; none of
+the titles may stay afterwards.
+
 Benchmark runs use a fixed 3 GB heap and finish compiling during the warm-up, so garbage collection
 and the compiler do not decide a result. If a case still fails now and then on unchanged code, steady
 the measurement; never widen the tolerance.

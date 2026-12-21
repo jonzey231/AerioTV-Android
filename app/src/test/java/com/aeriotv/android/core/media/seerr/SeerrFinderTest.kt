@@ -18,7 +18,7 @@ class SeerrFinderTest {
     @Test
     fun onlyHomeAddressesAreTriedWithoutRepeats() {
         val list = SeerrFinder.candidates(
-            serverUris = listOf(
+            servers = listOf(
                 "https://192-168-1-5.abc.plex.direct:32400",
                 "https://203-0-113-9.abc.plex.direct:32400",
                 "http://192.168.1.5:32400",

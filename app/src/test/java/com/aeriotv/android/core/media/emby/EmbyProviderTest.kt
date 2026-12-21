@@ -48,8 +48,8 @@ class EmbyProviderTest {
     }
 
     @Test fun `a sign-in is read back, with token and address sealed at rest and no password kept`() = runBlocking {
-        store.signInEmby(server, signIn)
-        val setup = store.emby.first()!!
+        store.signInTo(ServerKind.EMBY, server, signIn)
+        val setup = store.account(ServerKind.EMBY).first()!!
         assertEquals(server, setup.server)
         assertEquals("user-1", setup.userId)
         assertEquals("token-secret", setup.token)
@@ -59,7 +59,7 @@ class EmbyProviderTest {
     }
 
     @Test fun `the setup names the server by its tag, as an Emby server`() = runBlocking {
-        store.signInEmby(server, signIn)
+        store.signInTo(ServerKind.EMBY, server, signIn)
         val setup = provider().setup.first()!!
         assertEquals(tag, setup.tag)
         assertEquals(tag, setup.serverId)
@@ -68,7 +68,7 @@ class EmbyProviderTest {
     }
 
     @Test fun `a session is probed once, then reused until a reconnect`() = runBlocking {
-        store.signInEmby(server, signIn)
+        store.signInTo(ServerKind.EMBY, server, signIn)
         val p = provider()
         val s = p.session(reconnect = false)!!
         assertEquals(tag, s.serverId)
@@ -82,41 +82,41 @@ class EmbyProviderTest {
     }
 
     @Test fun `another server at the same address is not this one`() = runBlocking {
-        store.signInEmby(server.copy(id = "someone-else"), signIn)
+        store.signInTo(ServerKind.EMBY, server.copy(id = "someone-else"), signIn)
         assertNull(provider().session(reconnect = false))
     }
 
     @Test fun `an unreachable server gives no session`() = runBlocking {
-        store.signInEmby(server, signIn)
+        store.signInTo(ServerKind.EMBY, server, signIn)
         assertNull(provider(RecordingEmbyTransport { null }).session(reconnect = false))
     }
 
     @Test fun `signing out of Emby keeps Plex, and Plex's sign-out keeps Emby's held reports`() = runBlocking {
         store.signIn("plex-token", "Nick", hasPass = false)
-        store.signInEmby(server, signIn)
+        store.signInTo(ServerKind.EMBY, server, signIn)
         val plexReport = PendingReports.Report("srv1", "42", 1, 2, null, 3)
         val embyReport = PendingReports.Report(tag, "$tag:101", 1, 2, null, 3)
         store.updatePending { listOf(plexReport, embyReport) }
         store.signOut()
         assertNull(store.plex.first())
-        assertNotNull(store.emby.first())
+        assertNotNull(store.account(ServerKind.EMBY).first())
         assertEquals(listOf(embyReport), store.pendingReports())
 
         store.signIn("plex-token", "Nick", hasPass = false)
         store.updatePending { it + plexReport }
-        store.signOutEmby()
-        assertNull(store.emby.first())
+        store.signOut(ServerKind.EMBY)
+        assertNull(store.account(ServerKind.EMBY).first())
         assertNotNull(store.plex.first())
         assertEquals(listOf(plexReport), store.pendingReports())
     }
 
     @Test fun `signing in to another server forgets the library choice, the same server keeps it`() = runBlocking {
-        store.signInEmby(server, signIn)
-        store.setEmbyLibraries(setOf("lib-movies"))
-        store.signInEmby(server, signIn.copy(token = "fresh"))
-        assertEquals(setOf("lib-movies"), store.emby.first()!!.libraryKeys)
-        store.signInEmby(server.copy(id = "other"), signIn)
-        assertNull(store.emby.first()!!.libraryKeys)
+        store.signInTo(ServerKind.EMBY, server, signIn)
+        store.setLibraries(ServerKind.EMBY, setOf("lib-movies"))
+        store.signInTo(ServerKind.EMBY, server, signIn.copy(token = "fresh"))
+        assertEquals(setOf("lib-movies"), store.account(ServerKind.EMBY).first()!!.libraryKeys)
+        store.signInTo(ServerKind.EMBY, server.copy(id = "other"), signIn)
+        assertNull(store.account(ServerKind.EMBY).first()!!.libraryKeys)
     }
 
     @Test fun `the repository lists Emby beside Plex only once it is set up`() = runBlocking {
@@ -125,7 +125,7 @@ class EmbyProviderTest {
         assertTrue(repo.setups.first().isEmpty())
         assertTrue(repo.sessions().isEmpty())
         assertTrue(transport.sent.isEmpty())
-        store.signInEmby(server, signIn)
+        store.signInTo(ServerKind.EMBY, server, signIn)
         assertEquals(listOf(tag), repo.setups.first().map { it.tag })
         assertEquals(listOf(tag), repo.sessions().map { it.tag })
         assertEquals(tag, repo.sessionFor("$tag:101")!!.tag)
@@ -140,7 +140,7 @@ class EmbyProviderTest {
         val t = RecordingEmbyTransport { sent ->
             if (sent.url.endsWith("/System/Info/Public")) RecordingEmbyTransport.ok(emby("system-info-public.json")) else RecordingEmbyTransport.ok("")
         }
-        store.signInEmby(server, signIn)
+        store.signInTo(ServerKind.EMBY, server, signIn)
         val p = provider(t)
         p.session(false)!!.timeline("101", "playing", 1_000, 60_000)
         p.session(false)!!.timeline("101", "playing", 11_000, 60_000)
@@ -150,23 +150,23 @@ class EmbyProviderTest {
     }
 
     @Test fun `another account on the same server does not get the last one's held reports`() = runBlocking {
-        store.signInEmby(server, signIn)
+        store.signInTo(ServerKind.EMBY, server, signIn)
         val report = PendingReports.Report(tag, "$tag:101", 1, 2, null, 3)
         store.updatePending { listOf(report) }
-        store.signInEmby(server, signIn.copy(token = "renewed"))
+        store.signInTo(ServerKind.EMBY, server, signIn.copy(token = "renewed"))
         assertEquals(listOf(report), store.pendingReports())
-        store.signInEmby(server, signIn.copy(userId = "user-2", userName = "kids"))
+        store.signInTo(ServerKind.EMBY, server, signIn.copy(userId = "user-2", userName = "kids"))
         assertTrue(store.pendingReports().isEmpty())
     }
 
     @Test fun `applying the sign-in to other profiles takes Emby along`() = runBlocking {
         store.setPerProfile(true)
         MediaTesting.activateProfile("a")
-        store.signInEmby(server, signIn)
-        store.setEmbyLibraries(setOf("lib-movies"))
+        store.signInTo(ServerKind.EMBY, server, signIn)
+        store.setLibraries(ServerKind.EMBY, setOf("lib-movies"))
         store.applyToProfiles(listOf("a", "b"))
         MediaTesting.activateProfile("b")
-        val copied = store.emby.first()!!
+        val copied = store.account(ServerKind.EMBY).first()!!
         assertEquals(server, copied.server)
         assertEquals("token-secret", copied.token)
         assertEquals(setOf("lib-movies"), copied.libraryKeys)
