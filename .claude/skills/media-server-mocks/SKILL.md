@@ -20,6 +20,9 @@ fixtures in `app/src/test/resources/media-server/`.
 | Store, profiles, sync | `MediaTesting.store(...)`, `MediaTesting.activateProfile(...)`, in-memory DataStore, `resetGlobals()` in setup |
 | What must hold in every mix of a playlist and servers (16 with three kinds) | `scenarios/ServerMixTest` |
 | What every server type must do the same way | `scenarios/ServerScenarios`, run once per type (`PlexScenariosTest`, `EmbyScenariosTest`, `JellyfinScenariosTest`) |
+| A server that is off, a profile or account that changes mid-request | `ServerTroubleTest` |
+| One place in a title across the playlist and servers | `MediaServerWatchTest`, `WatchEverywhereTest` |
+| A server title in the shared title page's shapes | `ServerTitleSourceTest` |
 | Whether the fixtures still match the real server | The live contract tests in `live/` (skipped without a server; see "Real servers" below) |
 | The app on an emulator or device with no server | `scripts/fake-emby/fake_emby.py` (fixture library, or `--large 20000`) |
 
@@ -40,6 +43,10 @@ Prefer the lowest level that proves the behavior. Do not mock what a fake alread
   `serverHasPass`. Extend it (with defaults that keep today's tests passing) when a test needs more.
 - When a real server's answer differs from a fixture, change the fixture to match it and add a test
   for the difference. Never bend a fixture to make code pass.
+
+- Make a fake fail the way a server does: `FakeSession.accepts` false refuses reports;
+  `FakeSession.itemsReadable` false, or a page list set to `null`, is "no answer"; an empty list is
+  "has none". Test both: mistaking one for the other loses people's titles and sign-ins.
 
 ## Scenarios every server type covers
 The client and parser scenarios that apply to any server are written once in
@@ -104,6 +111,7 @@ it before calling the fixture wrong.
 ./gradlew -Pcoverage :app:testGithubDebugUnitTest :app:createGithubDebugUnitTestCoverageReport
 python3 scripts/media-server-coverage.py
 ```
+On Windows use `python` where `python3` is missing, and a real folder instead of /tmp.
 Robolectric tests start a plain Application; keep it that way so app startup work does not leak
 into other tests.
 

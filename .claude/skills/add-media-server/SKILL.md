@@ -75,6 +75,10 @@ type.
 - A Room change bumps the version and adds a `Migration`, with a migration test.
 
 ## 6. Screens and copy
+Follow the media-server-screens skill.
+- Titles open the shared pages through `ServerTitleSource`, which needs only the session: check that
+  its `item` and `episodes` fill in summary, year, season, episode, length, position, play count and
+  last-watched time.
 - Only badges and play buttons change. Follow the naming rule in `docs/MediaServers.md` section 7.
 - Map every new badge text in `BadgeKind.of`, with a test.
 - Show a mockup to the maintainer before building any visible change.
@@ -117,6 +121,7 @@ type.
   cases (recording keeps the better of old and new).
 - Run the media server tests and the coverage gate (`docs/MediaServers.md` section 9).
 - Follow the performance skill.
-- Run the media-server-reviewer agent on the diff and fix what it finds.
+- Run the media-server-reviewer agent on the diff and fix what it finds, then the
+  media-server-parity agent for what the Apple and Roku apps need.
 - Update `docs/MediaServers.md`, `.claude/rules/media-server.md` and these skills where they no
   longer match.

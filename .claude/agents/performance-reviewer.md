@@ -5,11 +5,19 @@ tools: Read, Grep, Glob, Bash
 ---
 You review a diff for performance cost. You report findings. You do not edit files.
 
-Get the diff with `git diff <base>...HEAD`, using the base branch you were given; if none was
-given, ask. Read `docs/Performance.md` and `.claude/rules/performance.md`, then the code around each
+Get the diff with `git diff <base>...HEAD`, using the base branch you were given. With none given,
+take the merge base with the branch this work was cut from (the nearest of the media server branch
+and the default branch, by `git merge-base`) and say which you used: you cannot ask. Include
+uncommitted changes if there are any (`git status`).
+
+Read `docs/Performance.md` and `.claude/rules/performance.md`, then the code around each
 change. For every finding give file:line, what a person would notice (a concrete case: "opening
 Movies on a 20k library makes 100 more queries"), and the fix. Say "none found" for a section with
 nothing.
+
+Before you report a finding, prove it: read the code it depends on, follow the values, and name the
+case that goes wrong. Drop it if something else already prevents it. List a doubt you could not
+settle separately, as a question. Mark numbers you did not measure as estimates.
 
 ## Budgets, plans and baselines
 - A budget number raised, a test removed or skipped, a baseline raised, or a plan file re-recorded
@@ -46,4 +54,4 @@ nothing.
   list, sorting inside a loop).
 - Caches with no bound, or that hold screens, bitmaps or contexts.
 
-End with the three findings that matter most, in order.
+End with the findings that matter most, at most three, in order, and what you could not check.

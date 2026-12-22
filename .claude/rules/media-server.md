@@ -6,6 +6,7 @@ paths:
   - "app/src/main/java/com/aeriotv/android/feature/movies/**"
   - "app/src/main/java/com/aeriotv/android/feature/ondemand/**"
   - "app/src/main/java/com/aeriotv/android/feature/player/**"
+  - "app/src/main/java/com/aeriotv/android/feature/watchprogress/**"
   - "app/src/main/java/com/aeriotv/android/feature/settings/**"
   - "app/src/main/java/com/aeriotv/android/Navigation.kt"
   - "app/src/main/java/com/aeriotv/android/core/sync/**"
@@ -17,14 +18,24 @@ paths:
   - "app/src/test/java/com/aeriotv/android/core/media/**"
   - "app/src/test/java/com/aeriotv/android/core/sync/**"
   - "app/src/test/java/com/aeriotv/android/feature/mediaserver/**"
+  - "app/src/test/java/com/aeriotv/android/feature/watchprogress/**"
   - "app/src/test/resources/media-server/**"
   - "scripts/media-server-coverage.py"
+  - "scripts/media-server-contract/**"
+  - "scripts/fake-emby/**"
 ---
 # Media servers (Plex, Emby, Jellyfin, Seerr)
 
 `docs/MediaServers.md` explains how this works. Read the section you need before changing it.
-To add a server type, use the add-media-server skill. To write tests, fixtures or fakes, use the
-media-server-mocks skill.
+
+| Doing | Use |
+|---|---|
+| Any change or fix, from request to PR | media-server-change skill |
+| Finding the cause of a fault | media-server-debugging skill |
+| Anything people see | media-server-screens skill |
+| Tests, fixtures, fakes | media-server-mocks skill |
+| Another server type | add-media-server skill |
+| Reviewing a diff | media-server-reviewer agent, and media-server-parity agent for the other apps |
 
 - Library, watch, playback and screens talk to a server only through `MediaServerSession`. Server
   specifics stay in that server's package (`core/media/plex/`, `core/media/emby/`,
@@ -60,6 +71,8 @@ media-server-mocks skill.
   server's package takes a `ServerKind` instead of naming a kind other than Plex.
 - A server title's watch state lives on the server, never in the local progress table or sync. Its
   playlist copy has a row of its own: playing either copy moves both, and every button names one episode.
+- One title page: every movie and show opens the shared page, whoever has it. `ServerTitleSource` gives
+  a server's title in that page's shapes. Never build a second page for server titles.
 - Setup keys are read through `MediaScope` so each profile gets its own.
 - A Room entity or index change bumps the database version and adds a `Migration`.
 - A new server type adds badges and play buttons only. Do not move, restyle or add screens unless

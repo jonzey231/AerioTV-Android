@@ -38,13 +38,15 @@ Paths below are under `app/src/main/java/com/aeriotv/android/` unless they start
 | `core/media/emby/` | Emby only: `EmbyTransport` (HTTP), `EmbyClient` (calls, under `<address>/emby`), `EmbyParser`, `EmbyMediaSession` (the contract for Emby, play sessions), `EmbyPlayback` (error to fix, home or away), `EmbyProvider` (stored sign-in to session) |
 | `core/media/jellyfin/` | Jellyfin only: `JellyfinClient` (calls), `JellyfinParser`, `JellyfinMediaSession`, `JellyfinProvider`, `JellyfinAccess` (sign-in, Quick Connect), `JellyfinFinder`. Screens: `JellyfinSettingsSection`, `JellyfinViewModel` |
 | `core/media/seerr/` | The request server: client, parser, store, address rules, `SeerrFinder` (finds it on the home network) |
-| `core/media/` | Shared machinery: `MediaServerRepository` (sign-in to session), `MediaServerStore` (encrypted setup per profile), `MediaServerLibrary` (puts server titles into the catalog), `MediaServerWatch` (reports progress), `ServerKeys` (ids), `MediaScope` (profiles), `MediaServerImageInterceptor` (posters) |
+| `core/media/` | Shared machinery: `MediaServerRepository` (sign-in to session), `MediaServerStore` (encrypted setup per profile), `MediaServerLibrary` (puts server titles into the catalog), `MediaServerWatch` (reports progress), `ServerKeys` (ids), `MediaScope` (profiles), `MediaServerImageInterceptor` (posters), `ServerTitleSource` (a server title in the title pages' shapes), `ServerWatchlist` and `PlexWatchlist`, `ServerStartedShows` and `ServerContinueStore` (Continue Watching) |
 | `core/media/state/` | Small pure rules: badges, Continue Watching, marks, pending reports |
 | `core/media/match/` | `TitleMatcher`: which playlist title is the same as a server title |
 | `core/media/requests/` | Request tracking, the "ready" notice and its worker |
 | `core/media/share/` | What travels between devices (section 6) |
 | `core/sync/SyncableMarks.kt` | The one checkpoint between local watchlist/hidden marks and sync |
 | `feature/mediaserver/` | Screens, view models, and small copy objects (`PlayLabels`, `SourceBadge`, `ServerCopy`, `RequestCopy`) |
+| `feature/ondemand/`, `feature/detail/` | The one title page of every movie and show (section 5a) |
+| `feature/watchprogress/` | The local progress row, moved together with the servers (section 5) |
 | `core/di/MediaServerModule.kt` | Binds transports and endpoints |
 
 ## 2. The contract a server type implements
@@ -226,6 +228,28 @@ data on update.
   episode unless the server saw something newer. In Continue Watching the newer of the two shows.
 - Only a profile whose account it is reports watching (`MediaScope.reportsForCurrent()`).
 
+## 5a. One title page
+
+Every movie opens `MovieDetailScreen` and every show `SeriesDetailScreen`: a playlist title, one only a
+server has, and one on both. Server titles once had a page of their own, and the same title then
+looked different depending on where it was opened from. Do not bring it back.
+
+- `ServerTitleSource` reads a server title and its episodes and gives them the shapes the pages draw.
+  A server show has its negative series id, a server movie its `ServerKeys.movieId` and a negative id
+  number (`ServerTitleSource.isServerMovieNumber`), so nothing asks the playlist about it. An
+  episode's id is its player id, so Play goes to the server.
+- The server's positions come along as progress rows that are only drawn, never stored.
+  `ServerTitleSource.merge` takes the newer of these and the local rows for each episode, so a mark
+  shows at once and is confirmed when the server is read again.
+- `OnDemandViewModel` reads them when the page opens and again after the player closes
+  (`loadServerEpisodes`, `loadServerMovie`). What is shown stays when there is no answer, and all of
+  it is dropped when `MediaScope.ownerNow()` changes.
+- Buttons and badges for phone and TV come from `TitleDetailParts.kt`: the title's own play button,
+  then one for each other server that has it.
+- `ServerRoutes.item` is for callers that hold only a server key (deep links, requests, the library
+  browser, "Episodes on Plex"). `ServerDetailScreen` reads which title it is and puts the shared page
+  in its place; an episode's key opens its show.
+
 ## 6. Sync, sharing and old apps
 
 Devices in one household run different versions and platforms (Android, Apple, Roku, with and
@@ -399,5 +423,7 @@ python3 scripts/media-server-coverage.py
 
 ## Keeping this current
 
-A change that makes this file, `.claude/rules/media-server.md` or the media server skills wrong
-fixes them in the same PR.
+A change that makes this file, `.claude/rules/media-server.md` or the media server skills and agents
+wrong fixes them in the same PR. `AgentGuidanceTest` finds names that no longer exist; it cannot see
+that something new is missing here, so add it with the code. For the order of work, start with the
+media-server-change skill (`.claude/skills/media-server-change/SKILL.md`).
