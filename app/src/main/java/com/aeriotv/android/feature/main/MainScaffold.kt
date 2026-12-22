@@ -1402,14 +1402,26 @@ fun MainScaffold(
                     // Stay centered even next to the mini: cap the width at
                     // twice the gap between screen center and the mini's left
                     // edge (205dp wide, 20dp from the end) so a long strip
-                    // truncates with an ellipsis instead of shifting.
+                    // truncates with an ellipsis instead of shifting. Only
+                    // while the mini shares this band: with Channel Preview
+                    // the mini mirrors the banner art and sits under the
+                    // strip, and the cap cut the last pair off for nothing
+                    // (GuideHintStripWidth).
                     val screenW = androidx.compose.ui.platform.LocalConfiguration
                         .current.screenWidthDp.dp
-                    val stripMaxWidth = if (miniActive) {
-                        (screenW - 450.dp).coerceAtLeast(160.dp)
+                    val bannerArtTopPx by com.aeriotv.android.feature.player.MiniPlayerChrome
+                        .bannerArtTopPx.collectAsStateWithLifecycle()
+                    val miniTopDp = if (bannerArtTopPx > 0f) {
+                        with(androidx.compose.ui.platform.LocalDensity.current) { bannerArtTopPx.toDp().value }
                     } else {
-                        (screenW - 48.dp).coerceAtLeast(160.dp)
+                        null
                     }
+                    val stripMaxWidth = GuideHintStripWidth.maxWidthDp(
+                        screenWidthDp = screenW.value,
+                        miniActive = miniActive,
+                        miniTopDp = miniTopDp,
+                        stripBottomDp = (stripBandTop + stripHeight).value,
+                    ).dp
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
