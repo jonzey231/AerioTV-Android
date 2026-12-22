@@ -2531,10 +2531,8 @@ private fun formatRemaining(programme: EPGProgramme): String {
     return if (leftover == 0L) "$hours h remaining" else "$hours h $leftover min remaining"
 }
 
-private fun formatTimeRange(programme: EPGProgramme): String {
-    val tf = com.aeriotv.android.core.ui.ClockFormat.short()
-    return "${tf.format(Date(programme.startMillis))} – ${tf.format(Date(programme.endMillis))}"
-}
+private fun formatTimeRange(programme: EPGProgramme): String =
+    com.aeriotv.android.core.ui.ClockFormat.range(programme.startMillis, programme.endMillis)
 
 private fun formatDuration(millis: Long): String {
     if (millis <= 0L) return ""

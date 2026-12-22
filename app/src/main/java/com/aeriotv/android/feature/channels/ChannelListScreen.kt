@@ -2178,12 +2178,8 @@ private fun formatRemaining(programme: EPGProgramme): String {
     return if (leftover == 0L) "${hours}h" else "${hours}h ${leftover}m"
 }
 
-private fun formatTimeRange(programme: EPGProgramme): String {
-    val timeFormat = com.aeriotv.android.core.ui.ClockFormat.short()
-    val start = timeFormat.format(java.util.Date(programme.startMillis))
-    val end = timeFormat.format(java.util.Date(programme.endMillis))
-    return "$start – $end"
-}
+private fun formatTimeRange(programme: EPGProgramme): String =
+    com.aeriotv.android.core.ui.ClockFormat.range(programme.startMillis, programme.endMillis)
 
 /**
  * The channel row card's OWN corner radius. The card clip, both focus borders

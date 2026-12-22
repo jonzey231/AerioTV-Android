@@ -128,8 +128,8 @@ fun GuideJumpSheet(
                 slots.forEach { (label, hour) ->
                     val text = when (hour) {
                         -1 -> label
-                        else -> "$label " + java.text.SimpleDateFormat("h a", Locale.getDefault())
-                            .format((today.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, hour) }.time)
+                        else -> "$label " + com.aeriotv.android.core.ui.ClockFormat.hour(clockMode)
+                            .format((today.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, 0) }.time)
                     }
                     FilterChip(
                         selected = slotHour == hour,
@@ -242,7 +242,8 @@ internal fun GuideJumpTvContent(
             }
         }
         Text(
-            java.text.SimpleDateFormat("EEEE, MMMM d, yyyy 'at' h:mm a", Locale.getDefault()).format(java.util.Date(target())),
+            java.text.SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(java.util.Date(target())) +
+                " at " + com.aeriotv.android.core.ui.ClockFormat.short(clockMode).format(java.util.Date(target())),
             fontSize = 11.sp.subtext(), color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 4.dp)) {

@@ -142,6 +142,11 @@ runs at background thread priority.
   stays focusable.
 - The now-line is a 2 pt live-red rule refreshed once a minute; cells do not
   re-render on a clock tick.
+- Times read one way: a single time with its marker after a space
+  ("6:00 AM", or "18:00" on a 24-hour clock) in the header, the clock and the
+  player; a start and end as "6:00 - 7:00 AM", the marker once unless the two
+  ends differ. 12 or 24 hours follows the app's Time Format setting, which
+  defaults to the device's.
 - No per-cell progress bar; the now-airing cell is tinted, not filled.
 - Focus visual: flat (no scale), a translucent white fill plus a 4 pt white
   border, white text. ANDROID draws the border at 2 dp: TV density is 2x, so

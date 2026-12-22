@@ -96,7 +96,6 @@ import com.aeriotv.android.core.remote.GuideRemoteAction
 import com.aeriotv.android.core.remote.RemoteSlot
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
  * The rebuilt guide grid (design doc "Guide grid renderer"). One focus owner
@@ -660,7 +659,10 @@ private fun TimeHeader(
     val rule = if (isTv) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
     val cornerFill = if (isTv) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surface
     val clockMode = rememberClockMode()
-    val fmt = remember(clockMode) { ClockFormat.guideLabel(clockMode) }
+    // The header reads in the same style as the clock beside it and every
+    // other time in the app (ClockFormat.short): it used to have its own
+    // compact lower-cased pattern, "6:00a.m." next to a "6:10 a.m." clock.
+    val fmt = remember(clockMode) { ClockFormat.short(clockMode) }
     Row(modifier = Modifier.fillMaxWidth().height(headerHeight)) {
         // Clock / date cell: a plain tap (or Select on TV) opens Jump To Day,
         // and so does the long press that used to be the only way in (Roman
@@ -727,7 +729,7 @@ private fun TimeHeader(
                 while (t < ve) {
                     val x = (t - vs) * pxPerMs
                     if (isTv) drawLine(rule, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                    val label = fmt.format(Date(t)).lowercase(Locale.getDefault())
+                    val label = fmt.format(Date(t))
                     // The edge sits at now (Logan 2026-10-08), so the first slot is
                     // partial and its mark is left of the edge. It used to be culled
                     // (x >= -1f only), which dropped the label of the column holding
@@ -846,7 +848,6 @@ private fun GridRow(
     // Live TV > "Rounded Program Cells" (default OFF): the program cell shape
     // has its own flag so logos and cells round independently.
     val roundedCells = com.aeriotv.android.core.ui.LocalRoundedArtwork.current.programCells
-    val shortFmt = remember(clockMode) { ClockFormat.guideShort(clockMode) }
     val catchupPainter = androidx.compose.ui.graphics.vector.rememberVectorPainter(androidx.compose.material.icons.Icons.Outlined.History)
     val starPainter = androidx.compose.ui.graphics.vector.rememberVectorPainter(androidx.compose.material.icons.Icons.Filled.Star)
     // Radio channel marker after the rail name (Logan 2026-11-05, Apple
@@ -859,7 +860,6 @@ private fun GridRow(
     // its 8 dp box, so only the top-right of the clock showed (Logan
     // 2026-10-02, Streamer). Each size gets its own painter.
     val stripCatchupPainter = androidx.compose.ui.graphics.vector.rememberVectorPainter(androidx.compose.material.icons.Icons.Outlined.History)
-    val fmt = remember(clockMode) { ClockFormat.guideLabel(clockMode) }
     // tvOS: a 1 pt hairline gap between cells and rows, nothing wider.
     val seam = 1f
     val padH = 8f
@@ -1425,7 +1425,7 @@ private fun GridRow(
                             val desc = cell.description.takeIf { it.isNotBlank() }
                                 ?.let { measure(it, descStyle, 15.sp.toPx() * subScale * descLines, lines = descLines) }
                             val range = rangeCache.getOrPut(cell.startMillis) {
-                                shortFmt.format(Date(cell.startMillis)) + " - " + shortFmt.format(Date(cell.endMillis))
+                                ClockFormat.range(cell.startMillis, cell.endMillis, clockMode)
                             }
                             val time = measure(range, timeStyle, 15.sp.toPx() * subScale, ellipsis = false)
                             val badges = if (showBadges) cell.epgFlags().filter { it.label !in hiddenBadges }

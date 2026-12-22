@@ -231,7 +231,6 @@ fun GuidePreviewBanner(
     }
     val colors = MaterialTheme.colorScheme
     val clockMode = rememberClockMode()
-    val fmt = remember(clockMode) { ClockFormat.guideShort(clockMode) }
     val showBadges = LocalShowEpgBadges.current
     // Appearance > "Rounded corners in Guide view" (default OFF).
     val guideRounded = com.aeriotv.android.core.ui.LocalRoundedArtwork.current.guide
@@ -336,7 +335,7 @@ fun GuidePreviewBanner(
                     Text(sub, fontSize = 11.sp.subtext(), lineHeight = 15.sp.subtext(), fontWeight = FontWeight.Medium, fontStyle = FontStyle.Italic, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(Modifier.height(16.dp * ProgramArtSlot.scale), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    val range = fmt.format(Date(program.startMillis)) + " - " + fmt.format(Date(program.endMillis))
+                    val range = remember(program.startMillis, program.endMillis, clockMode) { ClockFormat.range(program.startMillis, program.endMillis, clockMode) }
                     Text(range, fontSize = 10.sp.subtext(), lineHeight = 14.sp.subtext(), fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant, maxLines = 1)
                     if (program.startMillis <= nowMs && nowMs < program.endMillis) {
                         val left = ((program.endMillis - nowMs) / 60_000L).toInt().coerceAtLeast(1)

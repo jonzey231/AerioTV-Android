@@ -698,8 +698,9 @@ fun GuideScreen(
             }
         }
     }
-    val jumpLabel = remember(jumpTargetMs) {
-        jumpTargetMs?.let { java.text.SimpleDateFormat("EEE h:mm a", java.util.Locale.getDefault()).format(java.util.Date(it)) }
+    val jumpClockMode = com.aeriotv.android.core.ui.rememberClockMode()
+    val jumpLabel = remember(jumpTargetMs, jumpClockMode) {
+        jumpTargetMs?.let { com.aeriotv.android.core.ui.ClockFormat.dayTime(it, jumpClockMode) }
     }
     val startJump: (Long) -> Unit = { target ->
         jumpTargetMs = target

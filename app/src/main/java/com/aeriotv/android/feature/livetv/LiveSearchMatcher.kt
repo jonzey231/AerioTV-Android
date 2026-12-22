@@ -146,7 +146,7 @@ internal fun programHitWhen(p: EPGProgramme, nowMillis: Long = System.currentTim
     val nowDay = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
     val atDay = java.time.Instant.ofEpochMilli(p.startMillis).atZone(zone).toLocalDate()
     val at = java.util.Date(p.startMillis)
-    val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(at)
+    val time = com.aeriotv.android.core.ui.ClockFormat.short().format(at)
     if (p.startMillis <= nowMillis || atDay == nowDay) return "Today $time"
     return java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(at) + " " + time
 }
@@ -171,7 +171,7 @@ internal fun searchMatchWhen(p: EPGProgramme, nowMillis: Long): String {
     val nowDay = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
     val atDay = java.time.Instant.ofEpochMilli(p.startMillis).atZone(zone).toLocalDate().toEpochDay()
     val at = java.util.Date(p.startMillis)
-    val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(at)
+    val time = com.aeriotv.android.core.ui.ClockFormat.short().format(at)
     val day = when (atDay - nowDay) {
         0L -> "Today"
         1L -> "Tomorrow"
