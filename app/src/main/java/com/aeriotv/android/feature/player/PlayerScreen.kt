@@ -267,12 +267,16 @@ fun PlayerScreen(
     // silently played channels[0] (the user report: picking World Cup #5200
     // played channel #1). getOrNull(-1) renders the loading state instead,
     // and the remember(channels) below re-resolves when the list lands.
-    val initialIndex = remember(channels, initialChannelId) {
-        channels.indexOfFirst { it.id == initialChannelId }
+    // A new list instance (playlist refresh mid-watch) re-resolves the channel
+    // the viewer is ON, not the one the player was opened on: the tracker
+    // follows every channel the index lands on (CurrentChannelTracker).
+    val channelTracker = remember { CurrentChannelTracker(initialChannelId) }
+    val currentIndexState = remember(channels) {
+        mutableIntStateOf(channelTracker.indexIn(channels) { it.id })
     }
-    val currentIndexState = remember(channels) { mutableIntStateOf(initialIndex) }
     var currentIndex by currentIndexState
     val currentChannel = channels.getOrNull(currentIndex)
+    if (currentChannel != null) channelTracker.onResolved(currentIndex, currentChannel.id)
 
     // Task #148 milestone B: catch-up mode state. scrubTargetWallMs (below)
     // holds PROGRAMME-relative ms in this mode instead of wall-clock.
