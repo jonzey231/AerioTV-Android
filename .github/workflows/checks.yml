@@ -1,0 +1,52 @@
+# Unit tests for both flavors on GitHub's own machines. Needs no secrets, so it also runs
+# in a fork that has Actions turned on.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gradle:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Unit tests (GitHub flavor), task: testGithubDebugUnitTest }
+          - { name: Unit tests (Play flavor), task: testPlayDebugUnitTest }
+    steps:
+      # By commit: GitHub deletes a pull request's merge ref when it is merged, and a job that had not
+      # checked out yet would fail.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      # The build asks Gradle's plugin site for one plugin, which downloads a JDK where there is none, and
+      # that site refuses some of GitHub's machines for minutes. The JDK is installed above.
+      - name: Leave out the JDK downloader
+        run: sed -i '/foojay-resolver-convention/d' settings.gradle.kts
+      - name: ${{ matrix.name }}
+        run: ./gradlew --no-daemon :app:${{ matrix.task }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ${{ matrix.task }}-report
+          path: app/build/reports
+          retention-days: 7
