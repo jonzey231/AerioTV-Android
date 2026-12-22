@@ -105,6 +105,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.mutableStateListOf
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.aeriotv.android.core.data.M3UChannel
@@ -262,7 +263,14 @@ fun MainScaffold(
     onOpenSearch: () -> Unit = {},
     viewModel: PlaylistViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    // Only the fields this shell reads (ScaffoldPlaylistState, perf
+    // 2026-12-22): collecting the whole UiState recomposed the shell on
+    // every guide batch, group change and search key.
+    val scaffoldState = remember(viewModel) { ScaffoldPlaylistState.flow(viewModel.state) }
+        .collectAsStateWithLifecycle(initialValue = ScaffoldPlaylistState.of(viewModel.state.value))
+    val scaffoldGuide = remember(viewModel) { ScaffoldGuideRef.flow(viewModel.state) }
+        .collectAsStateWithLifecycle(initialValue = ScaffoldGuideRef.of(viewModel.state.value))
+    val state = remember(scaffoldState, scaffoldGuide) { ScaffoldPlaylistView(scaffoldState, scaffoldGuide) }
     // Keep Recent Channels Live: app-bar indicator + dialog live HERE (not
     // in GuideScreen) so the TV circle is part of the nav bar's existing
     // focus row and works from every content tab.
@@ -655,13 +663,16 @@ fun MainScaffold(
     // Enrich the companion's channel anchor with name/logo/current programme
     // for the media notification and the card; re-evaluated each minute so
     // the programme rolls over on the hour.
-    LaunchedEffect(companionChannelId, state.channels, state.epgByChannel) {
+    // The guide is read through snapshotFlow, not as an effect key, so a new
+    // catalog restarts this loop without recomposing the shell.
+    LaunchedEffect(companionChannelId, state.channels) {
         val id = companionChannelId
         if (id == null) { companionRemote.setNowPlayingDetails(null); return@LaunchedEffect }
         val ch = state.channels.firstOrNull { it.id == id }
         if (ch == null) { companionRemote.setNowPlayingDetails(null); return@LaunchedEffect }
+        androidx.compose.runtime.snapshotFlow { state.epgByChannel }.collectLatest { epgByChannel ->
         while (true) {
-            val now = state.epgByChannel[ch.guideMatchKey]?.nowPlaying()
+            val now = epgByChannel[ch.guideMatchKey]?.nowPlaying()
             companionRemote.setNowPlayingDetails(
                 com.aeriotv.android.core.cast.companion.CompanionRemoteController.NowPlayingDetails(
                     channelId = id,
@@ -673,6 +684,7 @@ fun MainScaffold(
                 ),
             )
             kotlinx.coroutines.delay(60_000L)
+        }
         }
     }
     // GH #33: browse for controllable AerioTV TVs at the SCAFFOLD level (phone
@@ -3371,7 +3383,10 @@ private fun SettingsTabContent(
         else -> AddPlaylistStep.None
     }
     val playlistVm = playlistViewModel
-    val playlistState by playlistVm.state.collectAsStateWithLifecycle()
+    // Only .playlist is read here; the narrow state keeps this tab (kept
+    // alive off screen on TV) out of every guide batch and group change.
+    val playlistState by remember(playlistVm) { ScaffoldPlaylistState.flow(playlistVm.state) }
+        .collectAsStateWithLifecycle(initialValue = ScaffoldPlaylistState.of(playlistVm.state.value))
 
     // Screenshot deep link (aeriotv://settings/<page>). MainScaffold has already
     // selected the Settings tab, which is what composed us; translate the page
