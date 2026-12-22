@@ -150,28 +150,71 @@ fun EPGProgramme.seasonEpisodeLabel(): String? = seasonEpisodeLabel(season, epis
 fun ProgramInfoTarget.seasonEpisodeLabel(): String? = seasonEpisodeLabel(season, episode)
 
 /**
- * A solid-color badge pill. [compact] shrinks it for the space-tight guide
- * grid cells (fixed small font + tighter padding); the default size keeps the
- * theme's TV-scaled labelSmall for the roomier list rows and info sheet.
+ * The one look of a program flag (LIVE, NEW, PREMIERE, FINALE, REPEAT, ON
+ * NOW) wherever it is drawn: a solid chip in the flag's color with square-ish
+ * 3 dp corners and bold white capitals. [EpgFlagBadge] builds it in Compose
+ * (the preview banner, the channel list, the program sheets) and the guide
+ * grid draws the same chip on its canvas from these numbers, where a
+ * composable cannot go.
+ *
+ * Until 2026-12-22 the same flag was drawn two ways: a 3 dp chip with 2.5 dp
+ * padding in the grid's cells, and this badge with 3 or 4 dp corners. Do not
+ * give a surface its own radius or padding: change them here.
+ *
+ * The lettering has three sizes because the room differs, not the style:
+ * [GRID_FONT] inside a program cell, [COMPACT_FONT] in the banner, and the
+ * theme's labelSmall in list rows and sheets.
+ */
+object EpgBadgeStyle {
+    /** Corner radius of every flag chip. */
+    val CORNER = 3.dp
+
+    /** Space left and right of the lettering: a list row or a sheet. */
+    val PAD_H = 5.dp
+
+    /** Space left and right of the lettering: the banner and the grid's cells. */
+    val COMPACT_PAD_H = 3.dp
+
+    /** Space above and below the lettering. */
+    val PAD_V = 1.dp
+
+    /** Space between two chips in a compact row. */
+    val COMPACT_GAP = 3.dp
+
+    val COMPACT_FONT = 9.sp
+    val GRID_FONT = 7.5.sp
+
+    /** A canvas chip's width for lettering [textWidth] px wide; [padH] is [COMPACT_PAD_H] in px. */
+    fun chipWidth(textWidth: Float, padH: Float): Float = textWidth + 2 * padH
+
+    /** A canvas chip's height for lettering [textHeight] px tall; [padV] is [PAD_V] in px. */
+    fun chipHeight(textHeight: Float, padV: Float): Float = textHeight + 2 * padV
+}
+
+/**
+ * A solid-color flag chip ([EpgBadgeStyle]). [compact] shrinks it for the
+ * space-tight preview banner (fixed small font + tighter padding); the default
+ * size keeps the theme's TV-scaled labelSmall for the roomier list rows and
+ * info sheet.
  */
 @Composable
 fun EpgFlagBadge(flag: EpgFlag, modifier: Modifier = Modifier, compact: Boolean = false) {
     Surface(
         color = flag.color,
-        shape = RoundedCornerShape(if (compact) 3.dp else 4.dp),
+        shape = RoundedCornerShape(EpgBadgeStyle.CORNER),
         modifier = modifier,
     ) {
         Text(
             text = flag.label,
             style = MaterialTheme.typography.labelSmall,
-            fontSize = if (compact) 9.sp else TextUnit.Unspecified,
+            fontSize = if (compact) EpgBadgeStyle.COMPACT_FONT else TextUnit.Unspecified,
             lineHeight = if (compact) 10.sp else TextUnit.Unspecified,
             color = Color.White,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             modifier = Modifier.padding(
-                horizontal = if (compact) 3.dp else 5.dp,
-                vertical = if (compact) 1.dp else 1.dp,
+                horizontal = if (compact) EpgBadgeStyle.COMPACT_PAD_H else EpgBadgeStyle.PAD_H,
+                vertical = EpgBadgeStyle.PAD_V,
             ),
         )
     }
@@ -183,7 +226,7 @@ fun EpgFlagsRow(
     flags: List<EpgFlag>,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    spacing: androidx.compose.ui.unit.Dp = if (compact) 3.dp else 4.dp,
+    spacing: androidx.compose.ui.unit.Dp = if (compact) EpgBadgeStyle.COMPACT_GAP else 4.dp,
 ) {
     val hidden = LocalHiddenEpgBadges.current
     val shown = if (hidden.isEmpty()) flags else flags.filter { it.label !in hidden }

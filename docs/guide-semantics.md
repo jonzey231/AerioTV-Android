@@ -148,6 +148,8 @@ runs at background thread priority.
   player; a start and end as "6:00 - 7:00 AM", the marker once unless the two
   ends differ. 12 or 24 hours follows the app's Time Format setting, which
   defaults to the device's.
+- A program flag (LIVE, NEW and the rest) is one chip shape in every cell
+  style, the banner, the lists and the sheets.
 - No per-cell progress bar; the now-airing cell is tinted, not filled.
 - Focus visual: flat (no scale), a translucent white fill plus a 4 pt white
   border, white text. ANDROID draws the border at 2 dp: TV density is 2x, so
