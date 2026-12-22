@@ -23,7 +23,7 @@ with one server, and with the playlist alone: the smallest mix that fails names 
 | Title page spins or is empty | "No answer" read as "has none"; the account changed and the answer was dropped | `ServerTitleSource`, `OnDemandViewModel.loadServerEpisodes` |
 | Wrong resume place | The copies differ in length, so positions are not shared; the older side won (servers give seconds, the device milliseconds) | `WatchRules.sameLength`, `WatchRules.serverResume`, `WatchRules.resumesFromPlaylist` |
 | Buttons name different episodes | One bypasses the shared pick | `ServerNextEpisode.pick`, `SeriesTarget.kt` |
-| Watched mark or position does not reach the server | A profile that does not report; the sharing setting is off; the episode's show is unknown; the report is held | `MediaScope.reportsForCurrent`, `MediaServerWatch`, `PendingReports` |
+| Watched mark or position does not reach the server | A profile that does not report; the sharing setting is off; the episode's show is unknown; the report is held; its account signed out since it was made | `MediaScope.reportsForCurrent`, `MediaServerWatch`, `PendingReports` |
 | Server shows it playing after the player closed | A way of ending that sends no stop, or a late report after it | `MediaServerWatch.stopped`, `UserMediaSession` |
 | Continue Watching has a show twice, or an old episode | Show not linked to its playlist copy; plays less than two minutes apart count as one | `ServerContinue`, `ServerStartedShows` |
 | Signed out by itself | Unreadable sign-in taken for a sign-out; an old change from another device stamped now; Jellyfin ending an earlier sign-in with the same device id | `MediaServerStore.signInUnreadable`, `SharedSetup.after`, `JellyfinClient` |

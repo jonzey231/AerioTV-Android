@@ -334,9 +334,8 @@ class MediaServerShare internal constructor(
             // Only a server this account can see is taken.
             val servers = plex.client().servers(setup.accountToken) ?: return false
             val server = servers.firstOrNull { it.id == wanted.serverId } ?: return true
-            // Another profile may be active by now, and this is not its server.
-            if (MediaScope.suffixNow() != scope) return false
-            plex.store.setServer(server, at = null)
+            // Another profile or person may be signed in by now, and this is not their server.
+            if (MediaScope.suffixNow() != scope || !plex.store.takeServer(server, setup.accountToken, at = null)) return false
         }
         plex.store.setLibraries(wanted.libraries, at = null)
         return true

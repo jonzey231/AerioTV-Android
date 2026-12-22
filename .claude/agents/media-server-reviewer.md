@@ -43,6 +43,8 @@ settle separately, as a question.
 ## A profile or account that changes
 - Data kept in memory without `MediaScope.ownerNow()`, or stored after a request without checking it
   is still the same owner. Trace: profile A asks, B becomes active, A's answer lands.
+- Something sent later (a report, mark or stop) that names only the profile, server or key. Trace: A's
+  report is on its way, A signs out, B signs in to the same server, then the report fails.
 - A screen that stays composed or on the back stack and is not read again: after watching, after a
   switch, on returning to the tab.
 

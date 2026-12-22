@@ -51,6 +51,8 @@ paths:
   it did not answer, and give a failed screen a Retry the remote can reach.
 - Anything kept in memory for an account is keyed by `MediaScope.ownerNow()` and checked again after
   each request. A profile switch, sign-in or sign-out must never show the last account's data.
+- A watch report is only ever sent for the account it was made with: pass its `MediaScope.Account`, and
+  write to the held reports through `MediaServerWatch.amendHeld`. The key suffix names a profile, not an account.
 - A change taken in by sync never gets the time "now", and one that could not be applied is tried
   again. Every way playback ends closes the server's play session and transcode.
 - A link belongs to one playlist: pass its key. Lookups for a screenful of titles are one query.

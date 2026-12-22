@@ -124,10 +124,7 @@ class MediaServerStore internal constructor(
         dataStore.edit {
             val previous = serverIn(it, k, kind)
             if (previous?.id != server.id) it.remove(k.libraries)
-            // Held reports belong to the account that made them: never send them to another one.
-            if (previous != null && (previous.id != server.id || it[k.userId] != signIn.userId)) {
-                dropReports(it, kind.tag(previous.id))
-            }
+            if (isAnother(it, k, previous, server, signIn)) endAccount(it, kind, k.suffix)
             it[k.token] = cipher.encrypt(signIn.token).orEmpty()
             it[k.server] = cipher.encrypt(UserServerCodec.encode(server)).orEmpty()
             it[k.userId] = signIn.userId
@@ -145,9 +142,7 @@ class MediaServerStore internal constructor(
         val k = UserKeys(kind)
         dataStore.edit {
             val previous = serverIn(it, k, kind)
-            if (previous != null && (previous.id != server.id || it[k.userId] != signIn.userId)) {
-                dropReports(it, kind.tag(previous.id))
-            }
+            if (isAnother(it, k, previous, server, signIn)) endAccount(it, kind, k.suffix)
             // Encrypting again gives new bytes: only a changed sign-in is written.
             if (cipher.decrypt(it[k.token]) != signIn.token) it[k.token] = cipher.encrypt(signIn.token).orEmpty()
             if (previous != server) it[k.server] = cipher.encrypt(UserServerCodec.encode(server)).orEmpty()
@@ -187,25 +182,35 @@ class MediaServerStore internal constructor(
     suspend fun signOut(kind: ServerKind, at: Long? = CHANGED_HERE) {
         val k = UserKeys(kind)
         dataStore.edit {
-            val server = serverIn(it, k, kind)
             listOf(k.token, k.server, k.userId, k.userName).forEach(it::remove)
             it.remove(k.libraries)
-            if (server != null) dropReports(it, kind.tag(server.id))
+            endAccount(it, kind, k.suffix)
             stamp(it, k.changed, at)
         }
         MediaScope.signInChanged()
     }
 
-    private fun dropReports(prefs: androidx.datastore.preferences.core.MutablePreferences, tag: String) {
-        val key = Keys().pending
+    /** Whether [signIn] is not the account signed in now. A new token for the same user is the same account. */
+    private fun isAnother(prefs: Preferences, k: UserKeys, previous: UserServer?, server: UserServer, signIn: UserSignIn) =
+        prefs[k.userId] != signIn.userId || (previous != null && previous.id != server.id)
+
+    /**
+     * The sign-in to [kind] kept under [suffix] is over. Held reports belong to the account that made
+     * them, so they go; one still on its way is not held any more either ([MediaScope.Account]). Call
+     * it inside the write that ends the sign-in, or a report that fails in between is held for the next account.
+     */
+    private fun endAccount(prefs: androidx.datastore.preferences.core.MutablePreferences, kind: ServerKind, suffix: String) {
+        MediaScope.accountEnded(kind, suffix)
+        val key = Keys(suffix).pending
         val all = PendingReports.decode(prefs[key])
-        val kept = all.filterNot { r -> ServerRef.tagOf(r.ratingKey) == tag }
-        if (kept.size == all.size) return
-        if (kept.isEmpty()) prefs.remove(key) else prefs[key] = PendingReports.encode(kept)
+        val kept = all.filterNot { r -> ServerRef.kindOf(r.ratingKey) == kind }
+        if (kept.isEmpty()) prefs.remove(key) else if (kept.size != all.size) prefs[key] = PendingReports.encode(kept)
     }
 
     /** The stored keys of [kind]: "emby_token" and so on. Stored: never change a name. */
     private class UserKeys(kind: ServerKind, s: String = MediaScope.suffixNow()) {
+        val suffix = s
+
         init { require(kind != ServerKind.PLEX) { "Plex keeps its own keys" } }
 
         val token = MediaScope.stringKey("${kind.id}_token", s)
@@ -310,7 +315,7 @@ class MediaServerStore internal constructor(
                     prefs[MediaScope.setKey(name, from)]?.let { prefs[MediaScope.setKey(name, to)] = it }
                         ?: prefs.remove(MediaScope.setKey(name, to))
                 }
-                prefs.remove(MediaScope.stringKey("plex_pending_reports", to))
+                ServerKind.entries.forEach { endAccount(prefs, it, to) }
                 stamp(prefs, Keys(to).changed, CHANGED_HERE)
                 // The other servers were copied too: without a time of their own they would never be sent.
                 for (kind in ServerKind.USER_KINDS) {
@@ -334,6 +339,8 @@ class MediaServerStore internal constructor(
     suspend fun signIn(token: String, accountName: String, hasPass: Boolean, at: Long? = CHANGED_HERE) {
         val k = Keys()
         dataStore.edit {
+            // Plex says nothing here about whose token it is: another token counts as another account.
+            if (cipher.decrypt(it[k.token]) != token) endAccount(it, ServerKind.PLEX, k.suffix)
             it[k.token] = cipher.encrypt(token).orEmpty()
             it[k.accountName] = accountName
             it[k.accountPass] = hasPass
@@ -344,20 +351,52 @@ class MediaServerStore internal constructor(
         MediaScope.signInChanged()
     }
 
-    /** Also used to refresh a server's addresses; the library choice stays for the same server. */
+    /**
+     * New addresses for the server picked, found with [accountToken] for the account kept under [suffix].
+     * Finding them takes a while and [server] carries that account's access, so it is kept only while the
+     * same account still has the same server. False when it was not.
+     */
+    suspend fun refreshServer(server: PlexServer, accountToken: String, suffix: String): Boolean {
+        val k = Keys(suffix)
+        var kept = false
+        dataStore.edit {
+            kept = cipher.decrypt(it[k.token]) == accountToken &&
+                cipher.decrypt(it[k.server])?.let(PlexServerCodec::decode)?.id == server.id
+            if (kept) it[k.server] = cipher.encrypt(PlexServerCodec.encode(server)).orEmpty()
+        }
+        return kept
+    }
+
+    /** The server picked. The library choice stays for the same server; for new addresses use [refreshServer]. */
     suspend fun setServer(server: PlexServer, at: Long? = CHANGED_HERE) {
+        putServer(server, at, accountToken = null)
+    }
+
+    /**
+     * [setServer] for a server that was looked up with [accountToken], which takes a while: kept only
+     * while that account is still the one signed in. False when it was not.
+     */
+    suspend fun takeServer(server: PlexServer, accountToken: String, at: Long?): Boolean = putServer(server, at, accountToken)
+
+    private suspend fun putServer(server: PlexServer, at: Long?, accountToken: String?): Boolean {
         val k = Keys()
         var another = false
+        var kept = true
         dataStore.edit {
+            kept = accountToken == null || cipher.decrypt(it[k.token]) == accountToken
+            if (!kept) return@edit
             val previous = cipher.decrypt(it[k.server])?.let(PlexServerCodec::decode)
             another = previous?.id != server.id
             if (another) {
+                // A title's number on the last server is another title on this one.
+                endAccount(it, ServerKind.PLEX, k.suffix)
                 it.remove(k.libraries)
                 stamp(it, k.changed, at)
             }
             it[k.server] = cipher.encrypt(PlexServerCodec.encode(server)).orEmpty()
         }
         if (another) MediaScope.signInChanged()
+        return kept
     }
 
     /** Null shows all of them. */
@@ -408,9 +447,7 @@ class MediaServerStore internal constructor(
             it.remove(k.accountPass)
             it.remove(k.server)
             it.remove(k.libraries)
-            // Held reports for another server stay with it.
-            val kept = PendingReports.decode(it[k.pending]).filterNot { r -> ServerRef.tagOf(r.ratingKey) == ServerRef.PLEX_TAG }
-            if (kept.isEmpty()) it.remove(k.pending) else it[k.pending] = PendingReports.encode(kept)
+            endAccount(it, ServerKind.PLEX, k.suffix)
             stamp(it, k.changed, at)
         }
         MediaScope.signInChanged()
@@ -418,6 +455,7 @@ class MediaServerStore internal constructor(
 
     /** The keys of whoever is active now, read when an edit starts. */
     private class Keys(s: String = MediaScope.suffixNow()) {
+        val suffix = s
         val pending = MediaScope.stringKey("plex_pending_reports", s)
         val token = MediaScope.stringKey("plex_token", s)
         val accountName = MediaScope.stringKey("plex_account_name", s)

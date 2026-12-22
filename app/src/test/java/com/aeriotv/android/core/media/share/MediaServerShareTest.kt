@@ -77,6 +77,19 @@ class MediaServerShareTest {
         server?.let { store.setServer(it) }
     }
 
+    /** Plex is slow to list the servers; by then another person is signed in here. */
+    @Test fun aSharedServerFoundWithTheLastAccountIsNotKeptForTheNextOne() = runBlocking {
+        signedInOn()
+        plexTransport.answer = { _, url ->
+            if (url.startsWith("https://res/")) {
+                runBlocking { store.signOut(); store.signIn("other", "Dad", false); store.setServer(home) }
+                PlexResponse(200, MediaTesting.resourcesBody(home, cabin))
+            } else null
+        }
+        share.receive(doc("""{"plex":{"serverId":"srv2","serverName":"Cabin","changedAt":9000000}}"""))
+        assertEquals(home, store.plex.first()!!.server)
+    }
+
     // What this device has
 
     @Test fun nothingSetUpIsAnEmptyDocument() = runBlocking {

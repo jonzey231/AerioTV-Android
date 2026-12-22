@@ -49,11 +49,8 @@ class PlexProvider(
                 val fresh = client.servers(setup.accountToken)?.firstOrNull { it.id == server.id }
                 if (fresh != null && fresh != server) {
                     link = client.connect(fresh)
-                    // Another profile may be active by now, and this is not its server.
-                    if (link != null && MediaScope.suffixNow() == scope) {
-                        store.setServer(fresh)
-                        server = fresh
-                    }
+                    // Another profile or person may be signed in by now, and this is not their server.
+                    if (link != null && store.refreshServer(fresh, setup.accountToken, scope)) server = fresh
                 }
             }
         }

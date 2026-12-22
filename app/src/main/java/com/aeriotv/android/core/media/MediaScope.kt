@@ -1,6 +1,7 @@
 package com.aeriotv.android.core.media
 
 import kotlinx.coroutines.flow.update
+import com.aeriotv.android.core.media.server.ServerKind
 import com.aeriotv.android.core.profiles.ProfileScope
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -36,6 +37,7 @@ object MediaScope {
     internal fun resetForTest() {
         _perProfile.value = false
         loaded.value = false
+        ended.value = emptyMap()
     }
 
     /** The key suffix for [token] ("" for the default profile): none unless each profile has its own. */
@@ -75,6 +77,32 @@ object MediaScope {
     fun stringKey(base: String, suffix: String = suffixNow()) = stringPreferencesKey(base + suffix)
     fun boolKey(base: String, suffix: String = suffixNow()) = booleanPreferencesKey(base + suffix)
     fun setKey(base: String, suffix: String = suffixNow()) = stringSetPreferencesKey(base + suffix)
+
+    /** How often the sign-in to each kind of server ended, by the kind's id and the key suffix it is kept under. */
+    private val ended = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /**
+     * The sign-in to [kind] kept under [suffix] ends: signed out, or another account or server in its
+     * place. Called by [MediaServerStore] inside the write that ends it, so a later write can tell.
+     */
+    internal fun accountEnded(kind: ServerKind, suffix: String) =
+        ended.update { it + (kind.id + suffix to (it[kind.id + suffix] ?: 0) + 1) }
+
+    /**
+     * Whose sign-ins are in use at one moment. A watch report keeps the one it was made with: [suffix]
+     * says where that account's things are kept, [isSignedIn] whether it is still the account there.
+     */
+    class Account internal constructor(val suffix: String, private val before: Map<String, Int>) {
+        /** False once this account's sign-in to [kind] has ended, even if the same person signed in again. */
+        fun isSignedIn(kind: ServerKind?): Boolean =
+            kind == null || ended.value[kind.id + suffix] == before[kind.id + suffix]
+    }
+
+    /** Emits when any sign-in ends. Unlike [owner] it stays still for a new token or library choice of the same account. */
+    val accountEnds: Flow<Any> = ended
+
+    /** The account in use now, to keep with something that is sent later. */
+    fun accountNow(): Account = Account(suffixNow(), ended.value)
 
     /** Whether the signed-in account is this profile's own, so its watching may be reported to it. */
     fun reportsForCurrent(): Boolean = ProfileScope.current().isEmpty() || _perProfile.value

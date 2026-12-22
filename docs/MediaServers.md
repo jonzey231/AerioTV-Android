@@ -228,11 +228,21 @@ data on update.
   episode unless the server saw something newer. In Continue Watching the newer of the two shows.
 - Only a profile whose account it is reports watching (`MediaScope.reportsForCurrent()`).
 - What the servers said about playlist titles is dropped on every profile switch
-  (`MediaScope.viewer`), also when the profiles share one account. An answer asked for before the
-  switch is not used after it.
-- A report belongs to the account in use when it was made (`MediaServerWatch.send`, `suffix`). If the
+  (`MediaScope.viewer`), also when the profiles share one account, and on every sign-in, sign-out or
+  other server (`MediaScope.accountEnds`): Plex numbers titles per server, so an old number names another
+  title on the next. An answer asked for before the change is not used after it.
+- A report belongs to the account in use when it was made (`MediaServerWatch.send`, `account`). If the
   profile changes first, a stop or a mark is held for that account and sent when its profile is back;
   a "playing" is dropped.
+- A sign-out ends what that account still had to send: held reports, one waiting its turn and one that
+  fails on its way. Nothing of it is kept, also when the same person signs in again. Another account or
+  another server in its place does the same; a new Emby or Jellyfin token for the same user does not. Two
+  accounts on one server share its id and keys, so neither says whose a report is: a report keeps the
+  `MediaScope.Account` it was made with. Anything that ends a sign-in goes through
+  `MediaServerStore.endAccount`, inside the same write.
+- A Plex server carries its account's access token. One looked up over the network is kept with
+  `MediaServerStore.takeServer` or `refreshServer`, which check inside the write that the account it was
+  looked up with is still signed in; otherwise the next person would report as the last one.
 
 ## 5a. One title page
 

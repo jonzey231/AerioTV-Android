@@ -98,6 +98,26 @@ class MediaServerRepositoryTest {
         assertTrue(transport.calls.any { it.second.startsWith("https://res/") })
     }
 
+    /** Plex takes a while to say where the server moved to; by then another person is signed in to it. */
+    @Test fun movedAddressesFoundForTheLastAccountAreNotKeptForTheNextOne() = runBlocking {
+        store.signIn("mom", "n", false)
+        store.setServer(MediaTesting.server(token = "moms", uris = listOf(oldUri)))
+        val dads = MediaTesting.server(token = "dads", uris = listOf(oldUri))
+        val moved = MediaTesting.resourcesBody(MediaTesting.server(token = "moms", uris = listOf(newUri)))
+        transport.answer = { _, url ->
+            when {
+                url.startsWith("https://res/") -> {
+                    runBlocking { store.signOut(); store.signIn("dad", "n", false); store.setServer(dads) }
+                    PlexResponse(200, moved)
+                }
+                url == "$newUri/" -> PlexResponse(200, """{"MediaContainer":{}}""")
+                else -> null
+            }
+        }
+        repo.sessionForTag("plex")
+        assertEquals(dads, store.plex.first()!!.server)
+    }
+
     @Test fun nullWhenTheServerIsGoneFromTheAccount() = runBlocking {
         store.signIn("acct", "n", false)
         val server = MediaTesting.server(uris = listOf(oldUri))
