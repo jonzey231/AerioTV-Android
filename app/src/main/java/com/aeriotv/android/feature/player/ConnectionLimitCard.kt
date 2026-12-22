@@ -66,7 +66,7 @@ fun ConnectionLimitCard(
         )
         Button(
             onClick = onRetry,
-            modifier = Modifier.focusRequester(retryFocus),
+            modifier = Modifier.focusRequester(retryFocus).failureCardFocusRing(),
         ) {
             Text("Retry")
         }

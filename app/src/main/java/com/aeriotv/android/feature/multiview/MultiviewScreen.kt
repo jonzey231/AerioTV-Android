@@ -140,6 +140,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.aeriotv.android.feature.player.AudioTracksSheet
 import com.aeriotv.android.feature.player.SubtitlesSheet
+import com.aeriotv.android.feature.player.failureCardFocusRing
 import com.aeriotv.android.feature.player.readAudioTracks
 import com.aeriotv.android.feature.player.readCurrentAid
 import com.aeriotv.android.feature.player.readCurrentSid
@@ -3462,11 +3463,14 @@ private fun ExoTile(
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.7f),
             )
-            Button(onClick = {
-                tileRetrySerial.intValue += 1
-                failover.resetWalk()
-                tileRetryRef.value?.invoke()
-            }) {
+            Button(
+                onClick = {
+                    tileRetrySerial.intValue += 1
+                    failover.resetWalk()
+                    tileRetryRef.value?.invoke()
+                },
+                modifier = Modifier.failureCardFocusRing(),
+            ) {
                 Text("Retry")
             }
         }

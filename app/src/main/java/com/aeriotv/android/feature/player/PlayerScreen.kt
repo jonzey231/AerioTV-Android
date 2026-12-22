@@ -3279,7 +3279,7 @@ private fun CatchupUnavailableCard(
             color = Color.White.copy(alpha = 0.72f),
             textAlign = TextAlign.Center,
         )
-        Button(onClick = onClose) {
+        Button(onClick = onClose, modifier = Modifier.failureCardFocusRing()) {
             Text("Go Back")
         }
     }
@@ -3348,11 +3348,14 @@ private fun StreamUnavailableCard(
         // Retry lives in the standard controls (focusable via the
         // remote) - the card stays informational there.
         if (!isTvForm) {
-            Button(onClick = {
-                reconnecting = true
-                unavailableRetrySerial += 1
-                exoHolder.retryUnavailable()
-            }) {
+            Button(
+                onClick = {
+                    reconnecting = true
+                    unavailableRetrySerial += 1
+                    exoHolder.retryUnavailable()
+                },
+                modifier = Modifier.failureCardFocusRing(),
+            ) {
                 Text("Retry Now")
             }
         }
@@ -3396,7 +3399,7 @@ private fun ChannelNotAvailableCard(onClose: () -> Unit) {
             color = Color.White.copy(alpha = 0.72f),
             textAlign = TextAlign.Center,
         )
-        Button(onClick = onClose) {
+        Button(onClick = onClose, modifier = Modifier.failureCardFocusRing()) {
             Text("Go Back")
         }
     }
@@ -3426,7 +3429,7 @@ private fun NoStreamAssignedCard(onClose: () -> Unit) {
             color = Color.White.copy(alpha = 0.72f),
             textAlign = TextAlign.Center,
         )
-        Button(onClick = onClose) {
+        Button(onClick = onClose, modifier = Modifier.failureCardFocusRing()) {
             Text("Go Back")
         }
     }

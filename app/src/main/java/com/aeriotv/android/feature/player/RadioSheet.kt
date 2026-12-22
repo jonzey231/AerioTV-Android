@@ -236,7 +236,7 @@ fun RadioTransportCard(
                             text = if (retryCountdown > 0) "Retrying in ${retryCountdown}s" else "Reconnecting…",
                             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                         )
-                        androidx.compose.material3.Button(onClick = retryNow) {
+                        androidx.compose.material3.Button(onClick = retryNow, modifier = androidx.compose.ui.Modifier.failureCardFocusRing()) {
                             androidx.compose.material3.Text("Retry Now")
                         }
                     }
