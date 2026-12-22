@@ -141,7 +141,8 @@ runs at background thread priority.
   a hit target; below a text-width floor the text is omitted but the cell
   stays focusable.
 - The now-line is a 2 pt live-red rule refreshed once a minute; cells do not
-  re-render on a clock tick.
+  re-render on a clock tick. It never strikes through text: ANDROID draws it
+  over the fill of the cell it crosses and under that cell's title.
 - Times read one way: a single time with its marker after a space
   ("6:00 AM", or "18:00" on a 24-hour clock) in the header, the clock and the
   player; a start and end as "6:00 - 7:00 AM", the marker once unless the two

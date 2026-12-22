@@ -1298,6 +1298,13 @@ private fun GridRow(
             // of the 12:00 column (Nothing Phone 2026-11-06). Plain floats, no allocation.
             val airingMinPx = AIRING_MIN_VISIBLE.toPx()
             var drawnRight = 0f
+            // The now line is drawn over the fill of the cell it crosses and
+            // UNDER that cell's text, inside the loop below. Drawn last, as it
+            // was, it struck through the first letters of every airing title
+            // (Chromecast HD 2026-12-22). NaN when now is off the strip, so
+            // every comparison with it is false.
+            val nowX = if (nowMs in (vs + 1) until ve) (nowMs - vs) * pxPerMs else Float.NaN
+            var nowDrawn = false
             while (i < cells.size) {
                 val cell = cells[i]
                 if (cell.startMillis >= ve) break
@@ -1347,6 +1354,10 @@ private fun GridRow(
                         cornerRadius = if (roundedCells) CornerRadius((radius.x - bw / 2).coerceAtLeast(0f)) else radius,
                         style = Stroke(width = bw),
                     )
+                }
+                if (nowX >= x0 && nowX <= x0 + w) {
+                    drawLine(NOW_RED, Offset(nowX, 0f), Offset(nowX, size.height), strokeWidth = 2.dp.toPx())
+                    nowDrawn = true
                 }
                 val infoButton = showsInfoButton(cell, w, GUIDE_INFO_BUTTON_MIN_CELL.toPx())
                 val infoReserve = if (infoButton) GUIDE_INFO_BUTTON_SIZE.toPx() + GUIDE_INFO_BUTTON_INSET.toPx() else 0f
@@ -1512,9 +1523,9 @@ private fun GridRow(
                     }
                 }
             }
-            if (nowMs in (vs + 1) until ve) {
-                val x = (nowMs - vs) * pxPerMs
-                drawLine(NOW_RED, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2.dp.toPx())
+            // Now fell in a gutter, a hole or an undrawn sliver: no text there.
+            if (!nowDrawn && !nowX.isNaN()) {
+                drawLine(NOW_RED, Offset(nowX, 0f), Offset(nowX, size.height), strokeWidth = 2.dp.toPx())
             }
         }
         }
