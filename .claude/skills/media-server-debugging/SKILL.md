@@ -1,6 +1,6 @@
 ---
 name: media-server-debugging
-description: Find the cause of a media server fault from what a person sees - missing or doubled titles, missing posters, wrong resume place or episode, watched marks that do not move, a sign-in lost or shown on the wrong profile, setup that does not reach another device, playback errors, wrong request buttons, slow or empty rows. Use before changing code for any Plex, Emby, Jellyfin or Seerr bug report.
+description: Find the cause of a media server fault from what a person sees - missing or doubled titles, missing posters, wrong resume place or episode, watched marks that do not move, a sign-in lost or shown on the wrong profile, setup that does not reach another device, playback errors, wrong request buttons, a TV remote that jumps by itself, slow or empty rows. Use before changing code for any Plex, Emby, Jellyfin or Seerr bug report.
 ---
 # Debug a media server fault
 
@@ -29,6 +29,8 @@ with one server, and with the playlist alone: the smallest mix that fails names 
 | Signed out by itself | Unreadable sign-in taken for a sign-out; an old change from another device stamped now; Jellyfin ending an earlier sign-in with the same device id | `MediaServerStore.signInUnreadable`, `SharedSetup.after`, `JellyfinClient` |
 | Setup missing on another device | Part not applied because the server did not answer; Drive's Credentials item off; an app too old to know it | `MediaServerShare.UNAPPLIED`, `DriveMediaServers`, doc section 6 |
 | Everything slow while a server is off | Callers queue on a timeout, or `reconnect = true` used in the background | `AwayMemory`, `UserServerProvider`, `PlexProvider` |
+| Sluggish for a while after launch, or server rows slow to fill | The first refresh after a launch writes though nothing changed (what was matched last is only in memory, so test with a new `MediaServerLibrary` over the same data); servers asked one after another | `MediaServerLibrary.refresh`, `ServerStartedShows`, `NewArrivalsViewModel`, `MediaServerBudgetsTest` |
+| The TV remote jumps by itself | A focus request made because something appeared, not because it changed: a list drops a section scrolled off the screen, and its effects run again when it comes back, while a step in the view model is still open | `rememberStepFocus`, the screen's other focus requests, the AerioFocus log |
 | Playback error, or quality does not change | Error not mapped to a fix; the server gave no address | the session's `fixFor`, `PlayerFix.kt`, `ServerQuality.kt` |
 | Wrong name on a button or badge | A literal server name; new text the badge colors do not know | `PlayLabels.nameOf`, `ServerNaming`, `BadgeKind.of` |
 | Request button wrong, or asks to sign in | Request server set up for another server kind; its session ended; title partly there | `SeerrRepository`, `RequestRules`, `TitleAction` |

@@ -62,6 +62,9 @@ Badges and copies for a list are read in one query for the whole list (`copiesOf
 - When the focused control goes away (a step changes, Retry works, a button turns into a status),
   wait a frame and ask for focus on what replaces it, as `rememberStepFocus` does. Otherwise it falls
   to the Settings rail or the tab bar, which can cancel what the person was doing.
+- Only a change seen on screen may move the remote, never appearing. A section scrolled off a list starts
+  over when it returns: its remembered values are gone unless saved, and its effects run again. Test by
+  scrolling away and back, also with a sign-in half done (`EmbySettingsSectionTest`).
 - Coming back to a grid returns to the poster that was opened.
 
 ## Prove it

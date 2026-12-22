@@ -29,6 +29,7 @@ whole (`OnDemandViewModel.kt`, `DispatcharrSyncManager.kt`, `DriveSyncManager.kt
 | Playing, quality, errors | `ServerPlayViewModel`, `ServerQuality.kt`, the session's `fixFor` | 2, 5 |
 | Requests | `SeerrRepository`, `RequestRepository`, `RequestRules` | top of the doc |
 | Sign-in, profiles | `MediaServerStore`, `MediaScope`, the kind's provider | 3a, 5 |
+| Settings rows, sign-in steps, where the remote goes there | `MediaServerSettingsScreen`, `UserServerSteps.kt`, the kind's settings section | media-server-screens skill |
 | What other devices receive | `MediaServerShare`, `SharedSetup`, `UserAccountSync`, `SyncableMarks` | 6 |
 | Words and badges | `ServerNaming`, `PlayLabels`, `SourceBadge`, `DetailCopy`, `BadgeKind` | 7 |
 
