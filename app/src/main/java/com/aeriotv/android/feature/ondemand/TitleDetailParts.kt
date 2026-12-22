@@ -14,6 +14,7 @@ import com.aeriotv.android.feature.mediaserver.ServerRoutes
 import com.aeriotv.android.feature.mediaserver.rememberRequestOffer
 import com.aeriotv.android.feature.mediaserver.rememberServerCopies
 import com.aeriotv.android.feature.mediaserver.rememberNextServerEpisodes
+import com.aeriotv.android.feature.mediaserver.rememberOtherServerCopies
 
 /** What a playlist title's page offers, the same on the phone and on TV. */
 internal class TitleDetailParts(
@@ -33,8 +34,9 @@ internal class TitleDetailCallbacks(
 )
 
 /**
- * A playlist movie's buttons and badges. The playlist always has it; the media server and a
- * request add to that. [positionMs] and [durationMs] describe a resume, when [resuming].
+ * A movie's buttons and badges, for a playlist movie and for one only a media server has alike, so
+ * every movie gets the same page. [positionMs] and [durationMs] describe a resume, when [resuming].
+ * [serverKey]: the movie's key when only a server has it; Play then plays from that server.
  */
 @Composable
 internal fun rememberMovieDetailParts(
@@ -48,23 +50,31 @@ internal fun rememberMovieDetailParts(
     inWatchlist: Boolean,
     onPlay: (fromStart: Boolean) -> Unit,
     callbacks: TitleDetailCallbacks,
+    serverKey: String? = null,
 ): TitleDetailParts {
     val open = LocalOpenServerRoute.current
-    val serverKeys = rememberServerCopies("m", uuid, tmdbId)
-    val serverKey = serverKeys.firstOrNull()
-    val offer = rememberRequestOffer("m", uuid, tmdbId, title, year)
+    val serverOnly = serverKey != null
+    // No id is passed for the side not in use, so it reads nothing (and a server movie never links to itself).
+    val linked = rememberServerCopies("m", uuid, tmdbId.takeUnless { serverOnly })
+    val others = rememberOtherServerCopies("m", tmdbId.takeIf { serverOnly }, serverKey.orEmpty())
+    val serverKeys = if (serverOnly) others else linked
+    val offer = rememberRequestOffer("m", uuid, tmdbId, title, year).takeUnless { serverOnly }
     val request = DetailRequestParts.of(offer?.action, System.currentTimeMillis()) {
         offer?.let { open(SeerrRoutes.title(it.tmdbId, true)) }
     }
     val plays = listOfNotNull(
         DetailPlay(
-            label = PlayLabels.playlist(if (resuming) "Resume" else "Play"),
+            label = if (serverKey != null) PlayLabels.server(resuming, PlayLabels.nameOf(serverKey))
+            else PlayLabels.playlist(if (resuming) "Resume" else "Play"),
             detail = if (resuming) DetailCopy.timeLeft(positionMs, durationMs) else null,
             progress = if (resuming) DetailCopy.progress(positionMs, durationMs) else null,
         ) { onPlay(false) },
     ) + serverKeys.map { key -> DetailPlay(PlayLabels.server(resuming = false, PlayLabels.nameOf(key))) { open(ServerRoutes.play(key)) } }
     return TitleDetailParts(
-        badges = listOfNotNull(DetailCopy.sourceBadge(onServer = serverKey != null, inPlaylist = true), request.badge),
+        badges = listOfNotNull(
+            DetailCopy.sourceBadge(onServer = serverOnly || linked.isNotEmpty(), inPlaylist = !serverOnly),
+            request.badge,
+        ),
         plays = plays,
         actions = titleActions(inWatchlist, startOver = if (resuming) ({ onPlay(true) }) else null, request.action, callbacks),
         status = request.status,
@@ -93,8 +103,10 @@ internal fun titleActions(
 )
 
 /**
- * A playlist show's buttons and badges. [nextLabel] is the playlist's next episode ("Resume S2 E4"),
- * null while the episodes load.
+ * A show's buttons and badges, for a playlist show and for one only a media server has alike, so
+ * every show gets the same page. [nextLabel] is the next episode ("Resume S2 E4"), null while the
+ * episodes load. [serverShowKey]: the show's key when only a server has it; its episodes then play
+ * from that server and [nextLabel] names it.
  */
 @Composable
 internal fun rememberSeriesDetailParts(
@@ -107,25 +119,36 @@ internal fun rememberSeriesDetailParts(
     inWatchlist: Boolean,
     onPlayNext: (fromStart: Boolean) -> Unit,
     callbacks: TitleDetailCallbacks,
+    serverShowKey: String? = null,
     /** The playlist's next episode, so the servers' buttons name the same one. */
     playlistNext: com.aeriotv.android.core.media.plex.ServerNextEpisode.PlaylistNext? = null,
 ): TitleDetailParts {
     val open = LocalOpenServerRoute.current
-    val serverKeys = rememberServerCopies("s", seriesId, tmdbId)
-    val serverKey = serverKeys.firstOrNull()
+    val serverOnly = serverShowKey != null
+    // A playlist show: the servers' copies of it. A server's show: the same show on the other servers.
+    // No id is passed for the side not in use, so it reads nothing (and a server show never links to itself).
+    val linked = rememberServerCopies("s", seriesId, tmdbId.takeUnless { serverOnly })
+    val others = rememberOtherServerCopies("s", tmdbId.takeIf { serverOnly }, serverShowKey.orEmpty())
+    val serverKeys = if (serverOnly) others else linked
     val serverNext = rememberNextServerEpisodes(serverKeys, playlistNext)
-    val offer = rememberRequestOffer("s", seriesId, tmdbId, title, year)
+    val offer = rememberRequestOffer("s", seriesId, tmdbId, title, year).takeUnless { serverOnly }
     val request = DetailRequestParts.of(offer?.action, System.currentTimeMillis()) {
         offer?.let { open(SeerrRoutes.title(it.tmdbId, false)) }
     }
+    val ownLabel = nextLabel?.let { if (serverShowKey != null) PlayLabels.fromServer(it, PlayLabels.nameOf(serverShowKey)) else PlayLabels.playlist(it) }
     val plays = listOfNotNull(
-        nextLabel?.let { DetailPlay(PlayLabels.playlist(it)) { onPlayNext(false) } },
+        ownLabel?.let { DetailPlay(it) { onPlayNext(false) } },
     ) + serverNext.map { (episode, started) ->
         DetailPlay(PlayLabels.serverEpisode(started, episode.season, episode.episode, PlayLabels.nameOf(episode.ratingKey))) { open(ServerRoutes.play(episode.ratingKey)) }
     }
-    val episodes = serverKey?.let { key -> DetailAction(PlayLabels.serverEpisodes(PlayLabels.nameOf(key)), DetailIcon.EPISODES) { open(ServerRoutes.item(key)) } }
+    val episodes = linked.firstOrNull()?.takeUnless { serverOnly }?.let { key ->
+        DetailAction(PlayLabels.serverEpisodes(PlayLabels.nameOf(key)), DetailIcon.EPISODES) { open(ServerRoutes.item(key)) }
+    }
     return TitleDetailParts(
-        badges = listOfNotNull(DetailCopy.sourceBadge(onServer = serverKey != null, inPlaylist = true), request.badge),
+        badges = listOfNotNull(
+            DetailCopy.sourceBadge(onServer = serverOnly || linked.isNotEmpty(), inPlaylist = !serverOnly),
+            request.badge,
+        ),
         plays = plays,
         actions = titleActions(inWatchlist, startOver = if (resuming) ({ onPlayNext(true) }) else null, request.action, callbacks)
             .let { if (episodes == null) it else it.take(1) + episodes + it.drop(1) },

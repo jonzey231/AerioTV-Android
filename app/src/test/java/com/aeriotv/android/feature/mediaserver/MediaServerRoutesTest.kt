@@ -37,9 +37,9 @@ class MediaServerRoutesTest {
     }
 
     @Test
-    fun `server-only playlist ids open the server's page`() {
-        assertEquals("media/plex/item/9", com.aeriotv.android.Routes.movieDetail("plex:9"))
-        assertEquals("media/plex/item/5", com.aeriotv.android.Routes.seriesDetail(-5))
+    fun `server-only titles open the same title pages as playlist titles`() {
+        assertEquals("movie_detail/plex%3A9", com.aeriotv.android.Routes.movieDetail("plex:9"))
+        assertEquals("series_detail/-5", com.aeriotv.android.Routes.seriesDetail(-5))
         assertEquals("movie_detail/uuid", com.aeriotv.android.Routes.movieDetail("uuid"))
         assertEquals("series_detail/5", com.aeriotv.android.Routes.seriesDetail(5))
     }

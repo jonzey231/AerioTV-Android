@@ -79,6 +79,8 @@ class WatchProgressViewModel @Inject constructor(
         watched: Boolean,
     ) {
         mediaServer.episodeMarked(videoId, seriesId, seasonNumber, episodeNumber, watched)
+        // A server title's watch state lives on the server, not in this device's table or its sync.
+        if (com.aeriotv.android.core.media.ServerKeys.videoRatingKey(videoId) != null) return
         viewModelScope.launch {
             if (!watched) {
                 dao.delete(videoId)
@@ -114,15 +116,18 @@ class WatchProgressViewModel @Inject constructor(
             episodes.map { com.aeriotv.android.core.media.MediaServerWatch.EpisodeRef(it.videoId, it.seasonNumber, it.episodeNumber) },
             watched,
         )
+        // Only playlist episodes are kept here; a server's own are marked on the server alone.
+        val local = episodes.filter { com.aeriotv.android.core.media.ServerKeys.videoRatingKey(it.videoId) == null }
+        if (local.isEmpty()) return
         val scope = com.aeriotv.android.core.profiles.ProfileScope.current()
         viewModelScope.launch {
             if (!watched) {
-                val ids = episodes.map { it.videoId }
+                val ids = local.map { it.videoId }
                 ids.chunked(WatchProgressDao.MAX_IDS).forEach { dao.deleteAllIn(it, scope) }
                 com.aeriotv.android.core.sync.SyncStamps.removed(com.aeriotv.android.core.sync.SyncStamps.Cat.WatchProgress, ids)
                 return@launch
             }
-            val change = episodes.filterNot { it.watched }.ifEmpty { return@launch }
+            val change = local.filterNot { it.watched }.ifEmpty { return@launch }
             val existing = change.map { it.videoId }.chunked(WatchProgressDao.MAX_IDS)
                 .flatMap { dao.rowsIn(it, scope) }.associateBy { it.videoId }
             val now = System.currentTimeMillis()

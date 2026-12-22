@@ -142,7 +142,19 @@ fun MovieDetailScreen(
     // Keyed lookup, Apple's WatchProgressManager.getResumePosition
     // (VODModels.swift:280-286): the recent-50 scan read any movie outside the
     // 50 most recently touched rows as no-resume.
-    val progress by watchVm.observe(movieUuid).collectAsStateWithLifecycle(initialValue = null)
+    val localProgress by watchVm.observe(movieUuid).collectAsStateWithLifecycle(initialValue = null)
+    // A movie only a media server has: its key, and the server's position in it (a server title's
+    // progress is never kept on this device). Read on every open, and again back from the player.
+    val serverKey = remember(movieUuid) { com.aeriotv.android.core.media.ServerKeys.movieRatingKey(movieUuid) }
+    val progress = if (serverKey == null) localProgress else state.serverMovieProgress[movieUuid]
+    LaunchedEffect(movieUuid) { viewModel.loadServerMovie(movieUuid) }
+    var serverMovieShown by remember(movieUuid) { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        if (serverKey != null) {
+            if (serverMovieShown) viewModel.loadServerMovie(movieUuid, afterMs = 1_500L)
+            serverMovieShown = true
+        }
+    }
     // Continue Watching / Watchlist row for a title the library walk never
     // loaded: fetch it by name before giving up with "not found".
     val progressTitle = progress?.title
@@ -159,6 +171,8 @@ fun MovieDetailScreen(
     val onContinueRow = hasResume || movieUuid in plexEntryIds
     val info = movie?.id?.let { state.movieProviderInfo[it] }
     LaunchedEffect(movieUuid, info?.tmdbId ?: movie?.tmdbId) {
+        // A server's own movie: its position came with it.
+        if (serverKey != null) return@LaunchedEffect
         watchVm.movieOpened(movieUuid, info?.tmdbId ?: movie?.tmdbId)
     }
 
@@ -398,6 +412,7 @@ fun MovieDetailScreen(
                         durationMs = progress?.durationMs ?: 0L,
                         inWatchlist = "m:${movie.uuid}" in watchlistKeys,
                         onPlay = onPlay,
+                        serverKey = serverKey,
                         callbacks = TitleDetailCallbacks(
                             onToggleWatchlist = { watchlistVm.toggle(movie.toMediaItem()) },
                             onTrailer = heroTrailerUrl?.let { url -> { openLink("Trailer", url) } },

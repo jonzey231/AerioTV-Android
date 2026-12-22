@@ -162,8 +162,23 @@ fun SeriesDetailScreen(
     // Keyed per-series episode rows, never the recent-50 scan: a long-tail
     // series outside the recency window still finds its resume point
     // (Apple's keyed getResumePosition, VODModels.swift:280-286).
-    val episodeProgress by watchVm.observeSeriesEpisodes(seriesId.toString())
+    val localProgress by watchVm.observeSeriesEpisodes(seriesId.toString())
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    // A show only a media server has (negative id): its key, and the server's progress through it,
+    // drawn over this device's own rows. A playlist show has no server rows here.
+    val serverShowKey = remember(seriesId) { com.aeriotv.android.core.media.ServerKeys.seriesRatingKey(seriesId) }
+    val serverProgress = state.serverEpisodeProgress[seriesId].orEmpty()
+    val episodeProgress = remember(localProgress, serverProgress) {
+        com.aeriotv.android.core.media.ServerTitleSource.merge(localProgress, serverProgress)
+    }
+    // Back on the page after watching: the server's positions have moved, so they are read again.
+    var serverShowShown by remember(seriesId) { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        if (serverShowKey != null) {
+            if (serverShowShown) viewModel.loadServerEpisodes(seriesId, afterMs = SERVER_REPORT_MS)
+            serverShowShown = true
+        }
+    }
     val context = LocalContext.current
     // "Related": TMDB recommendations filtered to the local library. Keyed on
     // the library size too so it re-matches as the launch sweep publishes.
@@ -177,6 +192,7 @@ fun SeriesDetailScreen(
             selfKey = "s:${s.id}",
         )
     }
+    val continueRowKeys by plexContinue.rowKeys.collectAsStateWithLifecycle()
     val watchlistEntries by watchlistVm.entries.collectAsStateWithLifecycle(initialValue = emptyList())
     val watchlistKeys = remember(watchlistEntries) { watchlistEntries.map { it.key }.toSet() }
 
@@ -410,7 +426,10 @@ fun SeriesDetailScreen(
     LaunchedEffect(autoPlay, episodes.isNotEmpty(), isLoading) {
         if (!autoPlay || autoPlayed || isLoading || episodes.isEmpty()) return@LaunchedEffect
         // Read the positions rather than the state above, which starts out empty.
-        val progress = watchVm.observeSeriesEpisodes(seriesId.toString()).first()
+        val progress = com.aeriotv.android.core.media.ServerTitleSource.merge(
+            watchVm.observeSeriesEpisodes(seriesId.toString()).first(),
+            viewModel.state.value.serverEpisodeProgress[seriesId].orEmpty(),
+        )
         seriesTarget(episodes, progress)?.let {
             autoPlayed = true
             playEpisode(it.episode, false)
@@ -420,6 +439,8 @@ fun SeriesDetailScreen(
     // With a media server connected, its positions for these episodes are read ahead of a play.
     val serverTmdbId = info?.tmdbId ?: series?.tmdbId
     LaunchedEffect(seriesId, episodes.size, serverTmdbId) {
+        // A server's own show: the positions came with its episodes.
+        if (serverShowKey != null) return@LaunchedEffect
         watchVm.showOpened(
             seriesId.toString(),
             episodes.map {
@@ -441,6 +462,7 @@ fun SeriesDetailScreen(
             episodeNumber = ep.episodeNumber ?: 0,
             watched = progressByEpisode[ep.uuid]?.isFinished != true,
         )
+        viewModel.serverEpisodesMarked(seriesId, listOf(ep.uuid), progressByEpisode[ep.uuid]?.isFinished != true)
     }
 
     // Long press on a season. A show with one season has no season button, so its episodes' menu
@@ -452,6 +474,7 @@ fun SeriesDetailScreen(
         watchVm.setSeasonWatched(
             seriesId.toString(), SeasonMarking.episodes(seasons[season].orEmpty(), progressByEpisode), watched,
         )
+        viewModel.serverEpisodesMarked(seriesId, seasons[season].orEmpty().map { it.uuid }, watched)
     }
     val seasonMenuGuard = rememberTvMenuGuard()
     var seasonMenu by remember { mutableStateOf<Int?>(null) }
@@ -634,12 +657,20 @@ fun SeriesDetailScreen(
                         },
                         inWatchlist = "s:${series.id}" in watchlistKeys,
                         onPlayNext = { fromStart -> target?.let { playEpisode(it.episode, fromStart) } },
+                        serverShowKey = serverShowKey,
                         callbacks = TitleDetailCallbacks(
                             onToggleWatchlist = { watchlistVm.toggle(series.toMediaItem()) },
                             onTrailer = trailerUrl?.let { url -> { openLink("Trailer", url) } },
                             onTmdb = tmdbUrl?.let { url -> { openLink("View on TMDB", url) } },
                             onVersion = if (versionOptions.size > 1) (selectedVersion?.label ?: "Auto") to { showVersionPicker = true } else null,
-                            onRemoveContinue = if (episodeProgress.any { !it.isFinished }) {
+                            onRemoveContinue = if (serverShowKey != null) {
+                                if (serverShowKey in continueRowKeys) {
+                                    {
+                                        plexContinue.hideRating(serverShowKey)
+                                        if (isTv) runCatching { firstActionFocus.requestFocus() }
+                                    }
+                                } else null
+                            } else if (episodeProgress.any { !it.isFinished }) {
                                 {
                                     episodeProgress.forEach { row ->
                                         watchVm.delete(row.videoId)
@@ -1639,3 +1670,6 @@ private fun formatAirDate(raw: String): String {
         DateFormat.getDateInstance(DateFormat.SHORT).format(date)
     }.getOrDefault(raw)
 }
+
+/** How long the player has, after it closes, to tell a media server where it stopped. */
+private const val SERVER_REPORT_MS = 1_500L

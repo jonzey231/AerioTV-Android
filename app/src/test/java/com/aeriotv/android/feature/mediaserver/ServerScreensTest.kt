@@ -22,6 +22,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,112 +83,41 @@ class ServerScreensTest {
         compose.waitForIdle()
     }
 
-    // Detail
+    // Detail: hands over to the shared title page
 
     private val detail = MutableStateFlow(ServerDetailState())
     private val detailVm = mockk<ServerDetailViewModel>(relaxed = true) { every { state } returns detail }
-    private val rowKeys = MutableStateFlow<Set<String>>(emptySet())
-    private val continueVm = mockk<ServerContinueViewModel>(relaxed = true) { every { this@mockk.rowKeys } returns this@ServerScreensTest.rowKeys }
-    private val nextVm = NextEpisodeViewModel(mockk<SeerrRepository> {
-        every { store } returns mockk { every { available } returns MutableStateFlow(null) }
-    })
 
-    private class Calls {
-        val played = mutableListOf<String>()
-        val fromStart = mutableListOf<String>()
-        val playlist = mutableListOf<String>()
-        val browsed = mutableListOf<String>()
-    }
-
-    private fun showDetail(autoPlay: Boolean = false): Calls {
-        val calls = Calls()
-        val owner = TestViewModels(vm(nextVm), vm(ScreenFakes.noOtherCopies()))
-        compose.setContent {
-            owner.Provide {
-                ServerDetailScreen(
-                    onPlay = { calls.played += it.ratingKey },
-                    onPlayFromStart = { calls.fromStart += it.ratingKey },
-                    onOpenPlaylist = { calls.playlist += it },
-                    onBrowsePlaylist = { calls.browsed += it },
-                    autoPlay = autoPlay,
-                    viewModel = detailVm,
-                    continueVm = continueVm,
-                )
-            }
-        }
-        return calls
+    private fun showDetail(autoPlay: Boolean = false): MutableList<String> {
+        val opened = mutableListOf<String>()
+        compose.setContent { ServerDetailScreen(onOpenPage = { opened += it }, autoPlay = autoPlay, viewModel = detailVm) }
+        return opened
     }
 
     @Test
-    fun `a part-watched movie resumes, starts over, plays from the playlist and leaves Continue Watching`() {
-        val movie = serverItem("9", title = "Heat", offset = 30 * 60_000L, duration = 170 * 60_000L).copy(summary = "A heist.")
-        detail.value = ServerDetailState(movie, poster = ServerPoster("http://srv/t/9", emptyMap()), loading = false, playlistRoute = "movie_detail/uuid")
-        rowKeys.value = setOf("9")
-        val calls = showDetail()
-        text("Heat").assertExists()
-        compose.onAllNodesWithText("170 min", substring = true, useUnmergedTree = true).onFirst().assertExists()
-        text(SourceBadge.BOTH).assertExists()
-        text("Resume from Plex").performClick()
-        text("Play from Playlist").performClick()
-        text("Start Over").performClick()
-        text("Remove from Continue Watching").performClick()
-        assertEquals(listOf("9"), calls.played)
-        assertEquals(listOf("9"), calls.fromStart)
-        assertEquals(listOf("movie_detail/uuid"), calls.playlist)
-        verify { continueVm.hideRating("9") }
-    }
-
-    @Test
-    fun `a new movie only plays from Plex`() {
-        detail.value = ServerDetailState(serverItem("9", title = "Heat"), loading = false)
-        val calls = showDetail()
-        text("Play from Plex").performClick()
-        text(SourceBadge.SERVER).assertExists()
-        assertEquals(listOf("9"), calls.played)
-    }
-
-    @Test
-    fun `a show plays its next episode, lists every episode and opens the playlist's episodes`() {
-        val show = serverItem("5", ServerItemType.SHOW, title = "Lost", part = null)
-        val episodes = listOf(
-            serverItem("51", ServerItemType.EPISODE, title = "Pilot").copy(season = 1, episode = 1, viewCount = 1),
-            serverItem("52", ServerItemType.EPISODE, title = "Tabula Rasa").copy(season = 1, episode = 2, viewOffsetMs = 60_000, lastViewedAt = 5),
-            serverItem("53", ServerItemType.EPISODE, title = "Walkabout").copy(season = 1, episode = 3),
-        )
-        detail.value = ServerDetailState(show, episodes, loading = false, playlistRoute = "series_detail/77")
-        val calls = showDetail()
-        text("Resume S1 E2 from Plex").performClick()
-        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("S1 E3  Walkabout"))
-        text("S1 E3  Walkabout").performClick()
-        text(PlayLabels.PLAYLIST_EPISODES).performClick()
-        text("Start Over").performClick()
-        assertEquals(listOf("52", "53"), calls.played)
-        assertEquals(listOf("52"), calls.fromStart)
-        assertEquals(listOf("series_detail/77"), calls.browsed)
-    }
-
-    @Test
-    fun `opened to play, a show starts its next episode by itself once`() {
-        val show = serverItem("5", ServerItemType.SHOW, title = "Lost", part = null)
-        detail.value = ServerDetailState(show, listOf(serverItem("51", ServerItemType.EPISODE).copy(season = 1, episode = 1)), loading = false)
-        val calls = showDetail(autoPlay = true)
+    fun `a title read opens its shared page once`() {
+        detail.value = ServerDetailState(loading = false, page = "series_detail/-5")
+        val opened = showDetail()
         compose.waitForIdle()
-        assertEquals(listOf("51"), calls.played)
+        assertEquals(listOf("series_detail/-5"), opened)
     }
 
     @Test
-    fun `an unreadable page shows the reason and nothing else`() {
+    fun `opened to play, the shared page is asked to play`() {
+        detail.value = ServerDetailState(loading = false, page = "series_detail/-5")
+        val opened = showDetail(autoPlay = true)
+        compose.waitForIdle()
+        assertEquals(listOf("series_detail/-5?play=true"), opened)
+    }
+
+    @Test
+    fun `an unreadable title shows the reason and a Retry`() {
         detail.value = ServerDetailState(loading = false, error = "Your Plex server cannot be reached right now.")
-        showDetail()
+        val opened = showDetail()
         text("Your Plex server cannot be reached right now.").assertExists()
-    }
-
-    @Test
-    @Config(qualifiers = "+television")
-    fun `on a TV the page draws the TV header`() {
-        detail.value = ServerDetailState(serverItem("9", title = "Heat"), loading = false, playlistRoute = "movie_detail/uuid")
-        showDetail()
-        text("Heat").assertExists()
+        text("Retry").performClick()
+        verify { detailVm.load() }
+        assertTrue(opened.isEmpty())
     }
 
     @Test

@@ -183,87 +183,51 @@ class ServerLibraryViewModelsTest {
         assertEquals(listOf("fresh"), vm.state.value.items.map { it.ratingKey })
     }
 
-    // Detail
+    // Detail: hands over to the shared title page
 
     private fun detail(key: String) = ServerDetailViewModel(repository, library, SavedStateHandle(mapOf(ServerRoutes.KEY to key)))
 
     @Test
-    fun `a movie's page has its poster and the playlist's copy, looked up again when the match changes`() = runTest(main.dispatcher) {
-        val movie = serverItem("9", tmdb = "949", title = "Heat")
-        coEvery { session.item("9") } returns movie
-        coEvery { library.playlistCopyOfServer("m", "9", "949", "Heat", 2001) } returns "uuid-1"
+    fun `a movie opens the movie page every movie has, without reading anything more`() = runTest(main.dispatcher) {
+        coEvery { session.item("9") } returns serverItem("9", tmdb = "949", title = "Heat")
         val vm = detail("9")
         advanceUntilIdle()
-        val s = vm.state.value
-        assertEquals(movie, s.item)
-        assertTrue(s.episodes.isEmpty())
-        assertEquals("http://srv/t/9?w=240", s.poster?.url)
-        assertFalse(s.loading)
-        assertEquals("movie_detail/uuid-1", s.playlistRoute)
+        assertEquals(ServerDetailState(loading = false, page = "movie_detail/plex%3A9"), vm.state.value)
         coVerify(exactly = 0) { session.episodes(any()) }
-
-        coEvery { library.playlistCopyOfServer(any(), any(), any(), any(), any()) } returns null
-        revision.value = 1
-        advanceUntilIdle()
-        assertNull(vm.state.value.playlistRoute)
     }
 
     @Test
-    fun `retrying the episodes while the server is away offers Retry again, and asks the server anew`() = runTest(main.dispatcher) {
-        coEvery { session.item("5") } returns serverItem("5", ServerItemType.SHOW, part = null, thumb = null)
-        coEvery { session.episodes("5") } returns null
+    fun `a show opens the show page every show has, by its series id`() = runTest(main.dispatcher) {
+        coEvery { session.item("5") } returns serverItem("5", ServerItemType.SHOW, part = null)
+        coEvery { library.seriesIdOf("5") } returns -5
         val vm = detail("5")
         advanceUntilIdle()
-        assertTrue(vm.state.value.episodesFailed)
-        MediaTesting.stubSessions(repository) { null }
+        assertEquals("series_detail/-5", vm.state.value.page)
+        coVerify(exactly = 0) { session.episodes(any()) }
+    }
+
+    @Test
+    fun `an episode opens its show's page`() = runTest(main.dispatcher) {
+        coEvery { session.item("51") } returns serverItem("51", ServerItemType.EPISODE).copy(showKey = "5")
+        coEvery { library.seriesIdOf("5") } returns -5
+        val vm = detail("51")
+        advanceUntilIdle()
+        assertEquals("series_detail/-5", vm.state.value.page)
+    }
+
+    @Test
+    fun `a show with no series id yet says so, and Retry asks the server anew`() = runTest(main.dispatcher) {
+        coEvery { session.item("5") } returns serverItem("5", ServerItemType.SHOW, part = null)
+        coEvery { library.seriesIdOf("5") } returns null
+        val vm = detail("5")
+        advanceUntilIdle()
+        assertEquals("This title could not be opened right now.", vm.state.value.error)
+        assertNull(vm.state.value.page)
+        coEvery { library.seriesIdOf("5") } returns -5
         vm.load()
         advanceUntilIdle()
-        assertFalse("no endless spinner", vm.state.value.loading)
-        assertTrue(vm.state.value.episodesFailed)
+        assertEquals("series_detail/-5", vm.state.value.page)
         coVerify { repository.sessionFor("5", true) }
-        MediaTesting.stubSessions(repository) { session }
-        coEvery { session.episodes("5") } returns listOf(serverItem("51", ServerItemType.EPISODE))
-        vm.load()
-        advanceUntilIdle()
-        assertEquals(1, vm.state.value.episodes.size)
-        assertFalse(vm.state.value.episodesFailed)
-    }
-
-    @Test
-    fun `opening a page reads it once, coming back to it reads it again`() = runTest(main.dispatcher) {
-        coEvery { session.item("9") } returns serverItem("9")
-        val vm = detail("9")
-        advanceUntilIdle()
-        vm.shownAgain()
-        advanceUntilIdle()
-        coVerify(exactly = 1) { session.item("9") }
-        vm.shownAgain()
-        advanceUntilIdle()
-        coVerify(exactly = 2) { session.item("9") }
-    }
-
-    @Test
-    fun `a show's page lists its episodes and finds the playlist series`() = runTest(main.dispatcher) {
-        val show = serverItem("5", ServerItemType.SHOW, part = null, thumb = null)
-        val episodes = listOf(serverItem("51", ServerItemType.EPISODE), serverItem("52", ServerItemType.EPISODE))
-        coEvery { session.item("5") } returns show
-        coEvery { session.episodes("5") } returns episodes
-        coEvery { library.playlistCopyOfServer("s", "5", null, any(), any()) } returns "321"
-        val vm = detail("5")
-        advanceUntilIdle()
-        assertEquals(episodes, vm.state.value.episodes)
-        assertNull(vm.state.value.poster)
-        assertEquals("series_detail/321", vm.state.value.playlistRoute)
-    }
-
-    @Test
-    fun `a show whose episodes cannot be read still opens`() = runTest(main.dispatcher) {
-        coEvery { session.item("5") } returns serverItem("5", ServerItemType.SHOW)
-        coEvery { session.episodes("5") } returns null
-        val vm = detail("5")
-        advanceUntilIdle()
-        assertTrue(vm.state.value.episodes.isEmpty())
-        assertNull(vm.state.value.error)
     }
 
     @Test

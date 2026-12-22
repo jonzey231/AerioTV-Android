@@ -97,6 +97,7 @@ class OnDemandViewModel @Inject constructor(
     private val mediaServerLibrary: com.aeriotv.android.core.media.MediaServerLibrary,
     private val keyRecheck: com.aeriotv.android.core.network.DispatcharrKeyRecheck,
     private val profileManager: com.aeriotv.android.core.profiles.ProfileManager,
+    private val serverTitles: com.aeriotv.android.core.media.ServerTitleSource,
 ) : ViewModel() {
 
     data class UiState(
@@ -179,6 +180,10 @@ class OnDemandViewModel @Inject constructor(
         val episodesBySeries: Map<Int, List<DispatcharrVODEpisode>> = emptyMap(),
         val episodesLoadingFor: Set<Int> = emptySet(),
         val episodesErrorFor: Map<Int, String> = emptyMap(),
+        /** A media server show's progress, as the server gave it with its episodes (see ServerTitleSource). */
+        val serverEpisodeProgress: Map<Int, List<com.aeriotv.android.core.data.db.entity.WatchProgressEntity>> = emptyMap(),
+        /** A media server movie's position, as its server gave it; a null value: never played. */
+        val serverMovieProgress: Map<String, com.aeriotv.android.core.data.db.entity.WatchProgressEntity?> = emptyMap(),
         // Provider-info cache. Movie + series detail pages call into this for
         // backdrop / cast / director / country / trailer enrichment. Keyed by
         // Dispatcharr's int `id` (NOT uuid), matches the URL shape of
@@ -2693,6 +2698,11 @@ class OnDemandViewModel @Inject constructor(
      * uuid. [titleHint] comes from the watch-progress row or the Watchlist.
      */
     fun resolveMovie(uuid: String, titleHint: String?) {
+        // A movie only a media server has opens the same page, read from its server.
+        if (com.aeriotv.android.core.media.ServerKeys.movieRatingKey(uuid) != null) {
+            loadServerMovie(uuid)
+            return
+        }
         if (movieByUuid(uuid) != null) return
         val key = "m:$uuid"
         if (key in _state.value.resolvingKeys) return
@@ -2759,12 +2769,23 @@ class OnDemandViewModel @Inject constructor(
 
     /** Series counterpart of [resolveMovie]; the series endpoint is keyed by id. */
     fun resolveSeries(id: Int) {
+        if (com.aeriotv.android.core.media.ServerKeys.isServerSeries(id)) dropServerShowsIfOwnerMoved()
         if (seriesById(id) != null) return
         val key = "s:$id"
         if (key in _state.value.resolvingKeys) return
         _state.update { it.copy(resolvingKeys = it.resolvingKeys + key) }
         viewModelScope.launch {
             try {
+                // A show only a media server has opens the same page, read from its server.
+                if (com.aeriotv.android.core.media.ServerKeys.isServerSeries(id)) {
+                    val owner = serverOwner
+                    val hit = com.aeriotv.android.core.media.runCatchingUnlessCancelled { serverTitles.series(id) }
+                        .onFailure { warnUnlessCancelled("resolveSeries server $id failed", it) }.getOrNull()
+                    if (hit != null && owner == com.aeriotv.android.core.media.MediaScope.ownerNow()) {
+                        _state.update { it.copy(resolvedSeries = it.resolvedSeries + (id to hit)) }
+                    }
+                    return@launch
+                }
                 seriesCatalogKey.value?.let { k -> catalogStore.series(k, id) }?.let { stored ->
                     _state.update { it.copy(catalogSeries = (it.catalogSeries + (id to stored)).newest(CATALOG_LOOKUP_CACHE)) }
                     return@launch
@@ -3107,6 +3128,8 @@ class OnDemandViewModel @Inject constructor(
      * the first time the detail page opens.
      */
     fun loadMovieProviderInfo(movieId: Int) {
+        // A media server movie (negative id) has no playlist details to read.
+        if (com.aeriotv.android.core.media.ServerTitleSource.isServerMovieNumber(movieId)) return
         val current = _state.value
         if (current.movieProviderInfo.containsKey(movieId) ||
             current.movieProviderInfoLoading.contains(movieId)) return
@@ -3176,6 +3199,7 @@ class OnDemandViewModel @Inject constructor(
      * label fields only in logs, never the raw payload).
      */
     fun loadMovieProviders(movieId: Int) {
+        if (com.aeriotv.android.core.media.ServerTitleSource.isServerMovieNumber(movieId)) return
         val current = _state.value
         if (current.movieProviders.containsKey(movieId) ||
             current.movieProvidersLoading.contains(movieId)) return
@@ -3305,6 +3329,8 @@ class OnDemandViewModel @Inject constructor(
 
     /** Series equivalent of [loadMovieProviders]. */
     fun loadSeriesProviders(seriesId: Int) {
+        // A media server show has no playlist versions to pick from.
+        if (com.aeriotv.android.core.media.ServerKeys.isServerSeries(seriesId)) return
         val current = _state.value
         if (current.seriesProviders.containsKey(seriesId) ||
             current.seriesProvidersLoading.contains(seriesId)) return
@@ -3456,7 +3482,128 @@ class OnDemandViewModel @Inject constructor(
     }
 
     /** Lazy-load (idempotent within session) episodes for a series. */
+    // ------------------------------------------------------------------ media server shows
+
+    /** The account the server shows held below were read for ([com.aeriotv.android.core.media.MediaScope.ownerNow]). */
+    private var serverOwner: String? = null
+    private val serverEpisodeLoads = HashMap<Int, kotlinx.coroutines.Job>()
+
+    /** A profile switch, sign-in or sign-out drops every server show read for the last account. */
+    private fun dropServerShowsIfOwnerMoved() {
+        val owner = com.aeriotv.android.core.media.MediaScope.ownerNow()
+        if (serverOwner == owner) return
+        serverOwner = owner
+        serverEpisodeLoads.values.forEach { it.cancel() }
+        serverEpisodeLoads.clear()
+        val server = { id: Int -> com.aeriotv.android.core.media.ServerKeys.isServerSeries(id) }
+        _state.update { st ->
+            st.copy(
+                resolvedSeries = st.resolvedSeries.filterKeys { !server(it) },
+                resolvedMovies = st.resolvedMovies.filterKeys { com.aeriotv.android.core.media.ServerKeys.movieRatingKey(it) == null },
+                serverMovieProgress = emptyMap(),
+                episodesBySeries = st.episodesBySeries.filterKeys { !server(it) },
+                episodesLoadingFor = st.episodesLoadingFor.filterNot(server).toSet(),
+                episodesErrorFor = st.episodesErrorFor.filterKeys { !server(it) },
+                serverEpisodeProgress = emptyMap(),
+            )
+        }
+    }
+
+    /**
+     * A media server show's episodes and the server's positions in them, read each time its page
+     * opens or comes back ([afterMs]: the player reports where it stopped as it closes, and the
+     * server has to have that first). What is shown stays until the new answer is in, and stays if
+     * there is none.
+     */
+    fun loadServerEpisodes(seriesId: Int, afterMs: Long = 0L) {
+        dropServerShowsIfOwnerMoved()
+        if (serverEpisodeLoads[seriesId]?.isActive == true) return
+        val owner = serverOwner
+        serverEpisodeLoads[seriesId] = viewModelScope.launch {
+            if (afterMs > 0) kotlinx.coroutines.delay(afterMs)
+            if (!_state.value.episodesBySeries.containsKey(seriesId)) {
+                _state.update { it.copy(episodesLoadingFor = it.episodesLoadingFor + seriesId, episodesErrorFor = it.episodesErrorFor - seriesId) }
+            }
+            val read = com.aeriotv.android.core.media.runCatchingUnlessCancelled { serverTitles.episodes(seriesId) }
+                .onFailure { warnUnlessCancelled("server episodes $seriesId failed", it) }.getOrNull()
+            if (owner != com.aeriotv.android.core.media.MediaScope.ownerNow()) {
+                _state.update { it.copy(episodesLoadingFor = it.episodesLoadingFor - seriesId) }
+                return@launch
+            }
+            _state.update { st ->
+                when {
+                    read != null -> st.copy(
+                        episodesBySeries = st.episodesBySeries + (seriesId to read.episodes),
+                        serverEpisodeProgress = st.serverEpisodeProgress + (seriesId to read.progress),
+                        episodesLoadingFor = st.episodesLoadingFor - seriesId,
+                        episodesErrorFor = st.episodesErrorFor - seriesId,
+                    )
+                    st.episodesBySeries.containsKey(seriesId) -> st.copy(episodesLoadingFor = st.episodesLoadingFor - seriesId)
+                    else -> st.copy(
+                        episodesLoadingFor = st.episodesLoadingFor - seriesId,
+                        episodesErrorFor = st.episodesErrorFor + (seriesId to SERVER_EPISODES_FAILED),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * A movie only a media server has, and the server's position in it: read each time its page
+     * opens or comes back ([afterMs], as for [loadServerEpisodes]). What is shown stays if the server
+     * does not answer.
+     */
+    fun loadServerMovie(uuid: String, afterMs: Long = 0L) {
+        if (com.aeriotv.android.core.media.ServerKeys.movieRatingKey(uuid) == null) return
+        dropServerShowsIfOwnerMoved()
+        if (serverMovieLoads[uuid]?.isActive == true) return
+        val owner = serverOwner
+        val key = "m:$uuid"
+        serverMovieLoads[uuid] = viewModelScope.launch {
+            if (afterMs > 0) kotlinx.coroutines.delay(afterMs)
+            val first = movieByUuid(uuid) == null
+            if (first) _state.update { it.copy(resolvingKeys = it.resolvingKeys + key) }
+            try {
+                val read = com.aeriotv.android.core.media.runCatchingUnlessCancelled { serverTitles.movie(uuid) }
+                    .onFailure { warnUnlessCancelled("server movie failed", it) }.getOrNull()
+                if (read != null && owner == com.aeriotv.android.core.media.MediaScope.ownerNow()) {
+                    _state.update {
+                        it.copy(
+                            resolvedMovies = it.resolvedMovies + (uuid to read.movie),
+                            serverMovieProgress = it.serverMovieProgress + (uuid to read.progress),
+                        )
+                    }
+                }
+            } finally {
+                if (first) _state.update { it.copy(resolvingKeys = it.resolvingKeys - key) }
+            }
+        }
+    }
+
+    private val serverMovieLoads = HashMap<String, kotlinx.coroutines.Job>()
+
+    /**
+     * Episodes of a media server show just marked watched or unwatched on its page: drawn that way
+     * at once, as the server is told (MediaServerWatch). Nothing is written to this device.
+     */
+    fun serverEpisodesMarked(seriesId: Int, videoIds: Collection<String>, watched: Boolean) {
+        if (!com.aeriotv.android.core.media.ServerKeys.isServerSeries(seriesId) || videoIds.isEmpty()) return
+        val ids = videoIds.toHashSet()
+        val now = System.currentTimeMillis()
+        _state.update { st ->
+            val kept = st.serverEpisodeProgress[seriesId].orEmpty().filterNot { it.videoId in ids }
+            val added = if (!watched) emptyList() else st.episodesBySeries[seriesId].orEmpty()
+                .filter { it.uuid in ids }
+                .map { com.aeriotv.android.core.media.ServerTitleSource.watchedRow(seriesId, it, now) }
+            st.copy(serverEpisodeProgress = st.serverEpisodeProgress + (seriesId to kept + added))
+        }
+    }
+
     fun loadEpisodes(seriesId: Int) {
+        if (com.aeriotv.android.core.media.ServerKeys.isServerSeries(seriesId)) {
+            loadServerEpisodes(seriesId)
+            return
+        }
         val current = _state.value
         if (current.episodesBySeries.containsKey(seriesId) ||
             current.episodesLoadingFor.contains(seriesId)) {
@@ -4038,6 +4185,8 @@ class OnDemandViewModel @Inject constructor(
          *  for minutes, which starved the tabs' rendering. */
         private const val WALK_PACE_MS = 250L
         const val TAG = "OnDemandViewModel"
+        /** The page's message when a media server show's episodes could not be read. */
+        const val SERVER_EPISODES_FAILED = "The episodes could not be read right now."
         const val XC_MOVIE_PREFIX = "xc-movie-"
         const val XC_EP_PREFIX = "xc-ep-"
 

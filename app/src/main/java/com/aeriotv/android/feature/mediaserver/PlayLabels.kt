@@ -17,6 +17,9 @@ object PlayLabels {
 
     fun playlist(plain: String): String = "$plain from Playlist"
 
+    /** [plain] ("Resume S2 E4") from the server [name]: a show only a server has. */
+    fun fromServer(plain: String, name: String): String = "$plain from $name"
+
     fun server(resuming: Boolean, name: String = nameOf(null)): String = if (resuming) "Resume from $name" else "Play from $name"
 
     /** A show's button on the server's side names the episode, as the playlist's does. */

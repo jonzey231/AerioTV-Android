@@ -215,14 +215,17 @@ class MediaServerWatch internal constructor(
     }
 
     /**
-     * "Mark Season as Watched" or "Mark Season as Unwatched" on a playlist show the servers also have.
+     * "Mark Season as Watched" or "Mark Season as Unwatched" on a playlist show the servers also have,
+     * or on a show only a server has ([seriesId] its negative id, see [ServerKeys.seriesRatingKey]).
      * [refs] are the episodes the playlist lists: a server's season can hold others, so those are
      * marked one by one. Each server's episodes are read once, and only the ones it has differently are sent.
      */
     fun seasonMarked(seriesId: String, refs: List<EpisodeRef>, watched: Boolean) {
         if (refs.isEmpty() || !library.connected || !reportsForProfile()) return
+        // A show only a server has is its own copy: marked whatever the playlist setting says.
+        val ownShow = seriesId.toIntOrNull()?.let(ServerKeys::seriesRatingKey)
         scope.launch {
-            if (!repository.store.reportsPlaylistWatch()) return@launch
+            if (ownShow == null && !repository.store.reportsPlaylistWatch()) return@launch
             marking.withLock {
                 val ids = refs.mapTo(HashSet()) { it.videoId }
                 // Read when the show was opened: what to mark on a server that does not answer now.
@@ -231,7 +234,7 @@ class MediaServerWatch internal constructor(
                 ids.forEach { targets.remove(it); unknown.remove(it) }
                 // A server's own "watched" still stands when that is what was asked for.
                 _marks.update { all -> all.filterNot { (id, mark) -> id in ids && !(watched && mark.watched) } }
-                val shows = library.ratingKeysFor("s", seriesId)
+                val shows = listOfNotNull(ownShow) + library.ratingKeysFor("s", seriesId)
                 val answers = shows.associate { ServerRef.tagOf(it) to repository.sessionFor(it)?.episodes(it) }
                 (answers.keys + read.keys).forEach { tag ->
                     val now = answers[tag]?.groupBy { it.season to it.episode }

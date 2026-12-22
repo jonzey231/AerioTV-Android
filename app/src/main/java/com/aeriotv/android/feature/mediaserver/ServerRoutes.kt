@@ -48,10 +48,10 @@ object ServerRoutes {
         ) { entry ->
             ServerDetailScreen(
                 autoPlay = entry.arguments?.getBoolean("play") == true,
-                onBrowsePlaylist = { navController.navigate(it) },
-                onPlay = { navController.navigate(play(it.ratingKey)) },
-                onPlayFromStart = { navController.navigate(playFromStart(it.ratingKey)) },
-                onOpenPlaylist = { navController.navigate(com.aeriotv.android.Routes.playing(it)) },
+                // In its place, so Back goes where it would have gone from here.
+                onOpenPage = { page ->
+                    navController.navigate(page) { popUpTo(entry.destination.id) { inclusive = true } }
+                },
             )
         }
         graph.composable(

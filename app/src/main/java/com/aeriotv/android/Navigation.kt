@@ -141,14 +141,10 @@ object Routes {
     // LEAVE the WatchProgress row alone, so Continue Watching survives.
     fun vodPlayer(movieUuid: String, fromStart: Boolean = false) =
         "vod_player/${Uri.encode(movieUuid)}?fromStart=$fromStart"
-    fun movieDetail(movieUuid: String) =
-        com.aeriotv.android.core.media.ServerKeys.movieRatingKey(movieUuid)
-            ?.let { com.aeriotv.android.feature.mediaserver.ServerRoutes.item(it) }
-            ?: "movie_detail/${Uri.encode(movieUuid)}"
-    fun seriesDetail(seriesId: Int) =
-        com.aeriotv.android.core.media.ServerKeys.seriesRatingKey(seriesId)
-            ?.let { com.aeriotv.android.feature.mediaserver.ServerRoutes.item(it) }
-            ?: "series_detail/$seriesId"
+    // Every movie has one page, a movie only a media server has included ("plex:<key>" and the like).
+    fun movieDetail(movieUuid: String) = "movie_detail/${Uri.encode(movieUuid)}"
+    // Every show has one page, a show only a media server has included (its id is negative).
+    fun seriesDetail(seriesId: Int) = "series_detail/$seriesId"
     fun vodEpisodePlayer(episodeUuid: String, fromStart: Boolean = false) =
         "vod_episode_player/${Uri.encode(episodeUuid)}?fromStart=$fromStart"
     fun recordingPlayer(
@@ -1999,7 +1995,14 @@ fun AerioTVNavHost(
                     // Beginning" and rides the existing route arg; the
                     // Continue Watching row is left intact.
                     onEpisodeClick = { episode, fromStart ->
-                        if (companionTvName != null) {
+                        // An episode of a show only a media server has plays from that server.
+                        val serverKey = com.aeriotv.android.core.media.ServerKeys.videoRatingKey(episode.uuid)
+                        if (serverKey != null) {
+                            navController.navigate(
+                                if (fromStart) com.aeriotv.android.feature.mediaserver.ServerRoutes.playFromStart(serverKey)
+                                else com.aeriotv.android.feature.mediaserver.ServerRoutes.play(serverKey),
+                            )
+                        } else if (companionTvName != null) {
                             companionRemoteNav.playVod(episode.uuid, isEpisode = true, title = episode.title)
                             toastPlayingOnTv()
                         } else {
@@ -2030,8 +2033,15 @@ fun AerioTVNavHost(
                 }
                 val onDemandVm: OnDemandViewModel = hiltViewModel(mainEntry)
                 val movieUuid = Uri.decode(entry.arguments?.getString("movieUuid").orEmpty())
+                // A movie only a media server has plays from that server.
+                val serverKey = com.aeriotv.android.core.media.ServerKeys.movieRatingKey(movieUuid)
                 val play: (Boolean) -> Unit = { fromStart ->
-                    if (companionTvName != null) {
+                    if (serverKey != null) {
+                        navController.navigate(
+                            if (fromStart) com.aeriotv.android.feature.mediaserver.ServerRoutes.playFromStart(serverKey)
+                            else com.aeriotv.android.feature.mediaserver.ServerRoutes.play(serverKey),
+                        )
+                    } else if (companionTvName != null) {
                         companionRemoteNav.playVod(movieUuid, isEpisode = false)
                         toastPlayingOnTv()
                     } else {

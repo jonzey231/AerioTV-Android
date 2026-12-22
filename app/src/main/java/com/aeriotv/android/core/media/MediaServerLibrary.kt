@@ -315,6 +315,15 @@ class MediaServerLibrary internal constructor(
         onePerServer(dao.linkedRatingKeys(key, kind, itemKey))
     }
 
+    /**
+     * The series id a server show is opened by: its own form for a Plex show, else an id from
+     * [ServerAliases], given now (and stored) if it has none yet. Null only if that store fails.
+     */
+    suspend fun seriesIdOf(ratingKey: String): Int? = ServerKeys.seriesId(ratingKey) ?: withContext(Dispatchers.IO) {
+        runCatchingUnlessCancelled { ServerAliases.register(dao, listOf(ratingKey)) }
+        ServerKeys.seriesId(ratingKey)
+    }
+
     /** The first server copy of a playlist title in [ServerRef.order], or null. */
     suspend fun ratingKeyFor(kind: String, itemKey: String): String? = ratingKeysFor(kind, itemKey).firstOrNull()
 

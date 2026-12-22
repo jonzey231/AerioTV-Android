@@ -126,17 +126,16 @@ class ServerBrowseViewModel @Inject constructor(
 }
 
 data class ServerDetailState(
-    val item: ServerItem? = null,
-    val episodes: List<ServerItem> = emptyList(),
-    val poster: ServerPoster? = null,
     val loading: Boolean = true,
     val error: String? = null,
-    /** The playlist's page for the same title, when it has one. */
-    val playlistRoute: String? = null,
-    /** The show opened, but its episodes could not be read. That is not a show without any. */
-    val episodesFailed: Boolean = false,
+    /** The title's page (see [ServerDetailViewModel]), once the title is read. */
+    val page: String? = null,
 )
 
+/**
+ * Reads which title a server key names and gives its page: every movie and show has one, the same for
+ * a playlist title and a server's (an episode opens its show's).
+ */
 @HiltViewModel
 class ServerDetailViewModel @Inject constructor(
     private val repository: MediaServerRepository,
@@ -148,8 +147,6 @@ class ServerDetailViewModel @Inject constructor(
     val state = _state.asStateFlow()
 
     private var loading: Job? = null
-    private var matching: Job? = null
-    private var shown = false
 
     init {
         read()
@@ -157,61 +154,30 @@ class ServerDetailViewModel @Inject constructor(
 
     /** "Retry": reads the title again from its server, asking it even if it did not answer moments ago. */
     fun load() {
-        _state.update { it.copy(loading = true, error = null, episodesFailed = false) }
+        _state.value = ServerDetailState()
         read(reconnect = true)
     }
 
-    /**
-     * The page is on screen again, perhaps after watching: the positions and the next episode have
-     * moved. What is shown stays until the new answer is in, and stays if there is none.
-     */
-    fun shownAgain() {
-        // The first time is the page opening, which reads it anyway.
-        if (!shown) { shown = true; return }
-        if (loading?.isActive == true || _state.value.item == null) return
-        read(afterMs = REPORT_MS)
-    }
-
-    private fun read(afterMs: Long = 0L, reconnect: Boolean = false) {
+    private fun read(reconnect: Boolean = false) {
         loading?.cancel()
         loading = viewModelScope.launch {
-            // The player reports where it stopped as it closes; the server has to have that first.
-            if (afterMs > 0) delay(afterMs)
-            val session = repository.sessionFor(ratingKey, reconnect)
-            val item = session?.item(ratingKey)
-            if (session == null || item == null) {
-                _state.update {
-                    if (it.item == null) ServerDetailState(loading = false, error = UNREACHABLE)
-                    else it.copy(loading = false, episodesFailed = it.item.type == ServerItemType.SHOW && it.episodes.isEmpty())
-                }
-                return@launch
+            val item = repository.sessionFor(ratingKey, reconnect)?.item(ratingKey)
+            _state.value = when (val page = item?.let { pageOf(it) }) {
+                null -> ServerDetailState(loading = false, error = if (item == null) UNREACHABLE else NOT_OPENED)
+                else -> ServerDetailState(loading = false, page = page)
             }
-            val episodes = if (item.type == ServerItemType.SHOW) session.episodes(ratingKey) else emptyList()
-            _state.update {
-                ServerDetailState(
-                    item, episodes ?: it.episodes, session.poster(item), loading = false,
-                    playlistRoute = it.playlistRoute, episodesFailed = episodes == null && it.episodes.isEmpty(),
-                )
-            }
-            if (matching == null) matching = viewModelScope.launch { match(item) }
         }
     }
 
-    /** Looked for again whenever the playlist or the server is matched again. */
-    private suspend fun match(item: ServerItem) {
-        val movie = item.type == ServerItemType.MOVIE
-        library.revision.collect {
-            val copy = library.playlistCopyOfServer(
-                if (movie) VodCatalogStore.KIND_MOVIE else VodCatalogStore.KIND_SERIES,
-                ratingKey, item.tmdbId, item.title, item.year,
-            )
-            val route = PlaylistMarks.playlistRoute(movie, MediaServerLibrary.Copies(copy, emptyList()))
-            _state.update { it.copy(playlistRoute = route) }
-        }
+    /** The shared page of a movie or show (an episode opens its show's); null if a show's id could not be stored. */
+    private suspend fun pageOf(item: ServerItem): String? = when (item.type) {
+        ServerItemType.MOVIE -> com.aeriotv.android.Routes.movieDetail(com.aeriotv.android.core.media.ServerKeys.movieId(item.ratingKey))
+        ServerItemType.SHOW -> library.seriesIdOf(item.ratingKey)?.let(com.aeriotv.android.Routes::seriesDetail)
+        ServerItemType.EPISODE -> item.showKey?.let { library.seriesIdOf(it) }?.let(com.aeriotv.android.Routes::seriesDetail)
     }
 
     private companion object {
-        const val REPORT_MS = 1_500L
+        const val NOT_OPENED = "This title could not be opened right now."
     }
 }
 
