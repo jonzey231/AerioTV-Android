@@ -267,9 +267,9 @@ fun MainScaffold(
     // 2026-12-22): collecting the whole UiState recomposed the shell on
     // every guide batch, group change and search key.
     val scaffoldState = remember(viewModel) { ScaffoldPlaylistState.flow(viewModel.state) }
-        .collectAsStateWithLifecycle(initialValue = ScaffoldPlaylistState.of(viewModel.state.value))
+        .collectAsStateWithLifecycle(initialValue = remember(viewModel) { ScaffoldPlaylistState.of(viewModel.state.value) })
     val scaffoldGuide = remember(viewModel) { ScaffoldGuideRef.flow(viewModel.state) }
-        .collectAsStateWithLifecycle(initialValue = ScaffoldGuideRef.of(viewModel.state.value))
+        .collectAsStateWithLifecycle(initialValue = remember(viewModel) { ScaffoldGuideRef.of(viewModel.state.value) })
     val state = remember(scaffoldState, scaffoldGuide) { ScaffoldPlaylistView(scaffoldState, scaffoldGuide) }
     // Keep Recent Channels Live: app-bar indicator + dialog live HERE (not
     // in GuideScreen) so the TV circle is part of the nav bar's existing
@@ -3386,7 +3386,7 @@ private fun SettingsTabContent(
     // Only .playlist is read here; the narrow state keeps this tab (kept
     // alive off screen on TV) out of every guide batch and group change.
     val playlistState by remember(playlistVm) { ScaffoldPlaylistState.flow(playlistVm.state) }
-        .collectAsStateWithLifecycle(initialValue = ScaffoldPlaylistState.of(playlistVm.state.value))
+        .collectAsStateWithLifecycle(initialValue = remember(playlistVm) { ScaffoldPlaylistState.of(playlistVm.state.value) })
 
     // Screenshot deep link (aeriotv://settings/<page>). MainScaffold has already
     // selected the Settings tab, which is what composed us; translate the page
