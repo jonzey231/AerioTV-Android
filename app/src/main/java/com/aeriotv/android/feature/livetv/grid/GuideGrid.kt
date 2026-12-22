@@ -163,7 +163,11 @@ fun GuideGrid(
     val pxPerMs = hourWidthPx / 3_600_000f
     val textMeasurer = rememberTextMeasurer(cacheSize = 512)
     val context = androidx.compose.ui.platform.LocalContext.current
-    val logoCache = remember(context) { GuideLogoCache(context.applicationContext) }
+    // One cache for the process (perf 2026-12-22): a cache made here was
+    // thrown away each time the guide left for the player, so every logo on
+    // screen was fetched and drawn again on the way back. A logo that failed
+    // is asked for again on each entry, as it was when the cache was rebuilt.
+    val logoCache = remember(context) { GuideLogoCache.shared(context.applicationContext).also { it.forgetFailures() } }
     var gridFocused by remember { mutableStateOf(false) }
     var leftHoldLatched by remember { mutableStateOf(false) }
     var rightHoldLatched by remember { mutableStateOf(false) }
@@ -1529,14 +1533,35 @@ private fun GridRow(
 /**
  * Channel logos as bitmaps for the row draw pass. A miss enqueues a Coil
  * load; when it lands the snapshot map changes and the rows that read the
- * url redraw. Bounded by the number of distinct logo urls in the playlist.
+ * url redraw. Bounded by [GuideLogoBudget]: the most recently drawn logos
+ * stay, the rest are dropped and load again (from Coil's own caches) when
+ * their row comes back. One instance per process ([shared]), so the logos
+ * survive a trip to the player.
  */
 class GuideLogoCache(private val context: android.content.Context) {
     private val bitmaps = mutableStateMapOf<String, ImageBitmap?>()
     private val inFlight = HashSet<String>()
+    private val budget = GuideLogoBudget()
+    // Plain set beside the snapshot map, so [forgetFailures] can run in
+    // composition without reading (and subscribing its caller to) the map.
+    private val failed = HashSet<String>()
+
+    /** Keep [image] (null = the load failed) and drop whatever no longer fits. */
+    private fun store(url: String, image: ImageBitmap?, byteSize: Long) {
+        bitmaps[url] = image
+        if (image == null) failed.add(url) else failed.remove(url)
+        for (old in budget.record(url, byteSize)) { bitmaps.remove(old); failed.remove(old) }
+        inFlight.remove(url)
+    }
+
+    /** Forget the logos that failed to load, so the next draw asks again. */
+    fun forgetFailures() {
+        for (url in failed) { bitmaps.remove(url); budget.forget(url) }
+        failed.clear()
+    }
 
     fun bitmap(url: String): ImageBitmap? {
-        bitmaps[url]?.let { return it }
+        bitmaps[url]?.let { budget.touch(url); return it }
         if (bitmaps.containsKey(url) || !inFlight.add(url)) return null
         val request = ImageRequest.Builder(context)
             .data(url)
@@ -1556,14 +1581,21 @@ class GuideLogoCache(private val context: android.content.Context) {
                     // Sample the tile/floating verdict once, here, off the
                     // decoded bitmap: every surface reads the same answer.
                     com.aeriotv.android.core.ui.ArtworkTile.sample(url, bitmap)
-                    bitmaps[url] = bitmap.asImageBitmap()
-                    inFlight.remove(url)
+                    store(url, bitmap.asImageBitmap(), maxOf(bitmap.allocationByteCount.toLong(), bitmap.width * 4L * bitmap.height))
                 },
-                onError = { bitmaps[url] = null; inFlight.remove(url) },
+                onError = { store(url, null, 0L) },
             )
             .build()
         SingletonImageLoader.get(context).enqueue(request)
         return null
+    }
+
+    companion object {
+        @Volatile private var instance: GuideLogoCache? = null
+
+        /** The process-wide cache. [context] is the application context. */
+        fun shared(context: android.content.Context): GuideLogoCache =
+            instance ?: synchronized(this) { instance ?: GuideLogoCache(context).also { instance = it } }
     }
 }
 
