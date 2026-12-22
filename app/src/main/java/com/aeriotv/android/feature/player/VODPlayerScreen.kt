@@ -1276,6 +1276,8 @@ fun VODPlayerScreen(
                         // Always-on tune/stall/feed tracer (tag AerioTrace).
                         addAnalyticsListener(tracer.analyticsListener)
                         com.aeriotv.android.core.playback.VodHttpTrace.attach(this, httpTrace)
+                        // An adopted player still has its own from its first screen.
+                        if (!PhoneVodMini.isAdopted(this)) com.aeriotv.android.core.playback.VodSkipper.attach(this, stallGuard, ctx)
                         tracer.tracedPlayer = this
                         addListener(object : Player.Listener {
                             // The tracer's AnalyticsListener does not observe

@@ -35,6 +35,12 @@ class VodStallGuard(
     @Volatile private var failures = 0
     @Volatile private var lastWasSilence = false
 
+    /** The part of the file that keeps failing, if there is one. */
+    val deadSpot = VodDeadSpot { System.nanoTime() / 1_000_000 }
+
+    /** Under the player's HTTP source: a new server session for a dead spot. */
+    val sessions = VodSessionRenewal(deadSpot)
+
     internal fun timeoutMs(): Int =
         if (answered && failures < PATIENT_FROM_FAILURE) quickMs else patientMs
 

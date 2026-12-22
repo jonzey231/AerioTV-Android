@@ -95,7 +95,7 @@ object PlaybackHttp {
         val rest = safeHeaders(headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
         if (rest.isNotEmpty()) factory.setDefaultRequestProperties(rest)
         if (transferListener != null) factory.setTransferListener(transferListener)
-        return factory
+        return stallGuard?.sessions?.wrap(factory) ?: factory
     }
 
     /** GH #32 parity with the live holder: okhttp3 throws on header characters
