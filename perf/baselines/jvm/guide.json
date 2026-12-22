@@ -1,0 +1,13 @@
+{
+    "note": "Written by -PbenchRecord. CPU is in units of the calibration workload; alloc is bytes. See docs/Performance.md.",
+    "cases": {
+        "xmltv.all.75k": {
+            "cpu": 7.6151,
+            "alloc": 382268024
+        },
+        "xmltv.tenth.75k": {
+            "cpu": 5.0228,
+            "alloc": 159271832
+        }
+    }
+}

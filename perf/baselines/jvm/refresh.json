@@ -1,0 +1,13 @@
+{
+    "note": "Written by -PbenchRecord. CPU is in units of the calibration workload; alloc is bytes. See docs/Performance.md.",
+    "cases": {
+        "m3u.panel.18k": {
+            "cpu": 1.9246,
+            "alloc": 56412520
+        },
+        "m3u.panel.73k": {
+            "cpu": 6.9679,
+            "alloc": 225821176
+        }
+    }
+}

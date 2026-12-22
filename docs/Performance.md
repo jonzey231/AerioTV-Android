@@ -64,7 +64,10 @@ machine does not change the result. Each suite compares with `perf/baselines/jvm
   `AgentGuidanceTest`. Benchmarks cannot quietly disappear.
 - Build the inputs outside the timed block; time only the work.
 
-Suites: `MediaServerBenchmarkTest` (`media-server`: title matching, key parsing, library refresh).
+Suites: `MediaServerBenchmarkTest` (`media-server`: title matching, key parsing, library refresh),
+`GuideBenchmarkTest` (`guide`: reading an XMLTV guide, whole and for a tenth of its channels),
+`RefreshBenchmarkTest` (`refresh`: reading an M3U, at two sizes) and `LibraryBenchmarkTest` (`library`: the
+movie library's pages, search and an unchanged refresh, on a real database at two sizes).
 
 Memory held at once is a budget of its own, in every build: `ThreeServerMemoryTest` refreshes three
 servers of 20,000 movies and 2,000 shows each and limits what is held at the fullest moment; none of
