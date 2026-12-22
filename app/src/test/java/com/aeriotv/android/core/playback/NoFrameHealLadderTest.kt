@@ -1,6 +1,7 @@
 package com.aeriotv.android.core.playback
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,6 +25,11 @@ class NoFrameHealLadderTest {
         val steps = (0 until NoFrameHealLadder.SPENT).map { NoFrameHealLadder.next(it) }
         assertEquals(NoFrameHealLadder.Step.UNAVAILABLE, steps.last())
         assertTrue(NoFrameHealLadder.Step.DONE !in steps)
+    }
+
+    /** An automatic retry would run the whole ladder again every 20 s. */
+    @Test fun theCardWaitsForTheViewer() {
+        assertFalse(NoFrameHealLadder.CARD_AUTO_RETRIES)
     }
 
     /** The card names the decoder, in the copy every failure goes through. */

@@ -28,6 +28,18 @@ object NoFrameHealLadder {
         DONE,
     }
 
+    /**
+     * Whether the card this ladder raises counts down to an automatic retry.
+     * It does not. The auto retry is a new tune, a new tune starts this
+     * ladder over, and a device that cannot paint this stream fails the same
+     * way each time: tune, reload at 5 s, recreate at 10 s, card at 15 s,
+     * three opens of the channel and a player rebuild per lap, for as long
+     * as the viewer stays, with the audio starting and stopping. The other
+     * cards retry because their cause (server down, no network) can clear by
+     * itself; this one waits for Retry Now or a channel change.
+     */
+    const val CARD_AUTO_RETRIES = false
+
     /** Heals already spent on this tune when the ladder ended. */
     const val SPENT = 3
 

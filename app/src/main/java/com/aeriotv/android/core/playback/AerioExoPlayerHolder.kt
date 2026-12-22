@@ -5492,7 +5492,7 @@ class AerioExoPlayerHolder @Inject constructor(
                                 FailureCategory.DECODE_FAILED, null,
                                 "No video frame after reload and player recreate",
                             )
-                            markStreamUnavailable()
+                            markStreamUnavailable(autoRetry = NoFrameHealLadder.CARD_AUTO_RETRIES)
                         }
                         NoFrameHealLadder.Step.DONE -> Unit
                     }
@@ -6161,7 +6161,7 @@ class AerioExoPlayerHolder @Inject constructor(
      *  produced no bytes even after a reconnect. Flag it so the player UI shows
      *  "Channel unavailable" (instead of an endless black screen) and stop the
      *  dead connection. A fresh [playUrl] (channel flip / re-tap) clears it. */
-    private fun markStreamUnavailable() {
+    private fun markStreamUnavailable(autoRetry: Boolean = true) {
         // Preserve the replay URL BEFORE stop() nulls lastPlayUrl, so the
         // overlay's countdown + Retry can actually re-tune (and recover when
         // the server returns). Prefer whatever fresh URL a rebuild hook would
@@ -6207,7 +6207,7 @@ class AerioExoPlayerHolder @Inject constructor(
         // stop() cancels any pending retry (it is also the user's close), so
         // the countdown is armed after it. A failed retry attempt that re-arms
         // keeps its hold across the stop, so the hold spans the whole outage.
-        retryHoldThroughStop = !wasCatchup && !sessionPaused && retryAttemptInFlight
+        retryHoldThroughStop = !wasCatchup && !sessionPaused && autoRetry && retryAttemptInFlight
         try {
             stopPipeline()
         } finally {
@@ -6217,6 +6217,11 @@ class AerioExoPlayerHolder @Inject constructor(
         if (sessionPaused) {
             // The card's Retry Now and a media session Play still retry.
             Log.i(TAG, "[UNAVAILABLE] auto-retry not armed: playback was paused from the media session")
+            return
+        }
+        if (!autoRetry) {
+            // The card's Retry Now and a media session Play still retry.
+            Log.i(TAG, "[UNAVAILABLE] auto-retry not armed: the failure repeats on every tune ($reason)")
             return
         }
         armUnavailableRetry(reason)
