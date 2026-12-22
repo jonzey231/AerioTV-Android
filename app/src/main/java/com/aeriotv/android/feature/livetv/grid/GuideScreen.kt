@@ -781,8 +781,11 @@ fun GuideScreen(
     val bannerFocus = remember { FocusRequester() }
     val stagingPlayFocus = remember { FocusRequester() }
     var clockSelectTrigger by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val previewProgram: EPGProgramme? = if (previewMode) grid.focusedCell() else null
-    val previewChannel: M3UChannel? = if (previewMode && grid.focusRow in 0 until grid.rows.size) grid.rows.channel(grid.focusRow) else null
+    // Lambdas, not values (perf 2026-12-22): reading the focused cell here
+    // made every D-pad press recompose this whole screen in Channel Preview.
+    // The banner reads them in its own scope; the handlers read them on a press.
+    val previewProgram: () -> EPGProgramme? = { if (previewMode) grid.focusedCell() else null }
+    val previewChannel: () -> M3UChannel? = { if (previewMode && grid.focusRow in 0 until grid.rows.size) grid.rows.channel(grid.focusRow) else null }
     if (previewMode) {
         val pl = state.playlist
         com.aeriotv.android.feature.livetv.grid.ActivePlaylistBase.baseUrl = pl?.urlString
@@ -862,18 +865,26 @@ fun GuideScreen(
         ).exoWindowState().mode
     }
     val exoWindowMode by exoWindowModeFlow.collectAsStateWithLifecycle()
-    val traceGates: () -> String = {
+    // Two parts (perf 2026-12-22): the head is every gate and is what the
+    // change key below reads in composition; the tail carries the focused
+    // row and is read only when a line is logged. Building the whole string
+    // for the key read grid.focusRow here, so each Up or Down recomposed
+    // this whole screen.
+    val traceGateHead: () -> String = {
         "gates[tabActive=$tabActive gridHasFocus=$gridHasFocus" +
             " sidebarOpen=$groupSidebarOpen sidebarMode=$sidebarGroupMode layout=${if (sidebarShiftMode) "shift" else "overlay"}" +
             " gridFocusEnabled=${!(sidebarShiftMode && groupSidebarOpen && !gridHasFocus)}" +
             " manageGroups=$showManageGroups menu=${menuFor != null} info=${programInfoTarget != null} record=${recordTarget != null}" +
             " jump=$showJumpSheet collectionPicker=${collectionPickerFor != null} search=$searchActive" +
-            " mini=$miniActive exoWindow=$exoWindowMode clockTrigger=$clockSelectTrigger" +
+            " mini=$miniActive exoWindow=$exoWindowMode clockTrigger=$clockSelectTrigger"
+    }
+    val traceGates: () -> String = {
+        traceGateHead() +
             " rows=${rows.size} focusRow=${grid.focusRow} topNavHasFocus=${topNavHasFocus.value}" +
             " guideHasFocus=$guideHasFocus]"
     }
     if (isTv) {
-        val gateKey = traceGates().substringBefore(" rows=")
+        val gateKey = traceGateHead()
         LaunchedEffect(gateKey) { com.aeriotv.android.ui.tv.TvFocusTrace.guide("gates ${traceGates()}") }
     }
     LaunchedEffect(isTv, rows.isEmpty, tabActive) {
@@ -1454,8 +1465,9 @@ fun GuideScreen(
                 channel = previewChannel,
                 nowMs = nowMs,
                 onOpenInfo = {
-                    previewProgram?.let { cell ->
-                        programInfoTarget = cell.toInfoTarget(previewChannel?.name ?: "", previewChannel?.dispatcharrChannelId)
+                    previewProgram()?.let { cell ->
+                        val ch = previewChannel()
+                        programInfoTarget = cell.toInfoTarget(ch?.name ?: "", ch?.dispatcharrChannelId)
                     }
                 },
                 descriptionFocus = bannerFocus,
@@ -1666,7 +1678,7 @@ fun GuideScreen(
                     if (stagingUp) true else when {
                         // Channel Preview with no pill row: the banner's
                         // description is the next stop above the clock.
-                        previewMode && (favoritesOnly || sidebarGroupMode) && previewProgram?.description?.isNotBlank() == true ->
+                        previewMode && (favoritesOnly || sidebarGroupMode) && previewProgram()?.description?.isNotBlank() == true ->
                             runCatching { bannerFocus.requestFocus() }.getOrDefault(false)
                         favoritesOnly -> guideFocusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Up)
                         sidebarGroupMode -> false

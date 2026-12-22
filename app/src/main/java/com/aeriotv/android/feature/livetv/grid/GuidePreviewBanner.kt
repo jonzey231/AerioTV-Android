@@ -134,6 +134,39 @@ fun cachedPreviewArt(dispatcharrProgramId: Int?, title: String): String? {
     return previewArt[key]
 }
 
+/**
+ * The banner fed from the grid's focus (perf 2026-12-22). [program] and
+ * [channel] are read here, in this composable's own scope, so a D-pad move
+ * recomposes the banner and nothing above it. With the values read in
+ * GuideScreen every press recomposed the whole guide screen.
+ */
+@Composable
+fun GuidePreviewBanner(
+    program: () -> EPGProgramme?,
+    channel: () -> M3UChannel?,
+    nowMs: Long,
+    onOpenInfo: () -> Unit,
+    descriptionFocus: FocusRequester,
+    downTarget: FocusRequester?,
+    upTarget: FocusRequester?,
+    onDown: (() -> Boolean)? = null,
+    miniActive: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    GuidePreviewBanner(
+        program = program(),
+        channel = channel(),
+        nowMs = nowMs,
+        onOpenInfo = onOpenInfo,
+        descriptionFocus = descriptionFocus,
+        downTarget = downTarget,
+        upTarget = upTarget,
+        onDown = onDown,
+        miniActive = miniActive,
+        modifier = modifier,
+    )
+}
+
 @Composable
 fun GuidePreviewBanner(
     program: EPGProgramme?,
