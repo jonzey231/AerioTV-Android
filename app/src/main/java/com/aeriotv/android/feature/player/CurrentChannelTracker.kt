@@ -36,6 +36,21 @@ class CurrentChannelTracker(initialChannelId: String) {
         lastIndex = index
     }
 
+    /**
+     * A new list arrived: where is the viewer's channel in [items]?
+     *
+     * [previous] and [previousIndex] are the list the index was last seeded
+     * against and the index's value right now. A channel change writes the
+     * index at once, but [onResolved] only runs in the next composition; when
+     * the new list lands before that composition, this is the only place the
+     * change can still be seen, so it is taken in first. Without it the
+     * reseed went back to the channel the viewer had just left.
+     */
+    fun <T> reseed(previous: List<T>?, previousIndex: Int, items: List<T>, idOf: (T) -> String): Int {
+        previous?.getOrNull(previousIndex)?.let { onResolved(previousIndex, idOf(it)) }
+        return indexIn(items, idOf)
+    }
+
     /** Index of [channelId] in [items]; see [indexOf]. */
     fun <T> indexIn(items: List<T>, idOf: (T) -> String): Int =
         indexOf(items, channelId, lastIndex, idOf)
