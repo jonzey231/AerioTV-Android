@@ -7,8 +7,22 @@ description: Measure, budget and protect performance - request and query budgets
 Background and rules: `docs/Performance.md`. The build enforces everything here; this skill is how
 to work with it.
 
+## What to run when
+Run the cheapest check that can show the problem, and no more. Do not start a slow one "to be safe".
+
+| Check | Cost | Run it |
+|---|---|---|
+| Budgets, query plans, guidance | A minute or two | Every change to app code. Part of the unit tests |
+| Timing suites (`-Pbench`) | Several minutes | The change touches code a suite times: guide, M3U or library reading and refresh, title matching. Not for copy, layout, settings or CI |
+| Two branches compared (`perf/bench-compare.sh`) | About 10 minutes | A timing suite failed or the number is doubtful |
+| Device benchmarks | 10 minutes or more for each build | Only the cases below |
+
+One finished run at the end of the work is enough. Do not repeat it after each commit. If you skip a
+check, say which and why in the pull request.
+
 ## Before you change anything
-Run the checks once on the untouched code, so you have the "before" numbers:
+If the table says to time the change, run the checks once on the untouched code, so you have the
+"before" numbers:
 ```bash
 ./gradlew :app:testGithubDebugUnitTest --tests '*BudgetsTest' --tests '*QueryPlanTest' --tests '*AgentGuidanceTest'
 ./gradlew :app:testGithubDebugUnitTest --tests '*BenchmarkTest' -Pbench
@@ -28,9 +42,11 @@ Run the same commands. Then:
 - **Guidance failed**: a doc, rule, skill or agent names something that moved. Fix the guidance.
 
 ## Device benchmarks (what people feel)
-Run them for any change to start-up, a main screen, a list or grid, a title page or the player,
-on an emulator or a device (an Android TV emulator for TV work). Never on someone's own TV unless
-they say so.
+They are slow and noisy, so run them only when the change is meant to make something faster, or could
+plausibly make it slower in a way the checks above cannot see: work added at launch, a new layout or
+image path in the guide, a grid or a title page, or a change to how playback starts. Not for a fix
+that leaves those paths alone. Run only the benchmark that covers the change, on an emulator or a
+device (an Android TV emulator for TV work). Never on someone's own TV unless they say so.
 ```bash
 ./gradlew :benchmark:connectedGithubBenchmarkAndroidTest        # before your change: keep the JSON
 ./gradlew :benchmark:connectedGithubBenchmarkAndroidTest        # after

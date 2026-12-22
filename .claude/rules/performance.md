@@ -21,6 +21,6 @@ change from fighting the build.
   lists, grids or the player.
 - A new or changed query: read its plan diff under `perf/query-plans`. A new full scan of a large
   table needs an index.
-- Run the performance skill's checks before saying a change is done, and put the before and after
-  table in the PR.
+- The performance skill says which checks a change needs. Run those, once, before saying it is done,
+  and put the before and after table in the PR if you timed anything. Device benchmarks are optional.
 - Use the performance-reviewer agent on any diff touching a path above.

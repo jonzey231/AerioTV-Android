@@ -29,8 +29,10 @@ settle separately, as a question. Mark numbers you did not measure as estimates.
 ## Device benchmarks
 - A `PerfMarks` span renamed, moved or removed without the matching change in
   `AerioBenchmarks` (the names are a contract).
-- A change to start-up, a main tab, a grid or list, a title page or Play with no before/after
-  device benchmark table in the PR.
+- A change meant to speed up start-up, a main tab, a grid or list, a title page or Play, or one that
+  adds work there, with neither a before/after device benchmark table nor a reason for leaving it out
+  in the PR. Do not ask for one on any other change: they are slow, and optional. The performance
+  skill says when each check is worth running.
 - `perf/baselines/device` changed by hand, or raised without a stated reason.
 - Anything in app/src/benchmark that could reach a distributed build.
 
