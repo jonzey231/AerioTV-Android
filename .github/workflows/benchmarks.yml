@@ -1,0 +1,49 @@
+# Times this branch against another one on the same GitHub machine. Only runs when someone starts it
+# from the Actions tab, in this repository or in their own fork, and no pull request waits for it.
+# See docs/Performance.md, section 4.
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Branch or commit to time against
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  benchmarks:
+    name: Timing against another branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      # The build asks Gradle's plugin site for one plugin, which downloads a JDK where there is none, and
+      # that site refuses some of GitHub's machines for minutes. The JDK is installed above.
+      - name: Leave out the JDK downloader
+        run: sed -i '/foojay-resolver-convention/d' settings.gradle.kts
+      - name: Benchmarks
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          if git rev-parse --verify --quiet "origin/$BASE^{commit}" > /dev/null; then BASE="origin/$BASE"; fi
+          bash perf/bench-compare.sh "$BASE"
+      - name: Report
+        if: success() || failure()
+        run: cat build/reports/bench/*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: bench-reports
+          path: build/reports/bench
+          retention-days: 14

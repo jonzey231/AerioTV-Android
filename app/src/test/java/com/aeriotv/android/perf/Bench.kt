@@ -28,6 +28,10 @@ import java.lang.management.ManagementFactory
  *   its baseline in every one of up to [REPEATS] repeats, each with its own calibration beside it:
  *   a shared machine's speed drifts between the start of a run and the case, but a real slowdown
  *   is there every time.
+ * - Against another branch: `perf/bench-compare.sh <branch>` times both on this machine, one after
+ *   the other, and passes the branch's numbers in `-PbenchBase`. Time is then held to those, as
+ *   machines differ by more than the tolerance; memory is still held to the stored baseline, and so
+ *   is time at [DRIFT], so many small slowdowns cannot add up unseen.
  * - Record: `-PbenchRecord`. Writes the baseline, but keeps the lower of old and new for every case,
  *   so a baseline only ratchets down. Raising one needs `-PbenchAllowSlower` and a reason in the PR.
  * - A case in the baseline that no longer runs fails the suite, so a benchmark cannot quietly vanish.
@@ -38,6 +42,9 @@ object Bench {
     private val allowSlower: Boolean = System.getProperty("bench.allowSlower") != null
 
     const val TOLERANCE = 0.15
+
+    /** How far time may be over the stored baseline, whatever machine it was recorded on. */
+    private const val DRIFT = 0.5
     private const val WARMUPS = 2
     private const val RUNS = 7
     private const val REPEATS = 3
@@ -91,6 +98,9 @@ object Bench {
     /** Where baselines live: the repository root, passed in by Gradle. */
     private val root: File get() = File(System.getProperty("bench.root") ?: ".")
 
+    /** The other branch's numbers from this machine; null compares time with the stored baseline. */
+    private val branchDir: File? = System.getProperty("bench.base")?.let(::File)
+
     fun baselineFile(suite: String) = File(root, "perf/baselines/jvm/$suite.json")
 
     private data class Case(val name: String, val tolerance: Double, val block: () -> Unit)
@@ -119,17 +129,20 @@ object Bench {
         fun verify() {
             requireRun()
             val file = baselineFile(name)
-            val stored = if (file.exists()) Json.parseToJsonElement(file.readText()).jsonObject["cases"]?.jsonObject else null
+            val stored = read(file)
+            val branch = branchDir?.let { read(File(it, "$name.json")) }
             val results = LinkedHashMap<String, Pair<Double, Long>>()
             val failures = ArrayList<String>()
             val report = StringBuilder("### $name (calibration ${calibrationNs / 1000} us)\n\n")
+            if (branchDir != null) report.append("Time against the other branch, timed on this machine; memory against the stored baseline.\n\n")
             report.append("| case | time (units) | baseline | alloc KB | baseline KB | |\n|---|---:|---:|---:|---:|---|\n")
             for (c in cases) {
                 val first = measure(block = c.block)
                 var units = first.cpuNs.toDouble() / calibrationNs
                 var alloc = first.allocBytes
                 val base = stored?.get(c.name)?.jsonObject
-                var verdict = check(units, alloc, base, c.tolerance)
+                val other = branch?.get(c.name)?.jsonObject?.get("cpu")?.jsonPrimitive?.double
+                var verdict = check(units, alloc, base, other, c.tolerance)
                 var repeats = 0
                 while (verdict != null && base != null && !recording && repeats++ < REPEATS) {
                     // Calibrated again right beside it: the machine may be slower now than at the start.
@@ -137,12 +150,12 @@ object Bench {
                     val again = measure(block = c.block)
                     units = minOf(units, again.cpuNs.toDouble() / calibration)
                     alloc = minOf(alloc, again.allocBytes)
-                    verdict = check(units, alloc, base, c.tolerance)
+                    verdict = check(units, alloc, base, other, c.tolerance)
                 }
                 results[c.name] = units to alloc
-                val baseUnits = base?.get("cpu")?.jsonPrimitive?.double
+                val baseUnits = if (branchDir != null) other else base?.get("cpu")?.jsonPrimitive?.double
                 val baseAlloc = base?.get("alloc")?.jsonPrimitive?.long
-                report.append("| ${c.name} | ${"%.3f".format(units)} | ${baseUnits?.let { "%.3f".format(it) } ?: "none"} | ")
+                report.append("| ${c.name} | ${"%.3f".format(units)} | ${baseUnits?.let { "%.3f".format(it) } ?: if (branchDir != null) "new" else "none"} | ")
                 report.append("${alloc / 1024} | ${baseAlloc?.div(1024) ?: "none"} | ${verdict ?: "ok"} |\n")
                 if (verdict != null) failures += "${c.name}: $verdict"
             }
@@ -172,9 +185,18 @@ object Bench {
             }
         }
 
-        private fun check(units: Double, alloc: Long, base: JsonObject?, tolerance: Double): String? {
+        private fun read(file: File): JsonObject? =
+            if (file.exists()) Json.parseToJsonElement(file.readText()).jsonObject["cases"]?.jsonObject else null
+
+        /** [other]: this case's time on the other branch, when comparing with one that has it. */
+        private fun check(units: Double, alloc: Long, base: JsonObject?, other: Double?, tolerance: Double): String? {
             if (base == null) return "no baseline yet: record one with -PbenchRecord"
-            val baseUnits = base["cpu"]!!.jsonPrimitive.double
+            val stored = base["cpu"]!!.jsonPrimitive.double
+            if (branchDir != null && units > stored * (1 + DRIFT) && (units - stored) * calibrationNs > MIN_CPU_DELTA_NS) {
+                return "far slower than the stored baseline: ${pct(units, stored)}"
+            }
+            // Comparing with a branch that lacks this case: only the drift limit above holds its time.
+            val baseUnits = other ?: if (branchDir != null) Double.MAX_VALUE else stored
             val baseAlloc = base["alloc"]!!.jsonPrimitive.long
             val cpuOver = units > baseUnits * (1 + tolerance) &&
                 (units - baseUnits) * calibrationNs > MIN_CPU_DELTA_NS

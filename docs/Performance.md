@@ -14,7 +14,7 @@ refresh.
 |---|---|---|---|
 | Budgets | More server requests or database queries for the same action | Every build | Yes |
 | Query plans | An index no longer used, a new full scan, a temporary sort | Every build | Yes |
-| Timing baselines (JVM) | Code that got slower or allocates more | `-Pbench`; CI on every push | Normalized |
+| Timing baselines (JVM) | Code that got slower or allocates more | `-Pbench`, or the Benchmarks workflow, both by hand | Normalized |
 | Device benchmarks | Start-up, first content on a screen, scroll smoothness, press to first frame | A CI emulator runner, or any device by hand | Per device, within tolerance |
 | Guidance guard | Docs, rules, skills or agents that no longer match the code | Every build | Yes |
 
@@ -63,6 +63,21 @@ machine does not change the result. Each suite compares with `perf/baselines/jvm
 - A case that stops running fails its suite; a suite with no baseline fails
   `AgentGuidanceTest`. Benchmarks cannot quietly disappear.
 - Build the inputs outside the timed block; time only the work.
+
+**Against another branch.** Machines differ from each other by more than 15%, so
+
+```bash
+perf/bench-compare.sh origin/main        # the branch or commit yours will merge into
+```
+
+times that branch and yours on the same machine, one after the other, and holds each time to within
+15% of the other branch's. If something is slower it times both once more, and fails only if it is
+slower again. Memory is held to the stored baseline as always. Time may also never be more than 50%
+over the stored baseline, so many small slowdowns cannot add up unseen. A new case is held to those
+two only, until the other branch has it.
+
+The Benchmarks workflow does the same on a GitHub machine. It is optional: start it from the Actions
+tab, here or in your own fork. It never runs by itself.
 
 Suites: `MediaServerBenchmarkTest` (`media-server`: title matching, key parsing, library refresh),
 `GuideBenchmarkTest` (`guide`: reading an XMLTV guide, whole and for a tenth of its channels),
