@@ -140,6 +140,10 @@ runs at background thread priority.
   clipped and its title aligns to the clipped edge; minimum drawn width keeps
   a hit target; below a text-width floor the text is omitted but the cell
   stays focusable.
+  ANDROID: the FOCUSED cell is the exception. Below the floor it is drawn as a
+  label tile wide enough for its title (to a cap), over its neighbors and
+  inside the strip, so the focused cell always says what it is. Drawing only:
+  focus, the anchor and the keys of section 6 do not change.
 - The now-line is a 2 pt live-red rule refreshed once a minute; cells do not
   re-render on a clock tick. It never strikes through text: ANDROID draws it
   over the fill of the cell it crosses and under that cell's title.

@@ -1310,6 +1310,13 @@ private fun GridRow(
             // every comparison with it is false.
             val nowX = if (nowMs in (vs + 1) until ve) (nowMs - vs) * pxPerMs else Float.NaN
             var nowDrawn = false
+            // A focused cell below the text floor is remembered here and
+            // drawn again after the loop as a label tile (FocusedSliver).
+            val textFloorPx = GUIDE_CELL_TEXT_FLOOR.toPx()
+            var sliverCell: EPGProgramme? = null
+            var sliverX0 = 0f
+            var sliverW = 0f
+            var sliverFill = Color.Unspecified
             while (i < cells.size) {
                 val cell = cells[i]
                 if (cell.startMillis >= ve) break
@@ -1364,9 +1371,15 @@ private fun GridRow(
                     drawLine(NOW_RED, Offset(nowX, 0f), Offset(nowX, size.height), strokeWidth = 2.dp.toPx())
                     nowDrawn = true
                 }
+                if (FocusedSliver.needsLabel(focused, w, textFloorPx)) {
+                    sliverCell = cell
+                    sliverX0 = x0
+                    sliverW = w
+                    sliverFill = fill
+                }
                 val infoButton = showsInfoButton(cell, w, GUIDE_INFO_BUTTON_MIN_CELL.toPx())
                 val infoReserve = if (infoButton) GUIDE_INFO_BUTTON_SIZE.toPx() + GUIDE_INFO_BUTTON_INSET.toPx() else 0f
-                if (w >= 40.dp.toPx()) {
+                if (w >= textFloorPx) {
                     // Text stops short of the info button when it shows.
                     val textW = (w - 2 * padH - infoReserve).toInt().coerceAtLeast(1)
                     val tall = size.height >= 44.dp.toPx()
@@ -1528,6 +1541,53 @@ private fun GridRow(
                     }
                 }
             }
+            // The focused cell was too narrow for its title: a blank white
+            // box that said nothing about what Select would play. Draw it
+            // again as a tile wide enough for the title, over its neighbors
+            // and inside the strip. Drawing only: focus, the anchor and the
+            // keys are as they were. The title is measured once and cached
+            // with the row's other layouts.
+            val sliver = sliverCell
+            if (sliver != null) {
+                val maxW = GUIDE_FOCUS_SLIVER_MAX.toPx()
+                val label = textCache.getOrPut(sliver.startMillis * 32 + FOCUS_SLIVER_KEY_OFFSET) {
+                    CellText(
+                        textMeasurer.measure(
+                            sliver.title,
+                            style = if (sliver.isPlaceholder) titleDimStyle else titleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            constraints = Constraints(maxWidth = FocusedSliver.maxTitleWidth(padH, maxW, stripW).toInt().coerceAtLeast(1)),
+                        ),
+                        null,
+                    ).also { it.startMs = sliver.startMillis }
+                }.title
+                val tileW = FocusedSliver.width(label.size.width.toFloat(), padH, sliverW, textFloorPx, maxW, stripW)
+                val tileX = FocusedSliver.left(sliverX0, tileW, stripW)
+                val tileTop = 0f
+                val tileH = size.height - 1f
+                val tileRadius = if (roundedCells) CornerRadius(GUIDE_RAIL_CORNER.toPx()) else CornerRadius.Zero
+                // Opaque first: most focus fills are translucent, and the
+                // neighbors' titles would read through the tile.
+                drawRoundRect(colors.background.copy(alpha = 1f), topLeft = Offset(tileX, tileTop), size = Size(tileW, tileH), cornerRadius = tileRadius)
+                drawRoundRect(sliverFill, topLeft = Offset(tileX, tileTop), size = Size(tileW, tileH), cornerRadius = tileRadius)
+                val bw = 2.dp.toPx()
+                drawRoundRect(
+                    Color.White,
+                    topLeft = Offset(tileX + bw / 2, tileTop + bw / 2),
+                    size = Size(tileW - bw, tileH - bw),
+                    cornerRadius = if (roundedCells) CornerRadius((tileRadius.x - bw / 2).coerceAtLeast(0f)) else tileRadius,
+                    style = Stroke(width = bw),
+                )
+                // The now line stays under the text here too.
+                if (nowX >= tileX && nowX <= tileX + tileW) {
+                    drawLine(NOW_RED, Offset(nowX, 0f), Offset(nowX, size.height), strokeWidth = 2.dp.toPx())
+                    nowDrawn = true
+                }
+                clipRect(tileX, 0f, tileX + tileW, size.height) {
+                    drawText(label, topLeft = Offset(tileX + padH, 3.dp.toPx()))
+                }
+            }
             // Now fell in a gutter, a hole or an undrawn sliver: no text there.
             if (!nowDrawn && !nowX.isNaN()) {
                 drawLine(NOW_RED, Offset(nowX, 0f), Offset(nowX, size.height), strokeWidth = 2.dp.toPx())
@@ -1624,6 +1684,15 @@ private const val CELL_TEXT_EVICT_MARGIN_MS = 12 * 3_600_000L
 private const val RAIL_NAME_KEY = Long.MIN_VALUE + 2
 private const val RAIL_UNDER_NUMBER_KEY = Long.MIN_VALUE + 3
 private const val RAIL_MATCH_KEY = Long.MIN_VALUE + 4
+/** A program cell narrower than this draws no text (the grid's text floor). */
+private val GUIDE_CELL_TEXT_FLOOR = 40.dp
+/** The widest the focused-sliver label tile grows for a long title (FocusedSliver). */
+private val GUIDE_FOCUS_SLIVER_MAX = 220.dp
+/**
+ * Text cache key for the sliver label: a program's other layouts key on
+ * start * 32 plus at most 23 (lines, compact, badges, style), so 31 is free.
+ */
+private const val FOCUS_SLIVER_KEY_OFFSET = 31L
 
 // Grown rail logo (number and/or name hidden): inset from the rail edges,
 // top clearance under the 12 dp corner icons (4 dp top + 12 dp + 2 dp), and
