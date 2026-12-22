@@ -5447,13 +5447,29 @@ class AerioExoPlayerHolder @Inject constructor(
                         if (!rebuildPlayerAndSurface("surface dead")) noFrameHealAttempts = 3
                         continue
                     }
-                    when (noFrameHealAttempts) {
-                        0 -> if (forceReload("no-video-frame")) noFrameHealAttempts = 1
-                        1 -> { noFrameHealAttempts = 2; recreateForBlackScreen() }
-                        2 -> {
-                            noFrameHealAttempts = 3
-                            Log.w(TAG, "[BLACKSCREEN] still no frame after reload + recreate ch=$currentChannelId; giving up")
+                    when (NoFrameHealLadder.next(noFrameHealAttempts)) {
+                        NoFrameHealLadder.Step.RELOAD ->
+                            if (forceReload("no-video-frame")) noFrameHealAttempts = 1
+                        NoFrameHealLadder.Step.RECREATE -> { noFrameHealAttempts = 2; recreateForBlackScreen() }
+                        NoFrameHealLadder.Step.UNAVAILABLE -> {
+                            // This step used to log "giving up" and nothing
+                            // else: audio over a black picture, no message.
+                            // It now ends where the other ladders end, in the
+                            // unavailable card with the decoder sentence.
+                            noFrameHealAttempts = NoFrameHealLadder.SPENT
+                            Log.w(
+                                TAG,
+                                "[BLACKSCREEN] still no frame after reload + recreate " +
+                                    "ch=$currentChannelId; surfacing unavailable",
+                            )
+                            tracer.recover("no video frame after reload + recreate; surfacing unavailable")
+                            publishFailure(
+                                FailureCategory.DECODE_FAILED, null,
+                                "No video frame after reload and player recreate",
+                            )
+                            markStreamUnavailable()
                         }
+                        NoFrameHealLadder.Step.DONE -> Unit
                     }
                     continue
                 }
