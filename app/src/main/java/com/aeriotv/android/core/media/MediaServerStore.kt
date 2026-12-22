@@ -63,16 +63,18 @@ class MediaServerStore internal constructor(
         }
     }
 
-    val plex: Flow<PlexSetup?> = combine(dataStore.data, MediaScope.changes) { prefs, s ->
-        val token = cipher.decrypt(prefs[MediaScope.stringKey("plex_token", s)]) ?: return@combine null
-        PlexSetup(
+    val plex: Flow<PlexSetup?> = combine(dataStore.data, MediaScope.changes) { prefs, s -> readPlex(prefs, s) }.flowOn(Dispatchers.IO)
+
+    private fun readPlex(prefs: Preferences, s: String): PlexSetup? {
+        val token = cipher.decrypt(prefs[MediaScope.stringKey("plex_token", s)]) ?: return null
+        return PlexSetup(
             accountToken = token,
             accountName = prefs[MediaScope.stringKey("plex_account_name", s)].orEmpty(),
             accountHasPass = prefs[MediaScope.boolKey("plex_account_pass", s)] == true,
             server = cipher.decrypt(prefs[MediaScope.stringKey("plex_server", s)])?.let(PlexServerCodec::decode),
             libraryKeys = prefs[MediaScope.setKey("plex_libraries", s)],
         )
-    }.flowOn(Dispatchers.IO)
+    }
 
     /**
      * The server of [kind] signed in to, or null. Each kind of [ServerKind.USER_KINDS] has its own
@@ -377,12 +379,23 @@ class MediaServerStore internal constructor(
         dataStore.edit { it[PLAYLIST_WATCH] = enabled }
     }
 
-    /** Watch state still waiting to reach the server. */
-    suspend fun pendingReports(): List<PendingReports.Report> =
-        PendingReports.decode(dataStore.data.first()[Keys().pending])
+    /** Watch state still waiting to reach the server, for the account kept under [suffix] ([MediaScope.suffixNow]). */
+    suspend fun pendingReports(suffix: String = MediaScope.suffixNow()): List<PendingReports.Report> =
+        PendingReports.decode(dataStore.data.first()[Keys(suffix).pending])
 
-    suspend fun updatePending(change: (List<PendingReports.Report>) -> List<PendingReports.Report>) {
-        val key = Keys().pending
+    /** The id of the server tagged [tag] that the account kept under [suffix] is signed in to, or null. */
+    suspend fun serverIdOf(tag: String, suffix: String): String? = withContext(Dispatchers.IO) {
+        val prefs = dataStore.data.first()
+        if (tag == ServerRef.PLEX_TAG) return@withContext readPlex(prefs, suffix)?.server?.id
+        // The others are filed under their tag, as their setup is.
+        tag.takeIf { ServerKind.USER_KINDS.any { kind -> readAccount(prefs, UserKeys(kind, suffix), kind)?.let { kind.tag(it.server.id) } == tag } }
+    }
+
+    suspend fun updatePending(
+        change: (List<PendingReports.Report>) -> List<PendingReports.Report>,
+        suffix: String = MediaScope.suffixNow(),
+    ) {
+        val key = Keys(suffix).pending
         dataStore.edit { it[key] = PendingReports.encode(change(PendingReports.decode(it[key]))) }
     }
 

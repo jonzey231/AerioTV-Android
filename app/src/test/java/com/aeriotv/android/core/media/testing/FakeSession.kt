@@ -20,6 +20,8 @@ class FakeSession(
     val timelines = ArrayList<Timeline>()
     val marks = ArrayList<Pair<String, Boolean>>()
     var accepts = true
+    /** Runs before each answer, so a test can hold one back while something else happens. */
+    var before: suspend () -> Unit = {}
 
     var libraries: List<ServerLibrary>? = emptyList()
     /** Items of each library; a key mapped to null fails that library's pages. */
@@ -45,13 +47,21 @@ class FakeSession(
         val n = size
         return ServerPage(all.drop(start).take(n), all.size)
     }
-    override suspend fun item(ratingKey: String) = (if (itemsReadable) items[ratingKey] else null).also { took("item") }
-    override suspend fun episodes(showKey: String) = episodes[showKey].also { took("episodes") }
+    override suspend fun item(ratingKey: String): ServerItem? {
+        before()
+        took("item")
+        return if (itemsReadable) items[ratingKey] else null
+    }
+    override suspend fun episodes(showKey: String): List<ServerItem>? {
+        before()
+        return episodes[showKey].also { took("episodes") }
+    }
     override suspend fun onDeck() = deck.also { took("onDeck") }
     override suspend fun recentlyAdded(libraryKey: String, movies: Boolean): List<ServerItem>? = null.also { took("recentlyAdded") }
     override suspend fun introMarker(ratingKey: String): Pair<Long, Long>? = null
 
     override suspend fun timeline(ratingKey: String, state: String, positionMs: Long, durationMs: Long): Boolean {
+        before()
         took("timeline")
         if (!accepts) return false
         timelines += Timeline(ratingKey, state, positionMs, durationMs)
@@ -59,6 +69,7 @@ class FakeSession(
     }
 
     override suspend fun markWatched(ratingKey: String, watched: Boolean): Boolean {
+        before()
         took("markWatched")
         if (!accepts) return false
         marks += ratingKey to watched

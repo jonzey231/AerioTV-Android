@@ -145,8 +145,8 @@ class MultiServerTest {
     private val setups = MutableStateFlow(listOf(plexSetup, otherSetup))
     private var pending = emptyList<PendingReports.Report>()
     private val store = mockk<MediaServerStore> {
-        coEvery { pendingReports() } answers { pending }
-        coEvery { updatePending(any()) } answers { pending = firstArg<(List<PendingReports.Report>) -> List<PendingReports.Report>>()(pending) }
+        coEvery { pendingReports(any()) } answers { pending }
+        coEvery { updatePending(any(), any()) } answers { pending = firstArg<(List<PendingReports.Report>) -> List<PendingReports.Report>>()(pending) }
         coEvery { reportsPlaylistWatch() } returns true
     }
     private val repository = mockk<MediaServerRepository> {

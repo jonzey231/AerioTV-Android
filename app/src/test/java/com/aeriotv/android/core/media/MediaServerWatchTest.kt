@@ -16,6 +16,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -36,14 +37,21 @@ class MediaServerWatchTest {
     private val clock = MediaTesting.Clock()
     private val setup = MutableStateFlow<PlexSetup?>(PlexSetup("acct", "n", false, MediaTesting.server(), null))
     private var pending = emptyList<PendingReports.Report>()
+    /** Held for another profile's own account, by its key suffix. */
+    private val heldFor = HashMap<String, List<PendingReports.Report>>()
     private var reportsPlaylist = true
     private var session: FakeSession? = FakeSession()
     private var sessionCalls = 0
 
     private val store = mockk<MediaServerStore> {
         every { plex } returns setup
-        coEvery { pendingReports() } answers { pending }
-        coEvery { updatePending(any()) } answers { pending = firstArg<(List<PendingReports.Report>) -> List<PendingReports.Report>>()(pending) }
+        coEvery { pendingReports(any()) } answers { if (firstArg<String>().isEmpty()) pending else heldFor[firstArg()].orEmpty() }
+        coEvery { updatePending(any(), any()) } answers {
+            val change = firstArg<(List<PendingReports.Report>) -> List<PendingReports.Report>>()
+            val suffix = secondArg<String>()
+            if (suffix.isEmpty()) pending = change(pending) else heldFor[suffix] = change(heldFor[suffix].orEmpty())
+        }
+        coEvery { serverIdOf(any(), any()) } returns "srv1"
         coEvery { reportsPlaylistWatch() } answers { reportsPlaylist }
     }
     private val repository = mockk<MediaServerRepository> {
@@ -515,5 +523,113 @@ class MediaServerWatchTest {
         activateProfile("p2")
         runCurrent()
         assertTrue(w.marks.value.isEmpty())
+    }
+
+    /** With shared accounts the server's marks are the default profile's: another profile does not see them. */
+    @Test fun anotherProfileOnTheSameAccountDoesNotSeeTheMarks() = runTest {
+        val w = watch()
+        w.start(); runCurrent()
+        links["m" to "uuid-1"] = "42"
+        session!!.items["42"] = FakeSession.movie("42", "T", offsetMs = 1_000, seenSec = 9)
+        w.movieOpened("uuid-1"); advanceUntilIdle()
+        assertEquals(1, w.marks.value.size)
+        activateProfile("p2")
+        runCurrent()
+        assertTrue(w.marks.value.isEmpty())
+    }
+
+    @Test fun anAnswerForTheLastProfileIsNotKeptForTheNextOne() = runTest {
+        MediaScope.setPerProfile(true)
+        val w = watch()
+        w.start(); runCurrent()
+        links["m" to "uuid-1"] = "42"
+        links["s" to "77"] = "500"
+        session!!.items["42"] = FakeSession.movie("42", "T", offsetMs = 1_000, seenSec = 9)
+        session!!.episodes["500"] = listOf(FakeSession.episode("501", "500", 1, 1, offsetMs = 600_000, seenSec = 9))
+        val answer = CompletableDeferred<Unit>()
+        session!!.before = { answer.await() }
+        w.movieOpened("uuid-1")
+        w.showOpened("77", listOf(MediaServerWatch.EpisodeRef("ep-1", 1, 1))); runCurrent()
+        activateProfile("p2"); runCurrent()
+        answer.complete(Unit); advanceUntilIdle()
+        assertTrue(w.marks.value.isEmpty())
+        assertNull("nor is its place resumed at", w.resume("ep-1", null))
+    }
+
+    /** A switch closes the player, but its last position and its stop come after the switch. */
+    @Test fun aPlayerClosedByTheSwitchStillStopsForItsOwnProfile() = runTest {
+        MediaScope.setPerProfile(true)
+        val w = watch()
+        w.start(); runCurrent()
+        val left = w.opening("42", 0, 6_000_000)
+        val seen = w.opening("43", 0, 6_000_000)
+        session = FakeSession()
+        activateProfile("p2"); runCurrent()
+        w.progress(left, 90_000, 6_000_000, null, 0, 0); w.stopped(left, 90_000, 6_000_000)
+        w.progress(seen, 5_900_000, 6_000_000, null, 0, 0); w.stopped(seen, 5_900_000, 6_000_000)
+        advanceUntilIdle()
+        assertEquals("the next profile's account hears nothing", 0, session!!.totalCalls)
+        assertTrue(heldFor.isEmpty())
+        assertEquals(listOf("42" to null, "43" to true), pending.map { it.ratingKey to it.watched }.sortedBy { it.first })
+    }
+
+    /** With one account for everybody only the default profile's watching is the account's. */
+    @Test fun aPlayerClosedByTheSwitchReportsAsWhoeverOpenedIt() = runTest {
+        val w = watch()
+        w.start(); runCurrent()
+        val mine = w.opening("42", 0, 6_000_000)
+        activateProfile("p2"); runCurrent()
+        w.stopped(mine, 90_000, 6_000_000); advanceUntilIdle()
+        assertEquals(listOf(Timeline("42", "stopped", 90_000, 6_000_000)), session!!.timelines)
+        val theirs = w.opening("43", 0, 6_000_000)
+        activateProfile(""); runCurrent()
+        w.progress(theirs, 60_000, 6_000_000, null, 0, 0); w.stopped(theirs, 60_000, 6_000_000); advanceUntilIdle()
+        assertEquals(1, session!!.timelines.size)
+    }
+
+    /** A mark waiting its turn at the switch goes by what was read before it, not by the next account's server. */
+    @Test fun aMarkWaitingAtTheSwitchIsHeldForItsOwnProfile() = runTest {
+        MediaScope.setPerProfile(true)
+        val w = watch()
+        w.start(); runCurrent()
+        links["s" to "77"] = "500"
+        session!!.episodes["500"] = listOf(FakeSession.episode("501", "500", 1, 1), FakeSession.episode("502", "500", 1, 2))
+        w.showOpened("77", season(1, 2)); advanceUntilIdle()
+        val answer = CompletableDeferred<Unit>()
+        session!!.before = { answer.await() }
+        w.episodeMarked("ep-1", "77", 1, 1, watched = true)
+        w.episodeMarked("ep-2", "77", 1, 2, watched = true); runCurrent()
+        session = FakeSession().also { it.episodes["500"] = listOf(FakeSession.episode("999", "500", 1, 2)) }
+        activateProfile("p2"); runCurrent()
+        answer.complete(Unit); advanceUntilIdle()
+        assertEquals(0, session!!.totalCalls)
+        assertTrue(heldFor.isEmpty())
+        assertEquals(listOf("502" to true), pending.map { it.ratingKey to it.watched })
+    }
+
+    @Test fun aReportOnItsWayIsNotSentToTheNextProfilesAccount() = runTest {
+        MediaScope.setPerProfile(true)
+        val w = watch()
+        w.start(); runCurrent()
+        val answer = CompletableDeferred<Unit>()
+        session!!.before = { answer.await() }
+        val id = w.opening("42", 0, 6_000_000)
+        w.progress(id, 60_000, 6_000_000, null, 0, 0); runCurrent()
+        // The server is slow, so the stop waits its turn; meanwhile the profile changes.
+        w.stopped(id, 90_000, 6_000_000); runCurrent()
+        val first = session!!
+        session = FakeSession()
+        activateProfile("p2"); runCurrent()
+        answer.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf(Timeline("42", "playing", 60_000, 6_000_000)), first.timelines)
+        assertTrue("nothing for the next profile's account", session!!.timelines.isEmpty())
+        assertEquals("the stop is held for the account it was made with", listOf("42" to 90_000L), pending.map { it.ratingKey to it.positionMs })
+        assertTrue(heldFor.isEmpty())
+        // Back on the first profile it is sent.
+        session = first.also { it.before = {} }
+        first.items["42"] = FakeSession.movie("42", "T")
+        activateProfile(""); advanceUntilIdle()
+        assertTrue(Timeline("42", "stopped", 90_000, 6_000_000) in first.timelines)
+        assertTrue(pending.isEmpty())
     }
 }

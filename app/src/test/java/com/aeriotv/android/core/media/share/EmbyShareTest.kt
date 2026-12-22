@@ -264,7 +264,7 @@ class EmbyShareTest {
         store.signInTo(ServerKind.EMBY, home, signIn.copy(token = "old-token"))
         val tag = ServerKind.EMBY.tag(home.id)
         val report = com.aeriotv.android.core.media.state.PendingReports.Report(tag, "$tag:101", 1, 2, null, 3)
-        store.updatePending { it + report }
+        store.updatePending({ it + report })
         store.setAccountStamp(ServerKind.EMBY, 1)
         share.receiveAccounts(accounts(account, 9_000_000), isBase = true)
         assertEquals("emby-token", store.account(ServerKind.EMBY).first()!!.token)
@@ -275,7 +275,7 @@ class EmbyShareTest {
         val cabin = EmbyServer("cabin", "Cabin", "http://10.0.0.9:8096")
         store.signInTo(ServerKind.EMBY, cabin, signIn.copy(serverId = cabin.id))
         val tag = ServerKind.EMBY.tag(cabin.id)
-        store.updatePending { it + com.aeriotv.android.core.media.state.PendingReports.Report(tag, "$tag:101", 1, 2, null, 3) }
+        store.updatePending({ it + com.aeriotv.android.core.media.state.PendingReports.Report(tag, "$tag:101", 1, 2, null, 3) })
         store.setAccountStamp(ServerKind.EMBY, 1)
         share.receiveAccounts(accounts(account, 9_000_000), isBase = true)
         assertEquals(home, store.account(ServerKind.EMBY).first()!!.server)

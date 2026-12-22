@@ -227,6 +227,12 @@ data on update.
 - The play buttons of a show name one episode: `ServerNextEpisode.pick` takes the playlist's next
   episode unless the server saw something newer. In Continue Watching the newer of the two shows.
 - Only a profile whose account it is reports watching (`MediaScope.reportsForCurrent()`).
+- What the servers said about playlist titles is dropped on every profile switch
+  (`MediaScope.viewer`), also when the profiles share one account. An answer asked for before the
+  switch is not used after it.
+- A report belongs to the account in use when it was made (`MediaServerWatch.send`, `suffix`). If the
+  profile changes first, a stop or a mark is held for that account and sent when its profile is back;
+  a "playing" is dropped.
 
 ## 5a. One title page
 

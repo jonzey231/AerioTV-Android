@@ -96,14 +96,14 @@ class EmbyProviderTest {
         store.signInTo(ServerKind.EMBY, server, signIn)
         val plexReport = PendingReports.Report("srv1", "42", 1, 2, null, 3)
         val embyReport = PendingReports.Report(tag, "$tag:101", 1, 2, null, 3)
-        store.updatePending { listOf(plexReport, embyReport) }
+        store.updatePending({ listOf(plexReport, embyReport) })
         store.signOut()
         assertNull(store.plex.first())
         assertNotNull(store.account(ServerKind.EMBY).first())
         assertEquals(listOf(embyReport), store.pendingReports())
 
         store.signIn("plex-token", "Nick", hasPass = false)
-        store.updatePending { it + plexReport }
+        store.updatePending({ it + plexReport })
         store.signOut(ServerKind.EMBY)
         assertNull(store.account(ServerKind.EMBY).first())
         assertNotNull(store.plex.first())
@@ -152,7 +152,7 @@ class EmbyProviderTest {
     @Test fun `another account on the same server does not get the last one's held reports`() = runBlocking {
         store.signInTo(ServerKind.EMBY, server, signIn)
         val report = PendingReports.Report(tag, "$tag:101", 1, 2, null, 3)
-        store.updatePending { listOf(report) }
+        store.updatePending({ listOf(report) })
         store.signInTo(ServerKind.EMBY, server, signIn.copy(token = "renewed"))
         assertEquals(listOf(report), store.pendingReports())
         store.signInTo(ServerKind.EMBY, server, signIn.copy(userId = "user-2", userName = "kids"))

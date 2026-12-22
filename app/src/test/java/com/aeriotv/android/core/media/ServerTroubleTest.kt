@@ -58,7 +58,7 @@ class ServerTroubleTest {
         MediaScope.setPerProfile(false)
         val t = RecordingEmbyTransport { RecordingEmbyTransport.ok("{}") }
         val s = TaggedSession(EmbyMediaSession(EmbyClient(t, "d", "1"), "http://e/emby", "tok", "u", tag, null, ServerRoute.LOCAL))
-        val held = mockk<MediaServerStore> { coEvery { pendingReports() } returns emptyList(); coEvery { updatePending(any()) } just Runs }
+        val held = mockk<MediaServerStore> { coEvery { pendingReports(any()) } returns emptyList(); coEvery { updatePending(any(), any()) } just Runs }
         val repo = mockk<MediaServerRepository> {
             every { store } returns held
             every { setups } returns MutableStateFlow(listOf(ServerSetup(tag, ServerKind.EMBY, tag, null, "u")))

@@ -66,6 +66,12 @@ object MediaScope {
             .filterNotNull()
             .distinctUntilChanged()
 
+    /** Who is watching, and with whose sign-ins. Unlike [ownerNow] it also moves when profiles share an account. */
+    fun viewerNow(): String = "${suffixNow()}|${ProfileScope.current()}"
+
+    /** Emits again when [viewerNow] changes: what one profile watched is not another's to see. */
+    val viewer: Flow<String> = combine(changes, ProfileScope.token) { suffix, token -> "$suffix|$token" }.distinctUntilChanged()
+
     fun stringKey(base: String, suffix: String = suffixNow()) = stringPreferencesKey(base + suffix)
     fun boolKey(base: String, suffix: String = suffixNow()) = booleanPreferencesKey(base + suffix)
     fun setKey(base: String, suffix: String = suffixNow()) = stringSetPreferencesKey(base + suffix)

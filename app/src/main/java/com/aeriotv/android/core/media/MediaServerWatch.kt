@@ -27,6 +27,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import com.aeriotv.android.core.media.server.MediaServerSession
 import com.aeriotv.android.core.media.server.ServerRef
+import com.aeriotv.android.core.media.server.TaggedSession
 
 /**
  * Keeps the media servers' watch state in step with what is played here. A server title's state
@@ -41,7 +42,9 @@ import com.aeriotv.android.core.media.server.ServerRef
  * It works the other way too: [playlistCopy] names the playlist's copy of a server title being
  * played, so its saved place moves along ([com.aeriotv.android.feature.watchprogress.WatchProgressViewModel.save]).
  *
- * Only the default profile is reported: the server account is one person's.
+ * Only the default profile is reported: the server account is one person's. A report belongs to the
+ * account in use when it was made: if the profile changes before it is sent, a stop or a mark is held
+ * for that account ([MediaServerStore.updatePending]) and a "playing" is dropped.
  */
 @Singleton
 class MediaServerWatch internal constructor(
@@ -62,7 +65,15 @@ class MediaServerWatch internal constructor(
     /** One server's copy of what is playing. [checkLength]: only told a position if its length matches. */
     private class Copy(val ratingKey: String, val durationMs: Long, val checkLength: Boolean)
 
-    private class Target(@Volatile var copies: List<Copy>) {
+    /**
+     * [suffix]: whose account it is played with ([MediaScope.suffixNow]). [reports]: whether that
+     * profile reports at all. Both as it was opened: a player closes after the profile has changed.
+     */
+    private class Target(
+        @Volatile var copies: List<Copy>,
+        val suffix: String,
+        val reports: Boolean = MediaScope.reportsForCurrent(),
+    ) {
         @Volatile var lastSentMs = 0L
         @Volatile var marked = false
     }
@@ -126,9 +137,15 @@ class MediaServerWatch internal constructor(
         started = true
         // Another profile or another account: what was read for the last one is not this one's.
         scope.launch {
-            MediaScope.changes.drop(1).collect {
+            MediaScope.viewer.drop(1).collect {
                 episodes.clear()
-                targets.clear()
+                // What was playing keeps its target until its player has closed: the stop comes after this.
+                val playing = targets.toMap()
+                scope.launch {
+                    delay(SEND_DELAY_MS)
+                    playing.forEach { (id, target) -> targets.remove(id, target) }
+                    sendHeld()
+                }
                 offsets.clear()
                 playingEpisodes.clear()
                 unknown.clear()
@@ -140,10 +157,14 @@ class MediaServerWatch internal constructor(
                 scope.launch {
                     // Out of the way of the launch work.
                     delay(SEND_DELAY_MS)
-                    if (repository.store.pendingReports().isNotEmpty()) sending.withLock { flush() }
+                    sendHeld()
                 }
             }
         })
+    }
+
+    private suspend fun sendHeld() {
+        if (repository.store.pendingReports().isNotEmpty()) sending.withLock { flush() }
     }
 
     /** A playlist show's page opened: read where the servers are in its episodes, before one is played. */
@@ -151,6 +172,7 @@ class MediaServerWatch internal constructor(
         if (!library.connected || refs.isEmpty()) return
         listed[library.playlistKey.value to seriesId] = refs.sortedWith(compareBy({ it.season }, { it.episode }))
         if (!reportsForProfile()) return
+        val viewer = MediaScope.viewerNow()
         scope.launch {
             runCatchingUnlessCancelled {
                 if (!repository.store.reportsPlaylistWatch()) return@launch
@@ -159,7 +181,8 @@ class MediaServerWatch internal constructor(
                 val byServer = shows.mapNotNull { show ->
                     repository.sessionFor(show)?.episodes(show)?.groupBy { it.season to it.episode }
                 }
-                if (byServer.isEmpty()) return@launch
+                // The profile may have changed while the servers were answering.
+                if (byServer.isEmpty() || MediaScope.viewerNow() != viewer) return@launch
                 val read = HashMap<String, ServerMarks.Server>()
                 refs.forEach { ref ->
                     val matches = byServer.mapNotNull { it[ref.season to ref.episode]?.singleOrNull() }
@@ -183,6 +206,7 @@ class MediaServerWatch internal constructor(
     /** A playlist movie's page opened: read its watched state from the servers, so it can be drawn. */
     fun movieOpened(videoId: String, tmdbId: String? = null) {
         if (!library.connected || !reportsForProfile()) return
+        val viewer = MediaScope.viewerNow()
         scope.launch {
             runCatchingUnlessCancelled {
                 if (!repository.store.reportsPlaylistWatch()) return@launch
@@ -193,6 +217,7 @@ class MediaServerWatch internal constructor(
                     live?.let { ServerMarks.Server(it.viewOffsetMs, it.durationMs, it.viewCount, it.lastViewedAt) }
                         ?: dao.item(key)?.let { ServerMarks.Server(it.viewOffsetMs, it.durationMs, it.viewCount, it.lastViewedAt) }
                 }.maxByOrNull { it.seenSec } ?: return@launch
+                if (MediaScope.viewerNow() != viewer) return@launch
                 _marks.update { it + (videoId to item) }
             }
         }
@@ -201,15 +226,19 @@ class MediaServerWatch internal constructor(
     /** "Mark as Watched" or "Mark as Unwatched" on a playlist episode the servers also have. */
     fun episodeMarked(videoId: String, seriesId: String?, season: Int, episode: Int, watched: Boolean) {
         if (seriesId == null || !library.connected || !reportsForProfile()) return
+        val suffix = MediaScope.suffixNow()
+        // Read now: by its turn another profile may have taken over, and what was read is gone.
+        val read = episodes[videoId]?.copies
         scope.launch {
             marking.withLock {
                 unknown.remove(videoId)
-                val target = targetFor(videoId, seriesId, season, episode) ?: return@launch
+                val copies = targetFor(videoId, seriesId, season, episode, suffix)?.copies
+                    ?: read?.takeIf { repository.store.reportsPlaylistWatch() } ?: return@launch
                 targets.remove(videoId)
                 // The position read earlier no longer holds.
                 episodes.remove(videoId)
                 _marks.update { it - videoId }
-                target.copies.forEach { send(it.ratingKey, 0, it.durationMs, watched) }
+                copies.forEach { send(it.ratingKey, 0, it.durationMs, watched, suffix) }
             }
         }
     }
@@ -224,18 +253,18 @@ class MediaServerWatch internal constructor(
         if (refs.isEmpty() || !library.connected || !reportsForProfile()) return
         // A show only a server has is its own copy: marked whatever the playlist setting says.
         val ownShow = seriesId.toIntOrNull()?.let(ServerKeys::seriesRatingKey)
+        val suffix = MediaScope.suffixNow()
+        // Read when the show was opened: what to mark on a server that does not answer now.
+        val read = refs.mapNotNull { episodes[it.videoId]?.copies }.flatten().groupBy { ServerRef.tagOf(it.ratingKey) }
         scope.launch {
             if (ownShow == null && !repository.store.reportsPlaylistWatch()) return@launch
             marking.withLock {
                 val ids = refs.mapTo(HashSet()) { it.videoId }
-                // Read when the show was opened: what to mark on a server that does not answer now.
-                val read = refs.mapNotNull { ref -> episodes.remove(ref.videoId)?.copies }.flatten()
-                    .groupBy { ServerRef.tagOf(it.ratingKey) }
-                ids.forEach { targets.remove(it); unknown.remove(it) }
+                ids.forEach { episodes.remove(it); targets.remove(it); unknown.remove(it) }
                 // A server's own "watched" still stands when that is what was asked for.
                 _marks.update { all -> all.filterNot { (id, mark) -> id in ids && !(watched && mark.watched) } }
                 val shows = listOfNotNull(ownShow) + library.ratingKeysFor("s", seriesId)
-                val answers = shows.associate { ServerRef.tagOf(it) to repository.sessionFor(it)?.episodes(it) }
+                val answers = shows.associate { ServerRef.tagOf(it) to sessionFor(it, suffix)?.episodes(it) }
                 (answers.keys + read.keys).forEach { tag ->
                     val now = answers[tag]?.groupBy { it.season to it.episode }
                     val copies = if (now == null) read[tag].orEmpty() else refs.mapNotNull { ref ->
@@ -243,25 +272,24 @@ class MediaServerWatch internal constructor(
                             ?.takeUnless { if (watched) it.viewCount > 0 && it.viewOffsetMs == 0L else it.viewCount == 0 && it.viewOffsetMs == 0L }
                             ?.let { Copy(it.ratingKey, it.durationMs, checkLength = true) }
                     }
-                    markAll(copies, watched)
+                    markAll(copies, watched, suffix)
                 }
             }
         }
     }
 
     /** Marks one server's [copies]. Once it has failed twice running the rest are held, not tried one by one. */
-    private suspend fun markAll(copies: List<Copy>, watched: Boolean) {
+    private suspend fun markAll(copies: List<Copy>, watched: Boolean, suffix: String) {
         var failures = 0
         copies.forEachIndexed { i, copy ->
-            failures = if (send(copy.ratingKey, 0, copy.durationMs, watched)) 0 else failures + 1
+            failures = if (send(copy.ratingKey, 0, copy.durationMs, watched, suffix)) 0 else failures + 1
             if (failures == 2) {
                 val rest = copies.drop(i + 1)
-                val tag = ServerRef.tagOf(copy.ratingKey)
-                val serverId = repository.setups.first().firstOrNull { it.tag == tag }?.serverId ?: return
+                val serverId = serverIdOf(ServerRef.tagOf(copy.ratingKey), suffix) ?: return
                 val at = clock()
-                repository.store.updatePending { held ->
+                repository.store.updatePending({ held ->
                     PendingReports.addAll(held, rest.map { PendingReports.Report(serverId, it.ratingKey, 0, it.durationMs, watched, at) })
-                }
+                }, suffix)
                 return
             }
         }
@@ -275,12 +303,12 @@ class MediaServerWatch internal constructor(
     fun opening(ratingKey: String, offsetMs: Long, durationMs: Long, episodeOf: EpisodeOf? = null, seenSec: Long? = null): String {
         val videoId = ServerKeys.videoId(ratingKey)
         offsets[videoId] = Offset(offsetMs, durationMs, seenSec)
-        val target = Target(listOf(Copy(ratingKey, durationMs, checkLength = false)))
+        val target = Target(listOf(Copy(ratingKey, durationMs, checkLength = false)), MediaScope.suffixNow())
         targets[videoId] = target
         if (episodeOf != null) playingEpisodes[videoId] = episodeOf else playingEpisodes.remove(videoId)
         // The same title on other servers joins once found; with one server there is nothing to find.
         if (library.serverCount != 1) scope.launch {
-            val others = othersOf(ratingKey, episodeOf)
+            val others = othersOf(ratingKey, episodeOf, target.suffix)
             if (others.isNotEmpty()) target.copies = target.copies + others
         }
         return videoId
@@ -329,24 +357,25 @@ class MediaServerWatch internal constructor(
 
     /** A position from the player, every few seconds. */
     fun progress(videoId: String, positionMs: Long, durationMs: Long, seriesId: String?, season: Int, episode: Int, paused: Boolean = false) {
-        if (!reportsForProfile() || positionMs <= 0 || durationMs <= 0) return
+        // Read now, not in the background: by then the player may have closed.
+        val known = targets[videoId]
+        if (!(known?.reports ?: reportsForProfile()) || positionMs <= 0 || durationMs <= 0) return
         if (ServerKeys.videoRatingKey(videoId) != null) {
             offsets[videoId] = Offset(positionMs, durationMs)
         } else if (!library.connected || videoId in unknown) {
             return
         }
-        // Read now, not in the background: by then the player may have closed.
-        val known = targets[videoId]
         val stopsBefore = stops[videoId]
         val open = { stops[videoId] == stopsBefore }
+        val suffix = known?.suffix ?: MediaScope.suffixNow()
         scope.launch {
-            val target = known ?: targetFor(videoId, seriesId, season, episode) ?: return@launch
+            val target = known ?: targetFor(videoId, seriesId, season, episode, suffix) ?: return@launch
             if (known == null && !open()) targets.remove(videoId, target)
             val now = clock()
             val watched = WatchRules.isWatched(positionMs, durationMs)
             if (watched && !target.marked) {
                 target.marked = true
-                target.copies.forEach { send(it.ratingKey, positionMs, durationMs, watched = true) }
+                target.copies.forEach { send(it.ratingKey, positionMs, durationMs, watched = true, suffix) }
             }
             if (now - target.lastSentMs < REPORT_EVERY_MS) return@launch
             target.lastSentMs = now
@@ -357,10 +386,12 @@ class MediaServerWatch internal constructor(
     /** The player closed. */
     fun stopped(videoId: String, positionMs: Long, durationMs: Long) {
         // A player torn down before it started has no position; sending 0 would lose the resume point.
-        if (!reportsForProfile() || positionMs <= 0 || durationMs <= 0) {
+        val known = targets[videoId]
+        if (!(known?.reports ?: reportsForProfile()) || positionMs <= 0 || durationMs <= 0) {
             // Nothing to report, but a stream the server prepared for it is no longer needed.
             val key = ServerKeys.videoRatingKey(videoId)?.takeIf { ServerRef.tagOf(it) != ServerRef.PLEX_TAG } ?: return
-            scope.launch { runCatchingUnlessCancelled { repository.sessionFor(key)?.endTranscode(key) } }
+            val suffix = known?.suffix ?: MediaScope.suffixNow()
+            scope.launch { runCatchingUnlessCancelled { sessionFor(key, suffix)?.endTranscode(key) } }
             return
         }
         stops.merge(videoId, 1, Int::plus)
@@ -373,7 +404,7 @@ class MediaServerWatch internal constructor(
             for (copy in target.copies) {
                 if (ServerRef.tagOf(copy.ratingKey) == ServerRef.PLEX_TAG) continue
                 sending.withLock {
-                    runCatchingUnlessCancelled { repository.sessionFor(copy.ratingKey)?.finished(copy.ratingKey, durationMs) }
+                    runCatchingUnlessCancelled { sessionFor(copy.ratingKey, target.suffix)?.finished(copy.ratingKey, durationMs) }
                 }
             }
         }
@@ -383,7 +414,7 @@ class MediaServerWatch internal constructor(
         for (copy in target.copies) {
             // A copy of another length would move that server's position somewhere else.
             if (copy.checkLength && !WatchRules.sameLength(durationMs, copy.durationMs)) continue
-            send(copy.ratingKey, positionMs, durationMs, watched = null, state = state, current = current)
+            send(copy.ratingKey, positionMs, durationMs, watched = null, target.suffix, state = state, current = current)
         }
     }
 
@@ -393,6 +424,8 @@ class MediaServerWatch internal constructor(
         positionMs: Long,
         durationMs: Long,
         watched: Boolean?,
+        /** Whose account it is for; see [MediaScope.suffixNow]. */
+        suffix: String,
         state: String = "stopped",
         /** Asked just before sending: false drops the report, whose playback has since ended. */
         current: () -> Boolean = { true },
@@ -400,22 +433,34 @@ class MediaServerWatch internal constructor(
         // In order, so a late "playing" cannot undo a "stopped".
         return sending.withLock {
             if (!current()) return@withLock true
-            val tag = ServerRef.tagOf(ratingKey)
-            val serverId = repository.setups.first().firstOrNull { it.tag == tag }?.serverId ?: return@withLock true
+            // Another account's by now, so it can only be held; a title still playing has nothing to hold.
+            if (watched == null && state != "stopped" && MediaScope.suffixNow() != suffix) return@withLock true
+            val serverId = serverIdOf(ServerRef.tagOf(ratingKey), suffix) ?: return@withLock true
             val report = PendingReports.Report(serverId, ratingKey, positionMs, durationMs, watched, clock())
-            val session = repository.sessionFor(ratingKey)
+            val session = sessionFor(ratingKey, suffix)
             val ok = session != null && deliver(session, report, state)
-            val held = repository.store.pendingReports()
+            val held = repository.store.pendingReports(suffix)
             if (!ok) {
                 Log.w(TAG, "watch state not sent; kept for later")
-                repository.store.updatePending { PendingReports.add(it, report) }
+                repository.store.updatePending({ PendingReports.add(it, report) }, suffix)
             } else if (held.isNotEmpty()) {
                 // This one is newer than anything held for the same title, and the server is back.
-                repository.store.updatePending { PendingReports.without(it, serverId, ratingKey) }
+                repository.store.updatePending({ PendingReports.without(it, serverId, ratingKey) }, suffix)
                 flush()
             }
             ok
         }
+    }
+
+    /** The session of the server a key belongs to, or null when the account kept under [suffix] is not the one in use. */
+    private suspend fun sessionFor(ratingKey: String, suffix: String): TaggedSession? =
+        if (MediaScope.suffixNow() != suffix) null
+        else repository.sessionFor(ratingKey)?.takeIf { MediaScope.suffixNow() == suffix }
+
+    /** The id reports to the server tagged [tag] are filed under, for the account kept under [suffix]. */
+    private suspend fun serverIdOf(tag: String, suffix: String): String? {
+        val here = repository.setups.first().firstOrNull { it.tag == tag }?.serverId
+        return if (MediaScope.suffixNow() == suffix) here else repository.store.serverIdOf(tag, suffix)
     }
 
     private suspend fun deliver(session: MediaServerSession, report: PendingReports.Report, state: String): Boolean = runCatchingUnlessCancelled {
@@ -432,12 +477,15 @@ class MediaServerWatch internal constructor(
      * longer set up goes; one for a server that does not answer stays. Call holding [sending].
      */
     private suspend fun flush() {
-        val held = repository.store.pendingReports()
+        val suffix = MediaScope.suffixNow()
+        val held = repository.store.pendingReports(suffix)
         if (held.isEmpty()) return
         // Nothing set up yet (or its setup not readable this moment): keep them; signing out
         // clears them itself.
         val setups = repository.setups.first().ifEmpty { return }
         val sessions = repository.sessions().associateBy { it.serverId }
+        // These are the next account's servers: what is held waits until this one is back.
+        if (MediaScope.suffixNow() != suffix) return
         for (report in held) {
             val now = clock()
             val setUp = setups.any { it.serverId == report.serverId && it.tag == ServerRef.tagOf(report.ratingKey) }
@@ -449,15 +497,17 @@ class MediaServerWatch internal constructor(
                     ?: continue
                 PendingReports.isStale(report, item.lastViewedAt, now) || deliver(session, report, "stopped")
             }
-            if (done) repository.store.updatePending { PendingReports.without(it, report.serverId, report.ratingKey) }
+            if (done) repository.store.updatePending({ PendingReports.without(it, report.serverId, report.ratingKey) }, suffix)
         }
     }
 
-    private suspend fun targetFor(videoId: String, seriesId: String?, season: Int, episode: Int): Target? {
-        targets[videoId]?.let { return it }
+    private suspend fun targetFor(videoId: String, seriesId: String?, season: Int, episode: Int, suffix: String): Target? {
+        targets[videoId]?.takeIf { it.suffix == suffix }?.let { return it }
+        // The servers and links to look in are the next account's by now.
+        if (MediaScope.suffixNow() != suffix) return null
         ServerKeys.videoRatingKey(videoId)?.let { key ->
             val own = Copy(key, offsets[videoId]?.durationMs ?: 0, checkLength = false)
-            return Target(listOf(own) + othersOf(key, playingEpisodes[videoId])).also { targets[videoId] = it }
+            return Target(listOf(own) + othersOf(key, playingEpisodes[videoId], suffix), suffix).also { targets[videoId] = it }
         }
         if (repository.setups.first().isEmpty() || !repository.store.reportsPlaylistWatch()) return null
         val copies: List<Copy>
@@ -466,11 +516,11 @@ class MediaServerWatch internal constructor(
             copies = keys.map { Copy(it, dao.item(it)?.durationMs ?: 0, checkLength = true) }
         } else {
             // Read when the show was opened, so this also works if a server has since gone away.
-            episodes[videoId]?.let { return Target(it.copies).also { found -> targets[videoId] = found } }
+            episodes[videoId]?.let { return Target(it.copies, suffix).also { found -> targets[videoId] = found } }
             val shows = library.ratingKeysFor("s", seriesId).ifEmpty { return null.also { unknown.add(videoId) } }
             var answered = false
             copies = shows.mapNotNull { show ->
-                val list = repository.sessionFor(show)?.episodes(show) ?: return@mapNotNull null
+                val list = sessionFor(show, suffix)?.episodes(show) ?: return@mapNotNull null
                 answered = true
                 list.singleOrNull { it.season == season && it.episode == episode }
                     ?.let { Copy(it.ratingKey, it.durationMs, checkLength = true) }
@@ -478,14 +528,14 @@ class MediaServerWatch internal constructor(
             if (!answered) return null
             if (copies.isEmpty()) return null.also { unknown.add(videoId) }
         }
-        return Target(copies).also { targets[videoId] = it }
+        return Target(copies, suffix).also { targets[videoId] = it }
     }
 
     /**
      * The same title on the other servers set up, for a server title being played: a movie or show
      * by its TMDB id, an episode by its show's TMDB id and its season and number. None with one server.
      */
-    private suspend fun othersOf(key: String, episodeOf: EpisodeOf?): List<Copy> {
+    private suspend fun othersOf(key: String, episodeOf: EpisodeOf?, suffix: String): List<Copy> {
         if (repository.setups.first().size < 2) return emptyList()
         val tag = ServerRef.tagOf(key)
         return runCatching {
@@ -497,7 +547,7 @@ class MediaServerWatch internal constructor(
             } else {
                 val tmdb = dao.serverTmdbId(episodeOf.showKey)?.takeIf { it.isNotBlank() } ?: return emptyList()
                 dao.serverRatingKeysByTmdb("s", tmdb).filter { ServerRef.tagOf(it) != tag }.mapNotNull { show ->
-                    repository.sessionFor(show)?.episodes(show)
+                    sessionFor(show, suffix)?.episodes(show)
                         ?.singleOrNull { it.season == episodeOf.season && it.episode == episodeOf.episode }
                         ?.let { Copy(it.ratingKey, it.durationMs, checkLength = true) }
                 }

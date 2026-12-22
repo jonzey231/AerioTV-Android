@@ -118,7 +118,7 @@ class MediaServerStoreTest {
         store.signIn("t", "n", true)
         store.setServer(MediaTesting.server())
         store.setLibraries(setOf("1"))
-        store.updatePending { listOf(PendingReports.Report("srv1", "1", 5, 10, null, 1)) }
+        store.updatePending({ listOf(PendingReports.Report("srv1", "1", 5, 10, null, 1)) })
         clock.advance(1_000)
         store.signOut()
         assertNull(store.plex.first())
@@ -138,10 +138,25 @@ class MediaServerStoreTest {
 
     @Test fun pendingReportsRoundTrip() = runBlocking {
         val r = PendingReports.Report("srv1", "42", 1000, 2000, null, 77)
-        store.updatePending { PendingReports.add(it, r) }
+        store.updatePending({ PendingReports.add(it, r) })
         assertEquals(listOf(r), store.pendingReports())
-        store.updatePending { PendingReports.without(it, "srv1", "42") }
+        store.updatePending({ PendingReports.without(it, "srv1", "42") })
         assertTrue(store.pendingReports().isEmpty())
+    }
+
+    /** A report made before the profile changed is held for the account it was made with. */
+    @Test fun reportsAreHeldForTheAccountTheyWereMadeWith() = runBlocking {
+        MediaScope.setPerProfile(true)
+        store.signIn("t", "n", false)
+        store.setServer(MediaTesting.server())
+        val r = PendingReports.Report("srv1", "42", 5, 10, null, 1)
+        activateProfile("p2")
+        store.updatePending({ it + r }, "")
+        assertTrue(store.pendingReports().isEmpty())
+        assertEquals(listOf(r), store.pendingReports(""))
+        assertEquals("srv1", store.serverIdOf("plex", ""))
+        assertNull("the profile has no server of its own", store.serverIdOf("plex", "@prof:p2"))
+        assertNull(store.serverIdOf("emby-8d3c", ""))
     }
 
     @Test fun playlistWatchIsOnUntilTurnedOff() = runBlocking {
