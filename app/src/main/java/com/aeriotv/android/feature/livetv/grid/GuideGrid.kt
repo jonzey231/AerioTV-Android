@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -538,19 +539,26 @@ fun GuideGrid(
     // viewportStartMs again, the text cache below never saw a settled
     // viewport, and cells measured while clipped at the strip edge kept
     // their few-character layouts ("Spo...") for good.
-    androidx.compose.runtime.LaunchedEffect(state.viewportStartMs) {
-        val to = state.viewportStartMs
-        if (!state.viewportChangeAnimated) {
-            state.drawViewportStartMs = to; return@LaunchedEffect
+    //
+    // snapshotFlow, not an effect key (perf 2026-12-22): keyed on
+    // state.viewportStartMs the effect read the viewport in composition, so
+    // every Left or Right recomposed the whole grid before the pan began.
+    // collectLatest keeps what the key gave: a new target cancels the ease in
+    // flight and starts from where the draw offset is.
+    androidx.compose.runtime.LaunchedEffect(state) {
+        snapshotFlow { state.viewportStartMs }.collectLatest { to ->
+            if (!state.viewportChangeAnimated) {
+                state.drawViewportStartMs = to; return@collectLatest
+            }
+            val from = state.drawViewportStartMs
+            if (from != to) {
+                androidx.compose.animation.core.Animatable(0f).animateTo(
+                    1f,
+                    animationSpec = androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                ) { state.drawViewportStartMs = from + ((to - from) * value.toDouble()).toLong() }
+            }
+            state.drawViewportStartMs = to
         }
-        val from = state.drawViewportStartMs
-        if (from != to) {
-            androidx.compose.animation.core.Animatable(0f).animateTo(
-                1f,
-                animationSpec = androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-            ) { state.drawViewportStartMs = from + ((to - from) * value.toDouble()).toLong() }
-        }
-        state.drawViewportStartMs = to
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalLogoCache provides logoCache) {
     Box(modifier = modifier) {
