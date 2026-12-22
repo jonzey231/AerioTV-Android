@@ -195,7 +195,8 @@ class ServerComposablesTest {
             every { revision } returns MutableStateFlow(0)
             coEvery { ratingKeys("m", "uuid", 42) } returns listOf("9")
             coEvery { ratingKeys("m", "none", null) } returns emptyList()
-            coEvery { nextEpisode("5") } returns (episode to true)
+            coEvery { episodes("5") } returns listOf(episode)
+            coEvery { sharesWatch() } returns true
         }
         val owner = TestViewModels(vm(copy))
         var next: Pair<ServerItem, Boolean>? = null

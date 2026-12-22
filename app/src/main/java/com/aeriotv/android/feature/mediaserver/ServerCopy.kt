@@ -3,6 +3,7 @@ package com.aeriotv.android.feature.mediaserver
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,8 +40,10 @@ class ServerCopyViewModel @Inject constructor(
         return library.copiesOf(kind, tmdbId).serverRatingKeys.filter { it != ratingKey }
     }
 
-    suspend fun nextEpisode(showKey: String): Pair<ServerItem, Boolean>? =
-        repository.sessionFor(showKey)?.episodes(showKey)?.let(ServerNextEpisode::pick)
+    suspend fun episodes(showKey: String): List<ServerItem>? = repository.sessionFor(showKey)?.episodes(showKey)
+
+    /** Whether the playlist and the servers keep one place in a title they both have. */
+    suspend fun sharesWatch(): Boolean = repository.store.reportsPlaylistWatch()
 }
 
 /** Every server's copy of a playlist title, one per server, alphabetical. [kind] is "m" or "s". */
@@ -65,22 +68,30 @@ fun rememberOtherServerCopies(kind: String, tmdbId: String?, ratingKey: String):
     return keys
 }
 
-/** The next episode to play on each of [showKeys], in the same order; a show with none is left out. */
+/**
+ * The next episode to play on each of [showKeys], in the same order; a show with none is left out.
+ * [playlistNext] is the one the playlist's copy of the show plays next.
+ */
 @Composable
-fun rememberNextServerEpisodes(showKeys: List<String>): List<Pair<ServerItem, Boolean>> {
+fun rememberNextServerEpisodes(
+    showKeys: List<String>,
+    playlistNext: ServerNextEpisode.PlaylistNext? = null,
+): List<Pair<ServerItem, Boolean>> {
     val viewModel: ServerCopyViewModel = hiltViewModel()
-    val next by produceState(emptyList<Pair<ServerItem, Boolean>>(), showKeys) {
+    val shared by produceState(false, showKeys) { value = showKeys.isNotEmpty() && viewModel.sharesWatch() }
+    val shows by produceState(emptyList<List<ServerItem>>(), showKeys) {
         // Every server is asked at once and each button shows as its answer comes, in server
         // order, so a slow server never holds up another's button.
-        val found = arrayOfNulls<Pair<ServerItem, Boolean>>(showKeys.size)
+        val found = arrayOfNulls<List<ServerItem>>(showKeys.size)
         kotlinx.coroutines.coroutineScope {
             showKeys.forEachIndexed { i, key ->
                 launch {
-                    found[i] = viewModel.nextEpisode(key) ?: return@launch
+                    found[i] = viewModel.episodes(key) ?: return@launch
                     value = found.filterNotNull()
                 }
             }
         }
     }
-    return next
+    val at = playlistNext.takeIf { shared }
+    return remember(shows, at) { shows.mapNotNull { ServerNextEpisode.pick(it, at) } }
 }

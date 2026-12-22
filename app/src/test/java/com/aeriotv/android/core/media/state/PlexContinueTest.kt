@@ -14,27 +14,27 @@ class PlexContinueTest {
 
     @Test
     fun aServerOnlyMovieUsesItsServerId() {
-        val chosen = ServerContinue.choose(listOf(row("5")), emptySet())
+        val chosen = ServerContinue.choose(listOf(row("5")), emptyMap())
         assertEquals(listOf("plex:5"), chosen.map { it.movieId })
         assertTrue(chosen.single().onlyOnServer)
     }
 
     @Test
     fun aMovieInBothUsesThePlaylistCopy() {
-        val chosen = ServerContinue.choose(listOf(row("5", linked = "uuid-1")), emptySet())
+        val chosen = ServerContinue.choose(listOf(row("5", linked = "uuid-1")), emptyMap())
         assertEquals(listOf("uuid-1"), chosen.map { it.movieId })
         assertFalse(chosen.single().onlyOnServer)
     }
 
     @Test
     fun aTitleAlreadyStartedHereIsListedOnce() {
-        val chosen = ServerContinue.choose(listOf(row("5", linked = "uuid-1"), row("6")), setOf("uuid-1"))
+        val chosen = ServerContinue.choose(listOf(row("5", linked = "uuid-1"), row("6")), mapOf("uuid-1" to ListedHere(1_000)))
         assertEquals(listOf("plex:6"), chosen.map { it.movieId })
     }
 
     @Test
     fun twoServerCopiesOfOneTitleShowOnce() {
-        val chosen = ServerContinue.choose(listOf(row("5", linked = "uuid-1"), row("6", linked = "uuid-1")), emptySet())
+        val chosen = ServerContinue.choose(listOf(row("5", linked = "uuid-1"), row("6", linked = "uuid-1")), emptyMap())
         assertEquals(1, chosen.size)
     }
 
@@ -45,7 +45,7 @@ class PlexContinueTest {
 
     @Test
     fun oneEntryPerShowTheNewestEpisode() {
-        val chosen = ServerContinue.chooseEpisodes(listOf(ep("5", 10), ep("5", 20), ep("6", 15)), emptySet())
+        val chosen = ServerContinue.chooseEpisodes(listOf(ep("5", 10), ep("5", 20), ep("6", 15)), emptyMap())
         assertEquals(listOf("e520", "e615"), chosen.map { it.episodeKey })
     }
 
@@ -57,7 +57,24 @@ class PlexContinueTest {
 
     @Test
     fun aShowAlreadyListedFromThisAppIsLeftOut() {
-        val chosen = ServerContinue.chooseEpisodes(listOf(ep("5", 10, linked = "77"), ep("6", 5)), setOf("77"))
+        val chosen = ServerContinue.chooseEpisodes(listOf(ep("5", 10, linked = "77"), ep("6", 5)), mapOf("77" to ListedHere(10_000, 1, 1)))
         assertEquals(listOf("6"), chosen.map { it.showKey })
+    }
+
+    @Test
+    fun aTitleWatchedElsewhereSinceReplacesThisAppsEntry() {
+        val here = mapOf("uuid-1" to ListedHere(1_000_000))
+        fun chosen(at: Long) = ServerContinue.choose(listOf(row("5", linked = "uuid-1").copy(lastViewedAt = at)), here).size
+        assertEquals("the report of a play here arrives moments later", 0, chosen(1_100))
+        assertEquals(1, chosen(1_200))
+    }
+
+    @Test
+    fun aShowReplacesThisAppsEntryOnlyWithAnotherEpisodeWatchedSince() {
+        val later = listOf(ep("5", 5_000, linked = "77"))
+        fun chosen(here: ListedHere) = ServerContinue.chooseEpisodes(later, mapOf("77" to here)).size
+        assertEquals("episode 2 on the server is newer than episode 1 here", 1, chosen(ListedHere(1_000_000, 1, 1)))
+        assertEquals("the same episode keeps this app's entry", 0, chosen(ListedHere(1_000_000, 1, 2)))
+        assertEquals("watched here last", 0, chosen(ListedHere(6_000_000, 1, 1)))
     }
 }

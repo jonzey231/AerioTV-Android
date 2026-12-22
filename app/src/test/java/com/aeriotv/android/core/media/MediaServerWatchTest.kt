@@ -55,6 +55,10 @@ class MediaServerWatchTest {
     private val library = mockk<MediaServerLibrary> {
         every { connected } answers { this@MediaServerWatchTest.connected }
         every { serverCount } returns 1
+        every { playlistKey } returns MutableStateFlow("pl")
+        coEvery { playlistItemKey(any(), any()) } answers {
+            links.entries.firstOrNull { it.key.first == firstArg<String>() && it.value == secondArg<String>() }?.key?.second
+        }
         coEvery { ratingKeyFor(any(), any()) } answers { links[firstArg<String>() to secondArg<String>()] }
         coEvery { resolveCopy(any(), any(), any()) } answers { links[firstArg<String>() to secondArg<String>()] }
         coEvery { ratingKeysFor(any(), any()) } answers { listOfNotNull(links[firstArg<String>() to secondArg<String>()]) }
@@ -370,6 +374,36 @@ class MediaServerWatchTest {
         // The position read is used for the report too, with no second episode read.
         w.progress("ep-2", 700_000, 2_400_000, "77", 1, 2); advanceUntilIdle()
         assertEquals("502", session!!.timelines.single().ratingKey)
+    }
+
+    // The playlist's copy of a server title being played
+
+    @Test fun aServerEpisodeNamesThePlaylistsCopyAndWhatFollowsIt() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        w.showOpened("77", season(3, 1, 2)); advanceUntilIdle()
+        val id = w.opening("502", 0, 2_400_000, MediaServerWatch.EpisodeOf("500", 1, 2))
+        val copy = w.playlistCopy(id)!!
+        assertEquals(listOf("ep-2", "77", 1, 2), listOf(copy.videoId, copy.seriesId, copy.season, copy.episode))
+        assertEquals(listOf("ep-3"), copy.later.map { it.videoId })
+    }
+
+    @Test fun aShowNotOpenedYetIsStillNamed() = runTest {
+        val w = watch()
+        links["s" to "77"] = "500"
+        val copy = w.playlistCopy(w.opening("502", 0, 2_400_000, MediaServerWatch.EpisodeOf("500", 1, 2)))!!
+        assertNull(copy.videoId)
+        assertEquals("77", copy.seriesId)
+    }
+
+    @Test fun aServerMovieNamesThePlaylistsCopyUnlessTheTwoAreKeptApart() = runTest {
+        val w = watch()
+        links["m" to "uuid-1"] = "42"
+        assertEquals("uuid-1", w.playlistCopy(w.opening("42", 0, 6_000_000))!!.videoId)
+        assertNull("only on the server", w.playlistCopy(w.opening("43", 0, 6_000_000)))
+        assertNull("a playlist title is its own", w.playlistCopy("uuid-1"))
+        reportsPlaylist = false
+        assertNull(w.playlistCopy("plex://42"))
     }
 
     @Test fun movieOpenedReadsTheServerElseTheLastSync() = runTest {

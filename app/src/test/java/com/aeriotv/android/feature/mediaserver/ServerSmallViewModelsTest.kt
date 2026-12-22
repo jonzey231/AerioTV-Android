@@ -450,10 +450,10 @@ class ServerCopyViewModelTest {
         assertEquals(listOf("9"), vm.ratingKeys("m", "uuid", 42))
         // One server: no other copies, and nothing is asked of the library.
         assertEquals(emptyList<String>(), vm.otherCopies("m", 42, "9"))
-        assertEquals("52" to false, vm.nextEpisode("5")?.let { it.first.ratingKey to it.second })
-        assertNull(vm.nextEpisode("6"))
+        assertEquals("52" to false, vm.episodes("5")?.let { com.aeriotv.android.core.media.plex.ServerNextEpisode.pick(it) }?.let { it.first.ratingKey to it.second })
+        assertNull(vm.episodes("6"))
         MediaTesting.stubSessions(repository) { null }
-        assertNull(vm.nextEpisode("5"))
+        assertNull(vm.episodes("5"))
     }
 
     @Test

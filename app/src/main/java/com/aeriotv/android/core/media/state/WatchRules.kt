@@ -1,5 +1,6 @@
 package com.aeriotv.android.core.media.state
 
+import com.aeriotv.android.core.data.db.entity.WatchProgressEntity
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -26,4 +27,9 @@ object WatchRules {
      */
     fun serverResume(serverOffsetMs: Long, serverSeenSec: Long, localUpdatedMs: Long): Long? =
         serverOffsetMs.takeIf { it > 0 && serverSeenSec * 1000 > localUpdatedMs }
+
+    /** Whether a server title should resume from its playlist copy's row [local], which is newer than what the server has. */
+    fun resumesFromPlaylist(local: WatchProgressEntity, serverDurationMs: Long, serverSeenSec: Long): Boolean =
+        !local.isFinished && local.positionMs > 0 && local.updatedAt > serverSeenSec * 1000 &&
+            sameLength(local.durationMs, serverDurationMs)
 }

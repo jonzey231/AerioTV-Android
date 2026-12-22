@@ -270,6 +270,7 @@ class ServerPlayViewModel @Inject constructor(
                             val e = item.episode ?: return@let null
                             com.aeriotv.android.core.media.MediaServerWatch.EpisodeOf(show, s, e)
                         },
+                        seenSec = if (fromStart) null else item.lastViewedAt,
                     ),
                 )
             } else {

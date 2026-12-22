@@ -1,5 +1,6 @@
 package com.aeriotv.android.feature.movies
 
+import com.aeriotv.android.core.media.state.ListedHere
 import com.aeriotv.android.feature.mediaserver.RequestNote
 import com.aeriotv.android.ui.scale.subtext
 import androidx.compose.foundation.background
@@ -195,7 +196,7 @@ fun MediaTabContent(
                     tmdbId = m?.tmdbId, isMovie = true, plot = m?.plot, watchedAtMs = r.updatedAt,
                 )
             }.filter { it.item?.key !in hiddenTitles }.let { local ->
-                val listed = local.mapNotNull { it.item?.movieUuid }.toSet()
+                val listed = local.mapNotNull { p -> p.item?.movieUuid?.let { it to ListedHere(p.watchedAtMs) } }.toMap()
                 val fromServer = com.aeriotv.android.core.media.state.ServerContinue.choose(plexStarted, listed).mapNotNull { p ->
                     val m = if (p.onlyOnServer) null else viewModel.movieByUuid(p.movieId)
                     val id = if (p.onlyOnServer || m != null) p.movieId else com.aeriotv.android.core.media.ServerKeys.movieId(p.row.ratingKey)
@@ -211,7 +212,7 @@ fun MediaTabContent(
                         watchedAtMs = p.row.lastViewedAt * 1000L,
                     )
                 }.filter { it.item?.key !in hiddenTitles }
-                (local + fromServer).distinctBy { it.key }.sortedByDescending { it.watchedAtMs }.take(12)
+                (fromServer + local).distinctBy { it.item?.key ?: it.key }.sortedByDescending { it.watchedAtMs }.take(12)
             }
         } else {
             rows.filter { it.vodType == "episode" && it.seriesId != null }
@@ -229,7 +230,7 @@ fun MediaTabContent(
                         watchedAtMs = r.updatedAt,
                     )
                 }.filter { it.item?.key !in hiddenTitles }.let { local ->
-                    val listed = local.mapNotNull { it.item?.seriesId?.toString() }.toSet()
+                    val listed = local.mapNotNull { p -> p.item?.seriesId?.let { it.toString() to ListedHere(p.watchedAtMs, p.season, p.episode) } }.toMap()
                     val fromServer = com.aeriotv.android.core.media.state.ServerContinue.chooseEpisodes(plexEpisodes, listed).mapNotNull { e ->
                         val series = e.linkedSeriesKey?.toIntOrNull()?.let { viewModel.seriesById(it) }
                         val sid = e.seriesId.toIntOrNull()
@@ -246,7 +247,7 @@ fun MediaTabContent(
                             watchedAtMs = e.lastViewedAt * 1000L,
                         )
                     }.filter { it.item?.key !in hiddenTitles }
-                    (local + fromServer).distinctBy { it.key }.sortedByDescending { it.watchedAtMs }.take(12)
+                    (fromServer + local).distinctBy { it.item?.key ?: it.key }.sortedByDescending { it.watchedAtMs }.take(12)
                 }
         }
     }

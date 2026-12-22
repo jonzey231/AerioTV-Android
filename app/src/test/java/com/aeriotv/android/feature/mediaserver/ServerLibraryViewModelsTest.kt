@@ -67,7 +67,7 @@ class ServerLibraryViewModelsTest {
     private val revision = MutableStateFlow(0)
     private val library = mockk<MediaServerLibrary>(relaxed = true) { every { revision } returns this@ServerLibraryViewModelsTest.revision }
     private val watch = mockk<MediaServerWatch>(relaxed = true) {
-        every { opening(any(), any(), any()) } answers { "plex://" + firstArg<String>() }
+        every { opening(any(), any(), any(), any(), any()) } answers { "plex://" + firstArg<String>() }
     }
 
     private val movies = ServerLibrary("1", "Movies", ServerLibraryType.MOVIE)
@@ -300,7 +300,7 @@ class ServerLibraryViewModelsTest {
         assertEquals("Heat", s.title)
         assertEquals("plex://9", s.videoId)
         assertNull(s.error)
-        verify { watch.opening("9", 60_000, 600_000) }
+        verify { watch.opening("9", 60_000, 600_000, null, 0) }
     }
 
     @Test

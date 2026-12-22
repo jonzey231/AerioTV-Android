@@ -11,24 +11,37 @@ data class ServerStarted(
     val onlyOnServer: Boolean,
 )
 
+/** An entry Continue Watching holds from this app: when it was watched, and the episode for a show. */
+data class ListedHere(val watchedAtMs: Long, val season: Int? = null, val episode: Int? = null)
+
 object ServerContinue {
+    /** A play here reaches the server moments later, and clocks differ: only this much newer is another play. */
+    private const val NEWER_BY_MS = 120_000L
+
+    private fun newer(lastViewedSec: Long, here: ListedHere) = lastViewedSec * 1000 > here.watchedAtMs + NEWER_BY_MS
+
     /**
-     * The server's partly watched movies that Continue Watching does not already hold. A title
-     * started in this app is listed once, with this app's progress; [alreadyListed] are those ids.
+     * The server's partly watched movies that Continue Watching does not already hold, or that were
+     * watched elsewhere since. The entry returned replaces this app's, by the same id;
+     * [alreadyListed] are this app's, by id.
      */
-    fun choose(started: List<ServerStartedRow>, alreadyListed: Set<String>): List<ServerStarted> =
+    fun choose(started: List<ServerStartedRow>, alreadyListed: Map<String, ListedHere>): List<ServerStarted> =
         started.mapNotNull { row ->
             val linked = row.linkedItemKey
             val id = linked ?: ServerKeys.movieId(row.ratingKey)
-            if (id in alreadyListed) null else ServerStarted(row, id, onlyOnServer = linked == null)
+            if (alreadyListed[id]?.let { !newer(row.lastViewedAt, it) } == true) null else ServerStarted(row, id, onlyOnServer = linked == null)
         }.distinctBy { it.movieId }
 
     /**
      * One entry per show: the episode most recently played. A show also in the playlist that
-     * Continue Watching already holds from this app is left out ([alreadyListed] are series ids).
+     * Continue Watching already holds from this app is left out, unless another episode was watched
+     * elsewhere since; that one then replaces this app's ([alreadyListed] is by series id).
      */
-    fun chooseEpisodes(started: List<ServerStartedEpisode>, alreadyListed: Set<String>): List<ServerStartedEpisode> =
-        started.filter { (it.linkedSeriesKey ?: ServerKeys.seriesId(it.showKey)?.toString()) !in alreadyListed }
+    fun chooseEpisodes(started: List<ServerStartedEpisode>, alreadyListed: Map<String, ListedHere>): List<ServerStartedEpisode> =
+        started.filter {
+            val here = alreadyListed[it.seriesId] ?: return@filter true
+            (it.season != here.season || it.episode != here.episode) && newer(it.lastViewedAt, here)
+        }
             .sortedByDescending { it.lastViewedAt }
             .distinctBy { it.showKey }
 }

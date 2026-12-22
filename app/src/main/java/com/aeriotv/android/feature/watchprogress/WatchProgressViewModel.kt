@@ -8,7 +8,9 @@ import com.aeriotv.android.core.data.db.dao.WatchProgressDao
 import com.aeriotv.android.core.data.db.entity.WatchProgressEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import com.aeriotv.android.core.media.state.WatchRules
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -180,7 +182,51 @@ class WatchProgressViewModel @Inject constructor(
     fun movieOpened(videoId: String, tmdbId: String? = null) = mediaServer.movieOpened(videoId, tmdbId)
 
     /** The saved row, or a media server's newer position for the same title. */
-    suspend fun get(videoId: String): WatchProgressEntity? = mediaServer.resume(videoId, dao.getOnce(videoId))
+    suspend fun get(videoId: String): WatchProgressEntity? {
+        if (com.aeriotv.android.core.media.ServerKeys.videoRatingKey(videoId) != null) return serverResume(videoId)
+        val row = dao.getOnce(videoId)
+        if (row?.vodType == "episode" && row.seriesId != null) savedEpisodes[videoId] = row
+        return mediaServer.resume(videoId, row)
+    }
+
+    /** A server title resumes where the server says, or where its playlist copy was left if that was later. */
+    private suspend fun serverResume(videoId: String): WatchProgressEntity? {
+        val server = mediaServer.resume(videoId, null)
+        val opened = mediaServer.opened(videoId) ?: return server
+        val seenSec = opened.seenSec ?: return server
+        val row = playlistCopy(videoId)?.let { dao.getOnce(it.videoId) } ?: return server
+        return if (WatchRules.resumesFromPlaylist(row, opened.durationMs, seenSec)) row.copy(videoId = videoId) else server
+    }
+
+    /**
+     * The saved row of each episode opened in this player. Played from Continue Watching its show is
+     * often not loaded, so the player cannot say which show and episode it is; the row can.
+     */
+    private val savedEpisodes = java.util.concurrent.ConcurrentHashMap<String, WatchProgressEntity>()
+
+    private class Found(val episode: PlaylistEpisode?)
+
+    /** The playlist's copy of each server title played here, looked for once per title. */
+    private val playlistCopies = java.util.concurrent.ConcurrentHashMap<String, Found>()
+
+    private suspend fun playlistCopy(serverVideoId: String): PlaylistEpisode? {
+        playlistCopies[serverVideoId]?.let { return it.episode }
+        val copy = mediaServer.playlistCopy(serverVideoId)
+        val id = copy?.videoId
+        val found = when {
+            copy == null -> null
+            id != null -> PlaylistEpisode(
+                id, copy.title, copy.posterUrl, copy.seriesId, copy.season, copy.episode,
+                encodeQueue(copy.later.take(QUEUE_MAX).map { UpNextEntry(it.videoId, it.title, it.posterUrl, null, it.season, it.episode) }),
+            )
+            // The show was not opened since the app started: what was saved of it names its episodes.
+            else -> copy.seriesId?.let { series ->
+                PlaylistEpisode.find(dao.observeEpisodesForSeries(series).first(), series, copy.season, copy.episode)
+            }
+        }
+        playlistCopies[serverVideoId] = Found(found)
+        return found
+    }
 
     fun playbackStopped(videoId: String, positionMs: Long, durationMs: Long) =
         mediaServer.stopped(videoId, positionMs, durationMs)
@@ -212,13 +258,29 @@ class WatchProgressViewModel @Inject constructor(
         upNextQueue: String? = null,
         paused: Boolean = false,
     ) {
-        mediaServer.progress(videoId, positionMs, durationMs, seriesId, seasonNumber ?: 0, episodeNumber ?: 0, paused)
-        // A server title's progress lives on the server, not in this device's table or its sync.
-        if (com.aeriotv.android.core.media.ServerKeys.videoRatingKey(videoId) != null) return
+        val saved = if (seriesId == null) savedEpisodes[videoId] else null
+        // An episode whose show is not known would be looked for among the movies, and given up on.
+        if (vodType != "episode" || seriesId != null || saved != null) {
+            mediaServer.progress(
+                videoId, positionMs, durationMs, seriesId ?: saved?.seriesId,
+                seasonNumber ?: saved?.seasonNumber ?: 0, episodeNumber ?: saved?.episodeNumber ?: 0, paused,
+            )
+        }
+        val onServer = com.aeriotv.android.core.media.ServerKeys.videoRatingKey(videoId) != null
+        // Read now: once the player has closed it is no longer known.
+        val shared = onServer || mediaServer.onServers(videoId)
         viewModelScope.launch {
             val now = System.currentTimeMillis()
+            // The servers' rule for a title they have too, so both sides move on to the next episode together.
             val finished = isFinished
-                ?: (durationMs > 0L && positionMs >= durationMs - FINISHED_THRESHOLD_MS)
+                ?: if (shared) WatchRules.isWatched(positionMs, durationMs)
+                else durationMs > 0L && positionMs >= durationMs - FINISHED_THRESHOLD_MS
+            if (onServer) {
+                // A server title's progress lives on the server, not in this device's table or its
+                // sync. Its playlist copy has a row of its own, which moves along.
+                playlistCopy(videoId)?.let { savePlaylistCopy(it, title, positionMs, durationMs, finished, now) }
+                return@launch
+            }
             val existing = dao.getOnce(videoId)
             if (existing != null) {
                 val wasFinished = existing.isFinished
@@ -264,6 +326,40 @@ class WatchProgressViewModel @Inject constructor(
                 if (finished && row.vodType == "episode") advanceUpNext(row, now)
             }
         }
+    }
+
+    /** The playlist [copy] of a server title that is at [positionMs] of [durationMs] now. */
+    private suspend fun savePlaylistCopy(
+        copy: PlaylistEpisode, title: String, positionMs: Long, durationMs: Long, finished: Boolean, now: Long,
+    ) {
+        val existing = dao.getOnce(copy.videoId)
+        // A position only means the same moment in a copy of the same length: another cut becomes
+        // the one being watched, at its own place.
+        val ownPlace = existing != null && existing.durationMs > 0L && !WatchRules.sameLength(existing.durationMs, durationMs)
+        val base = existing ?: WatchProgressEntity(
+            videoId = copy.videoId, title = copy.title.ifBlank { title }, posterUrl = copy.posterUrl,
+            positionMs = 0L, durationMs = durationMs, updatedAt = now, playlistId = playlistDao.firstActive()?.id,
+        )
+        val duration = if (ownPlace) base.durationMs else durationMs
+        val row = base.copy(
+            positionMs = when {
+                !ownPlace -> positionMs
+                finished -> duration
+                base.isFinished -> 0L
+                else -> base.positionMs
+            },
+            durationMs = duration,
+            updatedAt = now,
+            vodType = if (copy.seriesId != null) "episode" else "movie",
+            seriesId = copy.seriesId ?: base.seriesId,
+            seasonNumber = copy.season,
+            episodeNumber = copy.episode,
+            isFinished = finished,
+            upNextQueue = copy.queue ?: base.upNextQueue,
+        )
+        dao.upsert(row)
+        logSave(row)
+        if (existing?.isFinished != true && finished && row.vodType == "episode") advanceUpNext(row, now)
     }
 
     /**
@@ -386,6 +482,7 @@ class WatchProgressViewModel @Inject constructor(
         /** Shared tag with [seriesTarget] so one grep proves the key matches. */
         const val PROGRESS_TAG = "AerioProgress"
         private const val FINISHED_THRESHOLD_MS = 5 * 60 * 1000L
+        private const val QUEUE_MAX = 50
         private val json = Json { ignoreUnknownKeys = true }
         private val listSerializer = ListSerializer(UpNextEntry.serializer())
 
@@ -393,7 +490,7 @@ class WatchProgressViewModel @Inject constructor(
         fun encodeQueue(queue: List<UpNextEntry>): String? =
             if (queue.isEmpty()) null else json.encodeToString(listSerializer, queue)
 
-        private fun decodeQueue(s: String): List<UpNextEntry> =
+        internal fun decodeQueue(s: String): List<UpNextEntry> =
             json.decodeFromString(listSerializer, s)
     }
 }

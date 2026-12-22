@@ -38,6 +38,9 @@ import com.aeriotv.android.core.media.server.ServerRef
  * set up, so one server costs exactly what it did. A copy of another length is told only whether
  * it was watched, never a position that would land somewhere else in it.
  *
+ * It works the other way too: [playlistCopy] names the playlist's copy of a server title being
+ * played, so its saved place moves along ([com.aeriotv.android.feature.watchprogress.WatchProgressViewModel.save]).
+ *
  * Only the default profile is reported: the server account is one person's.
  */
 @Singleton
@@ -67,7 +70,22 @@ class MediaServerWatch internal constructor(
     /** The show, season and episode of a server episode being played, to find it on other servers. */
     class EpisodeOf(val showKey: String, val season: Int, val episode: Int)
 
-    private class Offset(val positionMs: Long, val durationMs: Long)
+    /** Where a server title was opened. [seenSec]: when the server last saw it played; null when it was started over or has moved since. */
+    class Offset(val positionMs: Long, val durationMs: Long, val seenSec: Long? = null)
+
+    /**
+     * The playlist's copy of a server title. [videoId] is null for an episode whose id is not known
+     * here: its show was not opened since the app started. [later] are the show's episodes after it.
+     */
+    class PlaylistCopy(
+        val videoId: String?,
+        val seriesId: String? = null,
+        val season: Int = 0,
+        val episode: Int = 0,
+        val title: String = "",
+        val posterUrl: String? = null,
+        val later: List<EpisodeRef> = emptyList(),
+    )
 
     private val sending = Mutex()
     /** One "Mark as Watched" at a time, so marking a season and then one of its episodes ends on the last choice. */
@@ -95,7 +113,10 @@ class MediaServerWatch internal constructor(
     /** What the server says about the playlist titles opened so far, by video id. Drawn over this device's own marks. */
     val marks: StateFlow<Map<String, ServerMarks.Server>> = _marks
 
-    class EpisodeRef(val videoId: String, val season: Int, val episode: Int)
+    class EpisodeRef(val videoId: String, val season: Int, val episode: Int, val title: String = "", val posterUrl: String? = null)
+
+    /** The episodes of each playlist show opened so far, in order, by playlist and show. */
+    private val listed = ConcurrentHashMap<Pair<String?, String>, List<EpisodeRef>>()
 
     private var started = false
 
@@ -127,7 +148,9 @@ class MediaServerWatch internal constructor(
 
     /** A playlist show's page opened: read where the servers are in its episodes, before one is played. */
     fun showOpened(seriesId: String, refs: List<EpisodeRef>, tmdbId: String? = null) {
-        if (!library.connected || !reportsForProfile() || refs.isEmpty()) return
+        if (!library.connected || refs.isEmpty()) return
+        listed[library.playlistKey.value to seriesId] = refs.sortedWith(compareBy({ it.season }, { it.episode }))
+        if (!reportsForProfile()) return
         scope.launch {
             runCatchingUnlessCancelled {
                 if (!repository.store.reportsPlaylistWatch()) return@launch
@@ -244,10 +267,11 @@ class MediaServerWatch internal constructor(
     /**
      * A server title is about to play; remember where the server says to resume. [episodeOf] names
      * an episode's show, season and number, so the same episode on another server is told too.
+     * [seenSec] is when the server last saw it played, null to start over whatever is saved.
      */
-    fun opening(ratingKey: String, offsetMs: Long, durationMs: Long, episodeOf: EpisodeOf? = null): String {
+    fun opening(ratingKey: String, offsetMs: Long, durationMs: Long, episodeOf: EpisodeOf? = null, seenSec: Long? = null): String {
         val videoId = ServerKeys.videoId(ratingKey)
-        offsets[videoId] = Offset(offsetMs, durationMs)
+        offsets[videoId] = Offset(offsetMs, durationMs, seenSec)
         val target = Target(listOf(Copy(ratingKey, durationMs, checkLength = false)))
         targets[videoId] = target
         if (episodeOf != null) playingEpisodes[videoId] = episodeOf else playingEpisodes.remove(videoId)
@@ -257,6 +281,27 @@ class MediaServerWatch internal constructor(
             if (others.isNotEmpty()) target.copies = target.copies + others
         }
         return videoId
+    }
+
+    /** Where the server title [videoId] was opened. */
+    fun opened(videoId: String): Offset? = offsets[videoId]
+
+    /** Whether what is playing also has a copy on a server, as far as is known yet. */
+    fun onServers(videoId: String): Boolean = targets[videoId]?.copies?.isNotEmpty() == true
+
+    /** The playlist's copy of the server title being played, or null: there is none, or the two are kept apart in settings. */
+    suspend fun playlistCopy(videoId: String): PlaylistCopy? {
+        val key = ServerKeys.videoRatingKey(videoId) ?: return null
+        if (!library.connected || !repository.store.reportsPlaylistWatch()) return null
+        val of = playingEpisodes[videoId] ?: return library.playlistItemKey("m", key)?.let { PlaylistCopy(it) }
+        val seriesId = library.playlistItemKey("s", of.showKey) ?: return null
+        val all = listed[library.playlistKey.value to seriesId].orEmpty()
+        val at = all.indexOfFirst { it.season == of.season && it.episode == of.episode }
+        val ref = all.getOrNull(at)
+        return PlaylistCopy(
+            ref?.videoId, seriesId, of.season, of.episode, ref?.title.orEmpty(), ref?.posterUrl,
+            if (ref == null) emptyList() else all.drop(at + 1),
+        )
     }
 
     /** The progress row the player should resume from: [local], or the servers' newer position. */

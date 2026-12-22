@@ -215,6 +215,15 @@ data on update.
 - A server title's watch state lives on the server. It never enters this device's progress table or
   its sync. A playlist title the server also has keeps its local row and is reported to the server
   as well.
+- It goes both ways. Playing a server title writes the playlist copy's row
+  (`MediaServerWatch.playlistCopy`, then `WatchProgressViewModel.save`), never one under the server's
+  id. An episode is found from the show's page if it was opened, else from the show's saved rows and
+  queues. A copy of another length becomes the current episode at its own position. The
+  `plex_playlist_watch` setting turns both ways off.
+- A title on both sides is watched at 90% on both (`WatchRules.isWatched`); one only in the playlist
+  keeps the "last 5 minutes" rule.
+- The play buttons of a show name one episode: `ServerNextEpisode.pick` takes the playlist's next
+  episode unless the server saw something newer. In Continue Watching the newer of the two shows.
 - Only a profile whose account it is reports watching (`MediaScope.reportsForCurrent()`).
 
 ## 6. Sync, sharing and old apps

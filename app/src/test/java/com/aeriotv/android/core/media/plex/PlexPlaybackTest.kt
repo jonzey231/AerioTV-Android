@@ -66,6 +66,24 @@ class PlexPlaybackTest {
         assertEquals(true, resuming)
     }
 
+    /** One Tree Hill: an old episode left part way, others watched since. */
+    @Test fun theEpisodePlayedLastDecidesNotAnOlderOnePartWay() {
+        val (episode, resuming) = ServerNextEpisode.pick(
+            listOf(ep(1, 1), ep(1, 2, offset = 500, last = 10), ep(1, 3), ep(1, 4, views = 1, last = 20), ep(1, 5)),
+        )!!
+        assertEquals("15", episode.ratingKey)
+        assertEquals(false, resuming)
+    }
+
+    @Test fun thePlaylistsNextEpisodeIsTheServersTooWhileNothingNewerWasSeenThere() {
+        val show = listOf(ep(1, 1, views = 1, last = 10), ep(1, 2), ep(1, 3))
+        fun picked(season: Int, seenMs: Long) =
+            ServerNextEpisode.pick(show, ServerNextEpisode.PlaylistNext(season, 3, true, seenMs))!!.let { it.first.ratingKey to it.second }
+        assertEquals("13" to true, picked(1, 10_000))
+        assertEquals("watched on the server since", "12" to false, picked(1, 9_999))
+        assertEquals("an episode the server lacks", "12" to false, picked(9, 10_000))
+    }
+
     @Test fun aFinishedShowStartsOverAndNoEpisodesGivesNothing() {
         assertEquals("11", ServerNextEpisode.pick(listOf(ep(1, 1, views = 1), ep(1, 2, views = 1)))!!.first.ratingKey)
         assertNull(ServerNextEpisode.pick(emptyList()))

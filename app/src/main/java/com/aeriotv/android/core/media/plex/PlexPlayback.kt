@@ -41,10 +41,25 @@ object PlexPlayback {
 
 /** Which episode a show's Play button starts, so nobody has to scroll for it. */
 object ServerNextEpisode {
-    /** The result is the episode and whether it continues part way. Null when there are none. */
-    fun pick(episodes: List<ServerItem>): Pair<ServerItem, Boolean>? {
+    /** The episode the show's playlist copy plays next. [seenMs]: when an episode of it was last watched, anywhere. */
+    data class PlaylistNext(val season: Int, val episode: Int, val resuming: Boolean, val seenMs: Long)
+
+    /**
+     * The result is the episode and whether it continues part way. Null when there are none.
+     * [playlist] wins while the server has seen nothing newer, so every play button of a show
+     * names the same episode.
+     */
+    fun pick(episodes: List<ServerItem>, playlist: PlaylistNext? = null): Pair<ServerItem, Boolean>? {
         if (episodes.isEmpty()) return null
+        if (playlist != null && playlist.seenMs >= episodes.maxOf { it.lastViewedAt } * 1000) {
+            episodes.singleOrNull { it.season == playlist.season && it.episode == playlist.episode }
+                ?.let { return it to playlist.resuming }
+        }
         val ordered = episodes.sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
+        // The one played last decides, as for a playlist show: itself part way, else the one after it.
+        val newest = ordered.indices.filter { ordered[it].lastViewedAt > 0 && (ordered[it].viewCount > 0 || ordered[it].viewOffsetMs > 0) }
+            .maxWithOrNull(compareBy({ ordered[it].lastViewedAt }, { it }))
+        if (newest != null && ordered[newest].viewCount > 0) ordered.getOrNull(newest + 1)?.let { return it to (it.viewOffsetMs > 0 && it.viewCount == 0) }
         // Part way through the most recently played one wins.
         ordered.filter { it.viewOffsetMs > 0 && it.viewCount == 0 }.maxByOrNull { it.lastViewedAt }
             ?.let { return it to true }

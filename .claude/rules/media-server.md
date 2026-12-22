@@ -58,7 +58,8 @@ media-server-mocks skill.
   `app/src/test/resources/media-server/*-cases.json` change in the Apple and Roku repos too.
 - Any mix of a playlist and the servers must work, none included (`ServerMixTest`). Code outside a
   server's package takes a `ServerKind` instead of naming a kind other than Plex.
-- A server title's watch state lives on the server, never in the local progress table or sync.
+- A server title's watch state lives on the server, never in the local progress table or sync. Its
+  playlist copy has a row of its own: playing either copy moves both, and every button names one episode.
 - Setup keys are read through `MediaScope` so each profile gets its own.
 - A Room entity or index change bumps the database version and adds a `Migration`.
 - A new server type adds badges and play buttons only. Do not move, restyle or add screens unless
