@@ -2126,6 +2126,7 @@ class PlaylistViewModel @Inject constructor(
                         .onFailure { Log.w(TAG, "saveEpgToCache failed", it) }
                 }
                 if (saved.isSuccess) {
+                    repository.followMovedReminders(playlist.id, programmes)
                     runCatching {
                         appPreferences.setEpgCacheEpochFor(playlist.id, EPG_CACHE_EPOCH)
                     }

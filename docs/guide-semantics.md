@@ -86,6 +86,26 @@ ANDROID replaces the ratio heuristic ("fewer than 20 % of cached keys match")
 with a hash of the loaded canonical id set: different hash -> refetch; same
 hash -> paint from cache and refresh on the age rule.
 
+## 4a. Reminders follow a program that moved
+
+After a finished guide load is stored, a reminder still waiting to alert is
+checked against the stored guide. If its program (same channel, title and
+start) is still there, nothing happens: it is never swapped for a repeat. If it
+is gone, the reminder and its alert move to the nearest showing of the same
+title on the same channel, at most one hour from the saved start.
+
+It is left alone when nothing is in reach, two showings are equally near, the
+nearest is over or already has a reminder, or the load stopped before the point
+where a nearer showing could be. A reminder that has alerted is not moved, so
+it never alerts twice.
+
+ANDROID: `MovedReminders`, for every profile, after a full load, a background
+refresh and a completed sweep; never between two sweep days, when a program can
+be missing from both. A reminder stores the channel's name, so channels sharing
+a name must agree. Apple has the same rule in its own MovedReminders, and Roku in
+its ReminderModel. A reminder whose program is gone for good does not alert on
+Roku; on Android and Apple it still alerts at the saved time.
+
 ## 5. Parsing
 
 Streaming, never whole-file. Gzip by url suffix, content type, or magic bytes.

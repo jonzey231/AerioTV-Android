@@ -3032,6 +3032,8 @@ class PlaylistRepository @Inject constructor(
                     "[EPG] background sweep complete: $refreshed of ${chunks.size} day(s) applied in " +
                         "${android.os.SystemClock.elapsedRealtime() - sweepStartedAt} ms",
                 )
+                // Only now: between two days a program can be missing from both.
+                followMovedReminders(playlistId, chunks.maxOf { it.second })
                 // End of every sweep: drop the history that is no longer
                 // reachable for catch-up, including the coverage rows for those
                 // days, so the cache does not keep growing a past nothing can
@@ -4106,6 +4108,21 @@ class PlaylistRepository @Inject constructor(
             )
             if (back > 0) Log.i("PlaylistRepo", "[REMINDER] $back reminder(s) back on ${playlistId.take(8)}: it has their channel")
         }.onFailure { Log.w("PlaylistRepo", "reminder restore failed", it) }
+    }
+
+    /** A finished guide load ([programmes]) was stored: reminders follow programs it moved. */
+    suspend fun followMovedReminders(playlistId: String, programmes: List<EPGProgramme>) =
+        withContext(Dispatchers.Default) {
+            programmes.maxOfOrNull { it.startMillis }?.let { followMovedReminders(playlistId, it) }
+        }
+
+    private suspend fun followMovedReminders(playlistId: String, loadedUntil: Long) {
+        runCatching {
+            com.aeriotv.android.feature.reminders.MovedReminders.follow(context, database.reminderDao(), playlistId, loadedUntil)
+        }.onFailure {
+            if (it is CancellationException) throw it
+            Log.w("PlaylistRepo", "reminder follow failed", it)
+        }
     }
 
     /**

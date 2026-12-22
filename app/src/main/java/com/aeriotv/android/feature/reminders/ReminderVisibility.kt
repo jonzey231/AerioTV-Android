@@ -25,6 +25,9 @@ import com.aeriotv.android.core.data.db.entity.ReminderEntity
  */
 object ReminderVisibility {
 
+    /** How long before the start the alarm goes off. */
+    const val LEAD_MS = 5 * 60 * 1000L
+
     /** Orphans that [channelNames] (a playlist's channels) bring back: those whose channel it has. */
     fun comeBack(orphans: List<ReminderEntity>, channelNames: Set<String>): List<ReminderEntity> {
         if (orphans.isEmpty() || channelNames.isEmpty()) return emptyList()
@@ -36,7 +39,7 @@ object ReminderVisibility {
     fun stillAhead(r: ReminderEntity, now: Long): Boolean = r.startMillis > now
 
     /** When the alarm goes off: five minutes before the start, never in the past. */
-    fun triggerAt(r: ReminderEntity, now: Long): Long = (r.startMillis - 5 * 60 * 1000L).coerceAtLeast(now + 1_000L)
+    fun triggerAt(r: ReminderEntity, now: Long): Long = (r.startMillis - LEAD_MS).coerceAtLeast(now + 1_000L)
 
     private fun norm(s: String) = s.trim().lowercase()
 }
@@ -56,11 +59,11 @@ object ReminderAlarms {
             putExtra(ReminderBroadcastReceiver.EXTRA_CHANNEL_ID, channelId)
         }
 
-    /** Set [r]'s alarm (replaces one already set). */
-    fun schedule(context: Context, r: ReminderEntity, now: Long = System.currentTimeMillis()) {
+    /** Set [r]'s alarm (replaces one already set). [channelId] is what a tap on the alert tunes to. */
+    fun schedule(context: Context, r: ReminderEntity, now: Long = System.currentTimeMillis(), channelId: String = "") {
         val mgr = context.getSystemService(AlarmManager::class.java) ?: return
         val pi = PendingIntent.getBroadcast(
-            context, r.alarmRequestCode, intent(context, r),
+            context, r.alarmRequestCode, intent(context, r, channelId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         runCatching { mgr.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ReminderVisibility.triggerAt(r, now), pi) }

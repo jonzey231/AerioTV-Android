@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.aeriotv.android.core.data.db.entity.ReminderEntity
 import com.aeriotv.android.core.profiles.ProfileScope
 import kotlinx.coroutines.flow.Flow
@@ -67,9 +68,50 @@ interface ReminderDao {
     @Query("UPDATE reminder SET playlistId = :playlistId WHERE reminderKey = :reminderKey AND profileScope = :scope")
     suspend fun rehome(reminderKey: String, scope: String, playlistId: String)
 
+    /** [from] becomes [to] in one step. False, and nothing written, when [from] is gone. */
+    @Transaction
+    suspend fun move(from: ReminderEntity, to: ReminderEntity): Boolean {
+        if (getOnceIn(from.reminderKey, from.profileScope) == null) return false
+        deleteIn(from.reminderKey, from.profileScope)
+        upsert(to)
+        return true
+    }
+
+    /** Every playlist's stored channels with one of [names] (MovedReminders). Reads the whole table: it
+     *  runs only after a guide load, and only while a reminder is waiting. */
+    @Query("SELECT playlistId, channelId, url, name, tvgID FROM channel_snapshot WHERE name IN (:names)")
+    suspend fun channelsNamed(names: List<String>): List<ReminderChannelRow>
+
+    /** One channel's stored showings that start in [fromMillis]..[toMillis] (MovedReminders). */
+    @Query(
+        "SELECT title, startMillis, endMillis FROM epg_programme WHERE playlistId = :playlistId " +
+            "AND channelId IN (:storeKeys) AND startMillis BETWEEN :fromMillis AND :toMillis"
+    )
+    suspend fun showingsNear(
+        playlistId: String,
+        storeKeys: List<String>,
+        fromMillis: Long,
+        toMillis: Long,
+    ): List<ReminderShowing>
+
     companion object {
         /** SQL: the reminder's playlist is on this device (or it predates playlist ids). */
         const val VISIBLE = "(playlistId IS NULL OR playlistId IN (SELECT id FROM playlists))"
     }
     suspend fun clear() = deleteScope(ProfileScope.current())
 }
+
+/** Projection for [ReminderDao.channelsNamed]. */
+data class ReminderChannelRow(
+    val playlistId: String,
+    val channelId: String,
+    val url: String,
+    val name: String,
+    val tvgID: String,
+) {
+    /** The snapshot key is "<playlistId>@<profileId>" for a profile (ProfileScope.cacheKey). */
+    val basePlaylistId: String get() = playlistId.substringBefore('@')
+}
+
+/** Projection for [ReminderDao.showingsNear]. */
+data class ReminderShowing(val title: String, val startMillis: Long, val endMillis: Long)

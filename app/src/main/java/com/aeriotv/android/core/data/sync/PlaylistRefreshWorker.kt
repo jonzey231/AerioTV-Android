@@ -118,6 +118,7 @@ class PlaylistRefreshWorker @AssistedInject constructor(
         val saved = runCatching { repository.saveEpgToCache(playlist.id, bridged) }
             .onFailure { Log.w(TAG, "saveEpgToCache failed", it) }
         if (saved.isSuccess) {
+            repository.followMovedReminders(playlist.id, bridged)
             // GH #124 (Apple d051505 parity: the background refresh result must
             // be SAVED and then trusted). Stamp the cache with the channel
             // identity it was built for, over the same url-deduplicated list
