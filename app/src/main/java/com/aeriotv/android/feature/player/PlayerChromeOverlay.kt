@@ -164,9 +164,6 @@ fun PlayerChromeOverlay(
     /** "1080p · 59.94 fps" for the right edge of the band; null hides it. TV
      *  only, resolved by the caller from the player's current video format. */
     formatBadge: String? = null,
-    /** "ExoPlayer · TS" for the LEFT edge of the band (Apple "AVPlayer ·
-     *  Remux TS" parity); null hides it. Same surfaces as [formatBadge]. */
-    pipelineLabel: String? = null,
     /** Cast Connect (GH #33): phone-only Cast button slot rendered in the top
      *  bar. Null on TV and on any Cast-disabled build. */
     castSlot: (@Composable () -> Unit)? = null,
@@ -578,15 +575,10 @@ fun PlayerChromeOverlay(
                 // band, vertically centered on the control row. Plain Text in
                 // a frosted capsule: not focusable, and it sits in the row's
                 // own empty right margin so nothing moves.
-                // Pipeline readout at the LEFT edge, mirroring the badge.
-                if (pipelineLabel != null) {
-                    PlayerFormatBadge(
-                        text = pipelineLabel,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(start = TV_TIMELINE_INSET),
-                    )
-                }
+                // The engine and container readout ("ExoPlayer · TS") that
+                // mirrored it at the left edge is gone from the chrome
+                // (2026-12-22): viewers should not read engine names. It is a
+                // line in Stream Info now (StreamInfoSnapshot.playerLines).
                 if (formatBadge != null) {
                     StableFormatBadge(
                         text = formatBadge,
@@ -766,29 +758,19 @@ fun PlayerChromeOverlay(
                 // Resolution / frame rate readout (tablets, and phones in
                 // landscape): the TV band's badge, right-aligned above the
                 // progress row and scaled to the touch chrome.
-                if ((formatBadge != null || pipelineLabel != null) && !isTv) {
+                if (formatBadge != null && !isTv) {
                     val tabletBadge = androidx.compose.ui.platform.LocalConfiguration.current
                         .smallestScreenWidthDp >= 600
-                    // Pipeline label left, format badge right, as the TV band.
+                    // Format badge at the right, as the TV band.
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (pipelineLabel != null) {
-                            PlayerFormatBadge(
-                                text = pipelineLabel,
-                                fontSize = if (tabletBadge) 12.sp else 10.sp,
-                            )
-                        } else {
-                            Spacer(Modifier.width(1.dp))
-                        }
-                        if (formatBadge != null) {
-                            PlayerFormatBadge(
-                                text = formatBadge,
-                                fontSize = if (tabletBadge) 12.sp else 10.sp,
-                            )
-                        }
+                        PlayerFormatBadge(
+                            text = formatBadge,
+                            fontSize = if (tabletBadge) 12.sp else 10.sp,
+                        )
                     }
                     Spacer(Modifier.height(8.dp))
                 }
@@ -2134,6 +2116,10 @@ fun StreamInfoSheet(
             StreamInfoSection("CACHE", snapshot.cacheLines)
             Spacer(Modifier.height(10.dp))
             StreamInfoSection(" SYNC", snapshot.syncLines)
+            if (snapshot.playerLines.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                StreamInfoSection("PLAYER", snapshot.playerLines)
+            }
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2646,6 +2632,10 @@ data class StreamInfoSnapshot(
     val audioLines: List<String>,
     val cacheLines: List<String>,
     val syncLines: List<String>,
+    /** The playback engine and container ("ExoPlayer · TS"), from
+     *  AerioExoPlayerHolder.pipelineLabel. Technical detail: it shows here,
+     *  in Stream Info, and nowhere in the player's ordinary chrome. */
+    val playerLines: List<String> = emptyList(),
 )
 
 /**

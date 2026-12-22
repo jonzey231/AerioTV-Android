@@ -131,8 +131,9 @@ class AerioExoPlayerHolder @Inject constructor(
 
     /**
      * Short technical label for the pipeline the CURRENT source runs on, for
-     * the player chrome's bottom-left readout (Apple "AVPlayer · Remux TS"
-     * parity, Logan 2026-10-04): "ExoPlayer · TS" (raw MPEG-TS through the
+     * the PLAYER line of the Stream Info sheet (it was a bottom-left badge in
+     * the chrome until 2026-12-22; viewers should not read engine names):
+     * "ExoPlayer · TS" (raw MPEG-TS through the
      * forced TsExtractor), "ExoPlayer · HLS", "ExoPlayer · DASH",
      * "ExoPlayer · MP4" / "MKV" (progressive by container), "ExoPlayer ·
      * Rewind TS" (Live Rewind buffer) and "ExoPlayer · Catch-up TS". Set
