@@ -42,11 +42,11 @@ object VodSkipper {
                 when (action) {
                     is VodSkipPolicy.Action.Skip -> {
                         Log.w("AerioTrace", "[RECOVER] frozen on a part that will not load; skipping to ${action.toMs}ms")
-                        player.seekTo(action.toMs)
+                        guard.leaveLoad { player.seekTo(action.toMs) }
                     }
                     is VodSkipPolicy.Action.GoBack -> {
                         Log.w("AerioTrace", "[RECOVER] nothing ahead loads either; back to ${action.toMs}ms")
-                        player.seekTo(action.toMs)
+                        guard.leaveLoad { player.seekTo(action.toMs) }
                     }
                     VodSkipPolicy.Action.Skipped -> if (player.playbackState == Player.STATE_READY) {
                         Toast.makeText(app, "Skipped a part that wouldn't load", Toast.LENGTH_LONG).show()

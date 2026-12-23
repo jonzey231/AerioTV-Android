@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -103,6 +104,25 @@ class VodStallGuardTest {
         assertEquals(listOf(0, 3_000, 3_000), synchronized(offsets) { offsets.toList() })
         val tookMs = (System.nanoTime() - start) / 1_000_000
         assertTrue("took $tookMs ms: a patient wait was used", tookMs < 4_000)
+    }
+
+    @Test fun jumpingAheadEndsTheSilentRequestAtOnce() {
+        script = listOf(3_000)
+        val patient = VodStallGuard(quickMs = 5_000, patientMs = 5_000)
+        val client = client.newBuilder().apply { interceptors().clear() }.addInterceptor(patient.interceptor).build()
+        fun open(from: Int) = client.newCall(
+            Request.Builder().url("http://127.0.0.1:${server.localPort}/movie").header("Range", "bytes=$from-").build(),
+        ).execute()
+        val silent = open(0).body!!.byteStream()
+        repeat(3_000) { silent.read() }
+        var seeked = false
+        val start = System.nanoTime()
+        thread(isDaemon = true) { Thread.sleep(200); patient.leaveLoad { seeked = true } }
+        assertThrows(IOException::class.java) { silent.read() }
+        val tookMs = (System.nanoTime() - start) / 1_000_000
+        assertTrue("took $tookMs ms: waited for the timeout", tookMs < 3_000)
+        assertTrue(seeked)
+        assertArrayEquals(file.copyOfRange(6_000, 9_000), open(6_000).use { it.body!!.bytes() })
     }
 
     @Test fun firstOpenWaitsPatiently() {

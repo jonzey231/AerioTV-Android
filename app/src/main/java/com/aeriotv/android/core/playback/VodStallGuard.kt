@@ -5,6 +5,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
+import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.Response
 
@@ -34,6 +35,7 @@ class VodStallGuard(
     @Volatile private var answered = false
     @Volatile private var failures = 0
     @Volatile private var lastWasSilence = false
+    @Volatile private var load: Call? = null
 
     /** The part of the file that keeps failing, if there is one. */
     val deadSpot = VodDeadSpot { System.nanoTime() / 1_000_000 }
@@ -55,7 +57,20 @@ class VodStallGuard(
     internal fun retryCount(base: Int): Int =
         if (answered && lastWasSilence) maxOf(base, SILENCE_RETRIES) else base
 
+    /**
+     * Runs [seek], then ends the request that was open before it. Media3 opens
+     * nothing at the new place until the old request returns, and a silent one
+     * returns only at its timeout. Seeking first makes Media3 treat the ended
+     * request as one it canceled, not as another failure.
+     */
+    internal fun leaveLoad(seek: () -> Unit) {
+        val old = load
+        seek()
+        old?.cancel()
+    }
+
     val interceptor = Interceptor { chain ->
+        load = chain.call()
         val waitMs = timeoutMs()
         val response: Response = chain
             .withReadTimeout(waitMs, TimeUnit.MILLISECONDS)
