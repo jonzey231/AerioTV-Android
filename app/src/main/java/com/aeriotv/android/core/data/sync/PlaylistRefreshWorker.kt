@@ -145,7 +145,7 @@ class PlaylistRefreshWorker @AssistedInject constructor(
         )
         Result.success()
     }.getOrElse { t ->
-        Log.w(TAG, "Background refresh threw", t)
+        Log.w(TAG, "Background refresh threw: ${com.aeriotv.android.core.debug.LogSanitizer.forLogFile(t.toString())}")
         Result.retry()
     }
 

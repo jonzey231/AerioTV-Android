@@ -775,7 +775,7 @@ class DvrViewModel @Inject constructor(
                     )
                 },
                 onFailure = { t ->
-                    Log.w(TAG, "listRecordings failed", t)
+                    Log.w(TAG, "listRecordings failed: ${com.aeriotv.android.core.debug.LogSanitizer.forLogFile(t.toString())}")
                     _state.update { it.copy(isLoading = false, error = t.message ?: t::class.simpleName) }
                 },
             )

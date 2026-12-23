@@ -45,6 +45,9 @@ object PlaylistErrorCopy {
     /** A failed manual refresh (Refresh Playlist, Refresh Everything, pull to refresh). */
     fun refreshFailed(t: Throwable): String = "Refresh failed: ${reason(t)}"
 
+    /** A form's own lead-in ("Could not connect", "Save failed") with the fixed reason. */
+    fun prefixed(prefix: String, t: Throwable): String = "$prefix: ${reason(t)}"
+
     /** A failed Test Connection. */
     fun connectionFailed(t: Throwable): String = "Connection failed: ${reason(t)}"
 

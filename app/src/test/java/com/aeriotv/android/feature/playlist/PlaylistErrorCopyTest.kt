@@ -125,4 +125,12 @@ class PlaylistErrorCopyTest {
         assertFalse(PlaylistErrorCopy.carriesAddress("Verify the server is Dispatcharr 0.23.0 or newer."))
         assertFalse(PlaylistErrorCopy.carriesAddress("Wait 45 seconds and try again."))
     }
+
+    @Test fun aFormsLineKeepsItsLeadInAndDropsTheThrownText() {
+        val t = java.net.UnknownHostException("Unable to resolve host \"tv.example.net\"")
+        val line = PlaylistErrorCopy.prefixed("Could not connect", t)
+        assertEquals("Could not connect: " + PlaylistErrorCopy.reason(t), line)
+        assertFalse(line.contains("example"))
+        assertFalse(PlaylistErrorCopy.carriesAddress(line))
+    }
 }
